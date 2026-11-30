@@ -296,7 +296,7 @@ export default function OrderTrackingPage(
   ];
 
   const whatsappInquiryUrl =
-    "https://wa.me/97148006872?text=" +
+    "https://wa.me/971543731674?text=" +
     encodeURIComponent(
       isAr
         ? `مرحباً، أود الاستفسار عن حالة طلبي رقم: ${orderData?.orderNumber || orderQuery}`

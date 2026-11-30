@@ -57,7 +57,7 @@ export function Footer({
   const youtubeUrl = settings?.youtubeUrl || "https://www.youtube.com/@muschiohaute";
   const conciergePhone = settings?.conciergePhone || "+971 4 800 MUSCHIO";
   const conciergeEmail = settings?.conciergeEmail || "concierge@muschio.luxury";
-  const whatsappNumber = settings?.whatsappNumber || "97148006872";
+  const whatsappNumber = settings?.whatsappNumber || "971543731674";
   const whatsappMsg = encodeURIComponent(settings?.whatsappDefaultMsg || "Hello Muschio Concierge, I would like assistance with a fragrance recommendation.");
   const footerTaglineEn = settings?.footerTaglineEn || "Haute Parfumerie & Niche Fragrance Platform dedicated to the connoisseurs of the Arabian Gulf. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.";
   const footerTaglineAr = settings?.footerTaglineAr || "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في الخليج العربي. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.";

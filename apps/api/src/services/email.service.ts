@@ -250,7 +250,7 @@ export class EmailService {
     const currency = this.escapeHtml(order.currency || "AED");
     const orderNumber = this.escapeHtml(order.orderNumber || "MSC-ORDER");
     const trackUrl = `https://www.muschio.ae/en/track?ref=${encodeURIComponent(order.orderNumber || "")}`;
-    const whatsappUrl = `https://wa.me/97148006872?text=${encodeURIComponent(
+    const whatsappUrl = `https://wa.me/971543731674?text=${encodeURIComponent(
       `Hello Muschio Concierge, I have an enquiry regarding my order ${order.orderNumber || ""}`
     )}`;
 
@@ -508,7 +508,7 @@ export class EmailService {
               </div>
               <div style="font-size: 11px; color: #6D6962; line-height: 1.6;">
                 Level 2, Fashion Avenue Boulevard, Downtown Dubai, United Arab Emirates<br />
-                Direct VIP Concierge: <a href="mailto:concierge@muschio.ae" style="color: #C5A265; text-decoration: none;">concierge@muschio.ae</a> • WhatsApp: +971 4 800 6872
+                Direct VIP Concierge: <a href="mailto:concierge@muschio.ae" style="color: #C5A265; text-decoration: none;">concierge@muschio.ae</a> • WhatsApp: +971 54 373 1674
               </div>
               <div style="margin-top: 16px; padding-top: 16px; border-top: 1px solid #181818; font-size: 10px; color: #4A4742; letter-spacing: 0.05em;">
                 &copy; 2026 Muschio Luxury Fragrances LLC. All master allocations authenticated.

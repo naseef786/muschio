@@ -218,15 +218,26 @@ export function Header({
   const compare = useCompare();
   const { user, isLoggedIn } = useAuth();
 
-  // Scroll lock when side drawer is open
+  // Scroll lock when side drawer is open (lock both html and body to prevent scroll chaining on mobile & desktop)
   useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
     if (menu || cart.cartDrawerOpen) {
-      document.body.style.overflow = "hidden";
+      html.style.overflow = "hidden";
+      html.style.overscrollBehavior = "none";
+      body.style.overflow = "hidden";
+      body.style.overscrollBehavior = "none";
     } else {
-      document.body.style.overflow = "";
+      html.style.overflow = "";
+      html.style.overscrollBehavior = "";
+      body.style.overflow = "";
+      body.style.overscrollBehavior = "";
     }
     return () => {
-      document.body.style.overflow = "";
+      html.style.overflow = "";
+      html.style.overscrollBehavior = "";
+      body.style.overflow = "";
+      body.style.overscrollBehavior = "";
     };
   }, [menu, cart.cartDrawerOpen]);
 
@@ -512,6 +523,7 @@ export function Header({
 
             {/* Cart Trigger */}
             <button
+              type="button"
               onClick={() => {
                 setMenu(false);
                 setSearch(false);
@@ -521,23 +533,20 @@ export function Header({
                 `Shopping bag, ${cart.itemCount} items`,
                 `حقيبة التسوق، ${cart.itemCount} منتجات`,
               )}
-              className={`flex items-center transition-all duration-200 ${
+              className={`relative inline-flex items-center justify-center transition-colors duration-200 ${
                 cart.itemCount > 0
                   ? "text-accent hover:opacity-90"
                   : "text-luxury-text hover:text-accent"
               }`}
             >
-              <div className="relative">
+              <span className="relative inline-flex items-center justify-center">
                 <ShoppingBag size={20} className={cart.itemCount > 0 ? "text-accent" : ""} />
                 {cart.itemCount > 0 && (
-                  <span className="absolute -top-1 -end-1 w-2 h-2 rounded-full bg-accent animate-ping opacity-75" />
+                  <span className="absolute -top-2 -end-2.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center text-[10px] font-sans font-semibold leading-none bg-accent text-white rounded-full shadow-sm ring-2 ring-luxury-canvas">
+                    {cart.itemCount > 99 ? "99+" : cart.itemCount}
+                  </span>
                 )}
-              </div>
-              {cart.itemCount > 0 && (
-                <span className="text-[11px] font-sans font-semibold ms-1.5 px-2 py-0.5 bg-accent text-white rounded-full shadow-sm ring-1 ring-accent/30">
-                  {cart.itemCount}
-                </span>
-              )}
+              </span>
             </button>
           </div>
         </div>
@@ -737,7 +746,7 @@ export function Header({
             </div>
 
             {/* Drawer Scrollable Body */}
-            <div className="flex-1 p-6 space-y-6 overflow-y-auto">
+            <div className="flex-1 p-6 space-y-6 overflow-y-auto overscroll-contain">
               {/* Primary Collection Links */}
               <div>
                 <span className="eyebrow mb-3">{c("The Collection", "المجموعة")}</span>
@@ -922,7 +931,7 @@ export function Header({
               <div className="pt-4 border-t border-luxury-border space-y-3">
                 <span className="eyebrow">{c("Concierge & Socials", "المساعد والتواصل")}</span>
                 <a
-                  href="https://wa.me/97148006872?text=Hello%20Muschio%20Concierge,%20I%20would%20like%20assistance%20with%20a%20fragrance%20recommendation."
+                  href="https://wa.me/971543731674?text=Hello%20Muschio%20Concierge,%20I%20would%20like%20assistance%20with%20a%20fragrance%20recommendation."
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center justify-between p-2.5 rounded-sm bg-[#1F2E23] hover:bg-[#283C2E] border border-[#3E5C46] text-[#A8E6B8] text-xs font-sans tracking-wide transition-colors"
@@ -931,7 +940,7 @@ export function Header({
                     <span className="w-2 h-2 rounded-full bg-[#25D366] animate-pulse"></span>
                     <span>{c("WhatsApp VIP Concierge", "المستشار عبر واتساب")}</span>
                   </span>
-                  <span className="font-mono text-[11px] opacity-80">+971 4 800</span>
+                  <span className="font-mono text-[11px] opacity-80">+971 54 373 1674</span>
                 </a>
                 <div className="flex items-center gap-2 pt-1">
                   {[
@@ -1301,7 +1310,7 @@ export function Header({
             )}
 
             {/* Drawer Body */}
-            <div className="flex-1 p-5 sm:p-6 overflow-y-auto">
+            <div className="flex-1 p-5 sm:p-6 overflow-y-auto overscroll-contain">
               {!cart.items.length ? (
                 <div className="space-y-4 py-16 text-center">
                   <ShoppingBag size={40} className="mx-auto text-luxury-muted opacity-40" />

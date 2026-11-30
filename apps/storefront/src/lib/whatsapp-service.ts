@@ -37,7 +37,7 @@ export class WhatsAppService {
   }
 
   public static getAdminWhatsApp(): string {
-    return process.env.WHATSAPP_ADMIN_PHONE || "97148006872";
+    return process.env.WHATSAPP_ADMIN_PHONE || "971543731674";
   }
 
   public static getStoreUrl(): string {
@@ -250,7 +250,7 @@ ${itemsSummary ? `\n*Selected Flacons:*\n${itemsSummary}\n` : ""}
 ${trackingUrl}
 
 💬 *VIP Concierge:*
-Need temperature-controlled evening handover or custom royal gift wrapping? Reply directly to this WhatsApp chat or call +971 4 800 6872.`;
+Need temperature-controlled evening handover or custom royal gift wrapping? Reply directly to this WhatsApp chat or call +971 54 373 1674.`;
 
     return this.sendWhatsAppMessage({
       to: recipientPhone,

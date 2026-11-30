@@ -69,7 +69,7 @@ export default function ErrorBoundary({
           </Link>
 
           <a
-            href="https://wa.me/97148006872?text=Hello%20Muschio%20Concierge,%20I%20experienced%20an%20issue%20on%20the%20storefront."
+            href="https://wa.me/971543731674?text=Hello%20Muschio%20Concierge,%20I%20experienced%20an%20issue%20on%20the%20storefront."
             target="_blank"
             rel="noopener noreferrer"
             className="editorial-button-secondary flex items-center gap-2 text-xs py-3 px-6 text-emerald-600 dark:text-emerald-400"

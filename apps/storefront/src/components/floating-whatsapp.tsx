@@ -28,7 +28,7 @@ export function FloatingWhatsApp({
   // Check if floating cart bar is actively shown
   const hasFloatingCartBar = itemCount > 0 && !isPdp && !isExcludedPage;
 
-  const waNumber = settings?.whatsappNumber || "97148006872";
+  const waNumber = settings?.whatsappNumber || "971543731674";
   const waMsg = settings?.whatsappDefaultMsg || (isAr
     ? "مرحباً بكم في مسكيو للعطور الفاخرة، أود الاستفسار عن مجموعة العطور."
     : "Hello Muschio Haute Parfumerie, I would like to inquire about your fragrance collection."

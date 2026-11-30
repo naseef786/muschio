@@ -1443,8 +1443,8 @@ export function App() {
   const [storeSettings, setStoreSettings] = usePersistentState<StoreSettings>("settings", {
     instagramUrl: "https://www.instagram.com/muschio.parfums",
     instagramHandle: "@muschio.parfums",
-    whatsappPhone: "+971 4 800 MUSCHIO",
-    whatsappNumber: "97148006872",
+    whatsappPhone: "+971 54 373 1674",
+    whatsappNumber: "971543731674",
     whatsappDefaultMsg: "Hello Muschio Concierge, I would like assistance with a fragrance recommendation.",
     tiktokUrl: "https://www.tiktok.com/@muschio.haute",
     tiktokHandle: "@muschio.haute",

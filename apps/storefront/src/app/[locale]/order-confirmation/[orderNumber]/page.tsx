@@ -259,7 +259,7 @@ export default function OrderStatusPage(
   ];
 
   const whatsappInquiryUrl =
-    "https://wa.me/97148006872?text=" +
+    "https://wa.me/971543731674?text=" +
     encodeURIComponent(
       isAr
         ? `مرحباً بمستشار مسكيو، أود الاستفسار عن طلبي رقم: ${order?.orderNumber || orderNumber}`

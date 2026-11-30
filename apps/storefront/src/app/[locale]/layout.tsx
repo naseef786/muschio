@@ -48,6 +48,10 @@ export async function generateMetadata(
   const isAr = locale === "ar";
   return {
     metadataBase: new URL("https://www.muschio.ae"),
+    icons: {
+      icon: "/icon.svg",
+      shortcut: "/icon.svg",
+    },
     title: {
       default: isAr
         ? "موسكيو — دار العطور النيش النادرة والفاخرة | دبي والخليج العربي"

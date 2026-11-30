@@ -51,7 +51,7 @@ export default async function ContactPage(
   // Retain the existing dialable number when the display setting uses a vanity name.
   const phone = settings.conciergePhone;
   const dialablePhone = /[a-z]/i.test(phone)
-    ? "+97148006872"
+    ? "+971543731674"
     : phone.replace(/[^+\d]/g, "");
   return (
     <ContactClient
