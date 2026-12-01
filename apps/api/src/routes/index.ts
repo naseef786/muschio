@@ -35,6 +35,9 @@ import { ReviewsService } from "../services/reviews.service";
 import { ContentService } from "../services/content.service";
 import { SearchService } from "../services/search.service";
 import { BannerService } from "../services/banner.service";
+import { OrderLifecycleService } from "../services/order-lifecycle.service";
+import { SupportService } from "../services/support.service";
+import { verifyStorefrontToken } from "../middleware/storefront-auth";
 import { requireAdminAuth, requireRoles } from "../middleware/auth";
 import {
   ProductFilterSchema,
@@ -176,6 +179,26 @@ router.post("/customers/addresses/:id/default", requireCustomerAuth, async (req,
       req.params.id as string,
     );
     res.json({ success: true, data: address, meta: { requestId: req.id } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/customers/sync", requireCustomerAuth, async (req, res, next) => {
+  try {
+    const synced = await CustomerService.getSyncedState(req.customerId!);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, data: synced, meta: { requestId: req.id } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/customers/sync", requireCustomerAuth, async (req, res, next) => {
+  try {
+    const synced = await CustomerService.syncCartAndWishlist(req.customerId!, req.body || {});
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, data: synced, meta: { requestId: req.id } });
   } catch (error) {
     next(error);
   }
@@ -1240,7 +1263,7 @@ router.post(
 
 router.post("/media/upload", sessionLimiter, requireAdminAuth, requireRoles([AdminRole.CATALOG_MANAGER, AdminRole.EDITOR]), async (req, res, next) => {
   try {
-    const { file, folder, publicId, tags, overwrite } = req.body || {};
+    const { file, folder, publicId, fileName, tags, overwrite } = req.body || {};
     if (!file || typeof file !== "string") {
       throw new ApiError(400, "INVALID_INPUT", "file (string or data URI) is required");
     }
@@ -1248,6 +1271,7 @@ router.post("/media/upload", sessionLimiter, requireAdminAuth, requireRoles([Adm
       file,
       folder,
       publicId,
+      fileName,
       tags,
       overwrite,
     });
@@ -1294,6 +1318,179 @@ router.delete("/media", requireAdminAuth, requireRoles([AdminRole.CATALOG_MANAGE
   } catch (err) {
     next(err);
   }
+});
+
+// 15. CUSTOMER & ADMIN HUMAN SUPPORT CHAT
+function optionalCustomerAuth(req: any): string | null {
+  const header = req.headers.authorization;
+  if (!header?.startsWith("Bearer ")) return null;
+  const verified = verifyStorefrontToken(header.slice(7).trim());
+  return verified && "customerId" in verified ? (verified as any).customerId : null;
+}
+
+router.get("/support/availability", async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await SupportService.getAvailability(), meta: { requestId: req.id } });
+  } catch (err) { next(err); }
+});
+
+router.get("/support/conversations", async (req, res, next) => {
+  try {
+    const list = await SupportService.listCustomerConversations({
+      customerId: optionalCustomerAuth(req),
+      guestToken: req.headers["x-support-token"] as string | undefined,
+    });
+    res.json({ success: true, data: list, meta: { requestId: req.id } });
+  } catch (err) { next(err); }
+});
+
+router.post("/support/conversations", sessionLimiter, async (req, res, next) => {
+  try {
+    const created = await SupportService.startConversation({
+      customerId: optionalCustomerAuth(req),
+      guestName: req.body?.guestName,
+      guestEmail: req.body?.guestEmail,
+      guestContactVerify: req.body?.guestContactVerify,
+      guestToken: (req.headers["x-support-token"] as string | undefined) || req.body?.guestToken,
+      orderNumber: req.body?.orderNumber,
+      returnRequestId: req.body?.returnRequestId,
+      subject: req.body?.subject,
+      message: req.body?.message,
+      clientMessageId: req.body?.clientMessageId,
+      ip: req.ip,
+    });
+    res.status(201).json({ success: true, data: created, meta: { requestId: req.id } });
+  } catch (err) { next(err); }
+});
+
+router.get("/support/conversations/:id", async (req, res, next) => {
+  try {
+    const conv = await SupportService.getCustomerConversation({
+      conversationId: String(req.params.id),
+      customerId: optionalCustomerAuth(req),
+      guestToken: req.headers["x-support-token"] as string | undefined,
+      after: typeof req.query.after === "string" ? req.query.after : undefined,
+      markRead: req.query.markRead === "1",
+    });
+    res.json({ success: true, data: conv, meta: { requestId: req.id } });
+  } catch (err) { next(err); }
+});
+
+router.post("/support/conversations/:id/messages", sessionLimiter, async (req, res, next) => {
+  try {
+    const sent = await SupportService.sendCustomerMessage({
+      conversationId: String(req.params.id),
+      customerId: optionalCustomerAuth(req),
+      guestToken: req.headers["x-support-token"] as string | undefined,
+      body: req.body?.body || req.body?.message || "",
+      clientMessageId: req.body?.clientMessageId,
+      ip: req.ip,
+    });
+    res.status(sent.deduplicated ? 200 : 201).json({ success: true, data: sent, meta: { requestId: req.id } });
+  } catch (err) { next(err); }
+});
+
+router.post("/support/conversations/:id/reopen", async (req, res, next) => {
+  try {
+    const conv = await SupportService.customerReopenConversation({
+      conversationId: String(req.params.id),
+      customerId: optionalCustomerAuth(req),
+      guestToken: req.headers["x-support-token"] as string | undefined,
+    });
+    res.json({ success: true, data: conv, meta: { requestId: req.id } });
+  } catch (err) { next(err); }
+});
+
+router.get("/admin/support/availability", requireAdminAuth, requireRoles([AdminRole.ORDER_MANAGER]), async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await SupportService.getAvailability(), meta: { requestId: req.id } });
+  } catch (err) { next(err); }
+});
+
+router.post("/admin/support/availability", requireAdminAuth, requireRoles([AdminRole.ORDER_MANAGER]), async (req, res, next) => {
+  try {
+    const admin = (req as any).admin;
+    res.json({
+      success: true,
+      data: await SupportService.setAvailability({
+        online: Boolean(req.body?.online),
+        adminId: admin.id,
+        adminName: admin.name || admin.email,
+      }),
+      meta: { requestId: req.id },
+    });
+  } catch (err) { next(err); }
+});
+
+router.get("/admin/support/conversations", requireAdminAuth, requireRoles([AdminRole.ORDER_MANAGER]), async (req, res, next) => {
+  try {
+    res.json({
+      success: true,
+      data: await SupportService.adminListConversations({
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        search: typeof req.query.search === "string" ? req.query.search : undefined,
+      }),
+      meta: { requestId: req.id },
+    });
+  } catch (err) { next(err); }
+});
+
+router.get("/admin/support/conversations/:id", requireAdminAuth, requireRoles([AdminRole.ORDER_MANAGER]), async (req, res, next) => {
+  try {
+    res.json({
+      success: true,
+      data: await SupportService.adminGetConversation(req.params.id as string, req.query.markRead !== "0"),
+      meta: { requestId: req.id },
+    });
+  } catch (err) { next(err); }
+});
+
+router.post("/admin/support/conversations/:id/messages", requireAdminAuth, requireRoles([AdminRole.ORDER_MANAGER]), async (req, res, next) => {
+  try {
+    const admin = (req as any).admin;
+    res.status(201).json({
+      success: true,
+      data: await SupportService.adminSendMessage({
+        conversationId: req.params.id as string,
+        adminId: admin.id,
+        adminName: admin.name || admin.email,
+        body: req.body?.body || req.body?.message || "",
+        isInternal: Boolean(req.body?.isInternal),
+        clientMessageId: req.body?.clientMessageId,
+      }),
+      meta: { requestId: req.id },
+    });
+  } catch (err) { next(err); }
+});
+
+router.patch("/admin/support/conversations/:id", requireAdminAuth, requireRoles([AdminRole.ORDER_MANAGER]), async (req, res, next) => {
+  try {
+    const admin = (req as any).admin;
+    res.json({
+      success: true,
+      data: await SupportService.adminUpdateConversation({
+        conversationId: req.params.id as string,
+        adminId: admin.id,
+        status: req.body?.status,
+        assignedAdminId: req.body?.assignedAdminId,
+        orderNumber: req.body?.orderNumber,
+      }),
+      meta: { requestId: req.id },
+    });
+  } catch (err) { next(err); }
+});
+
+router.post("/orders/cancel", async (req, res, next) => {
+  try {
+    const result = await OrderLifecycleService.customerCancelOrRequest({
+      orderNumber: req.body?.orderNumber,
+      reason: req.body?.reason,
+      customerId: optionalCustomerAuth(req),
+      email: req.body?.email,
+      phone: req.body?.phone,
+    });
+    res.json({ success: true, data: result, meta: { requestId: req.id } });
+  } catch (err) { next(err); }
 });
 
 export { router as apiRouter };

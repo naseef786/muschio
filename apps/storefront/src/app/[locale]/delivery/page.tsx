@@ -5,7 +5,6 @@ import { Link } from "../../../navigation";
 import { DeliveryPanel } from "../../../components/delivery-panel";
 import { customerCopy } from "../../../lib/customer-copy";
 import {
-  ShieldCheck,
   Package,
   Thermometer,
   Clock,
@@ -29,11 +28,6 @@ export default function DeliveryPage(
 
   const countries = [
     { code: "AE", nameEn: "United Arab Emirates", nameAr: "الإمارات العربية المتحدة", transitEn: "Same-day / Next-day", transitAr: "نفس اليوم / اليوم التالي" },
-    { code: "SA", nameEn: "Saudi Arabia", nameAr: "المملكة العربية السعودية", transitEn: "2–4 Business Days", transitAr: "٢-٤ أيام عمل" },
-    { code: "QA", nameEn: "Qatar", nameAr: "دولة قطر", transitEn: "2–3 Business Days", transitAr: "٢-٣ أيام عمل" },
-    { code: "KW", nameEn: "Kuwait", nameAr: "دولة الكويت", transitEn: "2–4 Business Days", transitAr: "٢-٤ أيام عمل" },
-    { code: "BH", nameEn: "Bahrain", nameAr: "مملكة البحرين", transitEn: "2–3 Business Days", transitAr: "٢-٣ أيام عمل" },
-    { code: "OM", nameEn: "Oman", nameAr: "سلطنة عُمان", transitEn: "2–4 Business Days", transitAr: "٢-٤ أيام عمل" },
   ];
 
   return (
@@ -41,7 +35,7 @@ export default function DeliveryPage(
       {/* 1. Header (Level Shoes Architectural Style) */}
       <div className="max-w-3xl space-y-3 pb-6 border-b border-luxury-border">
         <span className="eyebrow text-accent">
-          {c("WHITE-GLOVE COURIER · GCC LOGISTICS", "خدمة التوصيل الفاخرة · الشحن الخليجي المعتمد")}
+          {c("WHITE-GLOVE COURIER · UAE LOGISTICS", "خدمة التوصيل الفاخرة · الشحن داخل الإمارات")}
         </span>
         <h1 className="font-serif text-3xl sm:text-5xl text-luxury-text font-normal leading-tight">
           {c(
@@ -67,7 +61,7 @@ export default function DeliveryPage(
                 {c("SELECT DESTINATION", "اختر وجهة التوصيل")}
               </span>
               <h2 className="font-serif text-2xl text-luxury-text font-normal">
-                {c("Calculate GCC Delivery Estimates", "التحقق من خدمات ومواعيد الشحن")}
+                {c("UAE Delivery Estimates", "مواعيد وتكلفة التوصيل في الإمارات")}
               </h2>
             </div>
 
@@ -122,8 +116,8 @@ export default function DeliveryPage(
                   </h4>
                   <p className="text-xs text-luxury-muted leading-relaxed">
                     {c(
-                      "Delicate natural extraits, Taif roses, and aged agarwood attars are insulated against extreme Arabian temperatures during transit.",
-                      "تُحفظ خلاصات الإكستري وورد الطائف ودهن العود المعتق داخل عوازل حرارية لحمايتها من حرارة الصيف الخليجي.",
+                      "Delicate natural extraits, Taif roses, and aged agarwood attars are insulated against warm UAE temperatures during transit.",
+                      "تُحفظ خلاصات الإكستري وورد الطائف ودهن العود المعتق داخل عوازل حرارية لحمايتها من حرارة الصيف.",
                     )}
                   </p>
                 </div>
@@ -148,23 +142,6 @@ export default function DeliveryPage(
 
               <div className="flex items-start gap-3.5">
                 <div className="w-9 h-9 border border-luxury-border flex items-center justify-center flex-shrink-0 text-accent">
-                  <ShieldCheck size={18} />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="font-serif text-base text-luxury-text font-normal">
-                    {c("All Duties & Taxes Cleared", "شامل الجمارك والضرائب الخليجية")}
-                  </h4>
-                  <p className="text-xs text-luxury-muted leading-relaxed">
-                    {c(
-                      "Orders shipped across KSA, Qatar, Kuwait, Bahrain, and Oman arrive with all customs and VAT pre-cleared. No surprise fees upon delivery.",
-                      "تصل جميع الشحنات للخليج خالصّة الضرائب والرسوم الجمركية مسبقاً دون أي مبالغ إضافية عند الاستلام.",
-                    )}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3.5">
-                <div className="w-9 h-9 border border-luxury-border flex items-center justify-center flex-shrink-0 text-accent">
                   <Clock size={18} />
                 </div>
                 <div className="space-y-1">
@@ -173,8 +150,8 @@ export default function DeliveryPage(
                   </h4>
                   <p className="text-xs text-luxury-muted leading-relaxed">
                     {c(
-                      "Enjoy complimentary priority courier delivery across the GCC when your order exceeds 500 AED.",
-                      "استمتع بخدمة التوصيل السريع المجاني في جميع دول مجلس التعاون الخليجي عند وصول قيمة الطلب إلى ٥٠٠ درهم.",
+                      "Enjoy complimentary priority courier delivery across the United Arab Emirates when your order exceeds 500 AED.",
+                      "استمتع بخدمة التوصيل السريع المجاني في كافة إمارات الدولة عند وصول قيمة الطلب إلى ٥٠٠ درهم.",
                     )}
                   </p>
                 </div>

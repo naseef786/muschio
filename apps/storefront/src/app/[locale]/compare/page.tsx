@@ -240,8 +240,8 @@ export default function ComparePage(
           </h1>
           <p className="text-xs sm:text-sm text-luxury-muted font-sans max-w-2xl leading-relaxed">
             {c(
-              "An intimate side-by-side deconstruction of olfactory pyramids, rare harvest concentrations, master noses, and GCC climate sillage.",
-              "تحليل مقارن دقيق للأهرامات العطرية وتراكيز الخلاصات النادرة والأنف العطري وثبات الانتشار في الأجواء الخليجية."
+              "An intimate side-by-side deconstruction of olfactory pyramids, rare harvest concentrations, master noses, and warm-climate sillage.",
+              "تحليل مقارن دقيق للأهرامات العطرية وتراكيز الخلاصات النادرة والأنف العطري وثبات الانتشار في أجواء الإمارات."
             )}
           </p>
         </div>

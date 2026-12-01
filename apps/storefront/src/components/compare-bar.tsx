@@ -51,7 +51,7 @@ export function CompareBar({ locale }: CompareBarProps) {
         <div className={`max-w-7xl mx-auto px-4 ${pillPadding} flex justify-start sm:justify-end transition-all duration-300`}>
           <button
             onClick={() => setIsDockOpen(true)}
-            className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-luxury-surface/95 dark:bg-luxury-surface2/95 backdrop-blur-md border border-accent/60 shadow-xl text-luxury-text hover:border-accent text-xs font-sans tracking-wider uppercase transition-all duration-200 group"
+            className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white/95 dark:bg-luxury-surface2/95 backdrop-blur-md border border-accent/60 shadow-xl text-luxury-text hover:border-accent text-xs font-sans tracking-wider uppercase transition-all duration-200 group"
           >
             <ArrowLeftRight size={15} className="text-accent group-hover:scale-110 transition-transform" />
             <span className="font-medium">
@@ -64,7 +64,7 @@ export function CompareBar({ locale }: CompareBarProps) {
 
       {/* Main Comparison Dock — Harmonized with Luxury Theme Tokens */}
       {isDockOpen && (
-        <div className="bg-luxury-surface/98 dark:bg-luxury-surface2/98 backdrop-blur-xl border-t border-luxury-border shadow-[0_-8px_30px_rgba(0,0,0,0.12)] dark:shadow-[0_-8px_30px_rgba(0,0,0,0.5)] text-luxury-text">
+        <div className="bg-white/95 dark:bg-luxury-surface2/95 backdrop-blur-xl border-t border-luxury-border shadow-[0_-8px_30px_rgba(0,0,0,0.12)] dark:shadow-[0_-8px_30px_rgba(0,0,0,0.5)] text-luxury-text">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4">
             {/* Top Bar inside dock */}
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-luxury-border text-xs font-sans">

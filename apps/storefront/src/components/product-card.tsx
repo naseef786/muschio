@@ -70,7 +70,7 @@ export function ProductCard({
   image,
   images,
   locale = "en",
-  aspectRatio = "3/4",
+  aspectRatio = "4/5",
 }: ProductCardProps) {
   const isAr = locale === "ar";
   const { isInWishlist, toggleWishlist } = useWishlist();

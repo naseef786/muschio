@@ -216,7 +216,7 @@ export function Header({
   const cart = useCart();
   const wishlist = useWishlist();
   const compare = useCompare();
-  const { user, isLoggedIn } = useAuth();
+  const { user, isLoggedIn, openAuthModal } = useAuth();
 
   // Scroll lock when side drawer is open (lock both html and body to prevent scroll chaining on mobile & desktop)
   useEffect(() => {
@@ -336,10 +336,15 @@ export function Header({
   }, [navBrands]);
 
   const announcement = {
-    en: (initialSettings?.announcementBarEn || "COMPLIMENTARY GCC DELIVERY ON ORDERS OVER 500 AED · 100% AUTHENTIC LUXURY FRAGRANCES")
+    en: (initialSettings?.announcementBarEn || "COMPLIMENTARY UAE DELIVERY ON ORDERS OVER 500 AED · 100% AUTHENTIC LUXURY FRAGRANCES")
+      .replace(/\bGCC DELIVERY\b/gi, "UAE DELIVERY")
+      .replace(/\bGCC\b/g, "UAE")
       .replace(/\bMAISON FLACONS\b/gi, "LUXURY FRAGRANCES")
       .replace(/\bFLACONS\b/gi, "FRAGRANCES"),
-    ar: initialSettings?.announcementBarAr || "توصيل سريع مجاني في الخليج للطلبات فوق ٥٠٠ د.إ · عطور أصلية ومضمونة ١٠٠٪",
+    ar: (initialSettings?.announcementBarAr || "توصيل سريع مجاني داخل الإمارات للطلبات فوق ٥٠٠ د.إ · عطور أصلية ومضمونة ١٠٠٪")
+      .replace(/لكافة دول الخليج/g, "داخل الإمارات")
+      .replace(/في الخليج/g, "في الإمارات")
+      .replace(/دول الخليج/g, "الإمارات"),
   };
   const freeShippingThreshold = Number(
     initialSettings?.freeShippingThreshold || 500
@@ -607,7 +612,7 @@ export function Header({
                     <Sparkles size={13} />
                     <span>{c("AI Scent Sommelier", "مستشار العطور الذكي")}</span>
                   </div>
-                  <p className="text-[11px] text-luxury-muted mt-0.5">{c("Algorithmic recommendation matched to climate and taste.", "توصيات ذكية مخصصة لطقس الخليج والذوق الشخصي.")}</p>
+                  <p className="text-[11px] text-luxury-muted mt-0.5">{c("Algorithmic recommendation matched to climate and taste.", "توصيات ذكية مخصصة لأجواء الإمارات والذوق الشخصي.")}</p>
                 </Link>
               </div>
             </div>
@@ -946,7 +951,7 @@ export function Header({
                   {[
                     {
                       name: "Instagram",
-                      href: "https://www.instagram.com/muschio.parfums",
+                      href: "https://www.instagram.com/muschio_ae",
                       icon: (
                         <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
                           <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
@@ -955,28 +960,10 @@ export function Header({
                     },
                     {
                       name: "TikTok",
-                      href: "https://www.tiktok.com/@muschio.haute",
+                      href: "https://www.tiktok.com/@muschio.ae",
                       icon: (
                         <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
                           <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.97v7.05c-.01 2.21-.86 4.33-2.39 5.89-1.54 1.57-3.73 2.45-5.94 2.43-2.21-.01-4.38-.91-5.9-2.5-1.52-1.58-2.34-3.73-2.29-5.94.05-2.21.94-4.34 2.51-5.87 1.57-1.52 3.73-2.34 5.94-2.29.34.01.68.04 1.01.1v4.07c-.33-.09-.68-.13-1.02-.13-1.14-.02-2.25.43-3.05 1.25-.8.81-1.23 1.94-1.18 3.08.05 1.13.56 2.21 1.41 2.96.84.75 1.99 1.13 3.12 1.05 1.13-.07 2.19-.64 2.9-1.52.42-.51.68-1.13.73-1.78.02-1.74.01-3.48.01-5.23V.02h-.37z" />
-                        </svg>
-                      ),
-                    },
-                    {
-                      name: "X (Twitter)",
-                      href: "https://twitter.com/muschio_haute",
-                      icon: (
-                        <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                        </svg>
-                      ),
-                    },
-                    {
-                      name: "YouTube",
-                      href: "https://www.youtube.com/@muschiohaute",
-                      icon: (
-                        <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
                         </svg>
                       ),
                     },
@@ -1021,8 +1008,8 @@ export function Header({
 
               <p className="text-[11px] text-center text-luxury-muted">
                 {c(
-                  "100% Authentic Maison Flacons · Dubai & GCC",
-                  "عطور نيش أصلية ومضمونة ١٠٠٪ · دبي والخليج",
+                  "100% Authentic Fragrances · United Arab Emirates",
+                  "عطور نيش أصلية ومضمونة ١٠٠٪ · الإمارات العربية المتحدة",
                 )}
               </p>
             </div>
@@ -1282,13 +1269,13 @@ export function Header({
               </button>
             </div>
 
-            {/* Complimentary White-Glove GCC Express Delivery Indicator */}
+            {/* Complimentary UAE Express Delivery Indicator */}
             {cart.items.length > 0 && (
               <div className="p-3.5 sm:p-4 bg-luxury-surface2 border-b border-luxury-border">
                 <div className="flex items-center justify-between text-xs mb-1.5">
                   <span className="text-luxury-text font-medium text-[11px] sm:text-xs">
                     {cart.subtotal >= freeShippingThreshold
-                      ? c("Complimentary GCC White-Glove Delivery Unlocked", "الشحن السريع المبرد المجاني مفعل لطلبك")
+                      ? c("Complimentary UAE Delivery Unlocked", "الشحن السريع المبرد المجاني مفعّل لطلبك")
                       : c(
                           `Add AED ${Math.max(0, freeShippingThreshold - cart.subtotal)} for Complimentary Delivery`,
                           `أضف ${Math.max(0, freeShippingThreshold - cart.subtotal)} درهم للحصول على شحن مجاني`,
@@ -1426,6 +1413,25 @@ export function Header({
                   >
                     {c("View Full Shopping Bag", "عرض حقيبة التسوق بالتفصيل")}
                   </Link>
+                  {!isLoggedIn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cart.setCartDrawerOpen(false);
+                        openAuthModal({
+                          mode: "LOGIN",
+                          title: c("Save & Sync Your Bag", "حفظ ومزامنة حقيبتك"),
+                          subtitle: c(
+                            "Sign in or create an account to keep your shopping bag synced across devices.",
+                            "سجّل الدخول أو أنشئ حساباً لحفظ حقيبة التسوق ومزامنتها.",
+                          ),
+                        });
+                      }}
+                      className="w-full text-center text-[11px] text-luxury-muted hover:text-accent underline pt-1 transition-colors"
+                    >
+                      {c("Sign in or create account to save your bag", "سجّل الدخول أو أنشئ حساباً لحفظ الحقيبة")}
+                    </button>
+                  )}
                 </div>
               </div>
             )}

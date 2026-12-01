@@ -809,6 +809,7 @@ model Customer {
   coupons          Coupon[]
   loyaltyTransactions LoyaltyTransaction[]
   loyaltyReservations LoyaltyReservation[]
+  supportConversations SupportConversation[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
@@ -949,6 +950,7 @@ model Order {
   payments          Payment[]
   fulfillments      Fulfillment[]
   returnRequests    ReturnRequest[]
+  supportConversations SupportConversation[]
   loyaltyReservation LoyaltyReservation?
   market            Market?         @relation(fields: [marketId], references: [id], onDelete: SetNull)
   customer          Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
@@ -1417,6 +1419,7 @@ model AdminUser {
   isActive     Boolean    @default(true)
   lastLoginAt  DateTime?
   auditLogs    AuditLog[]
+  assignedSupportConversations SupportConversation[]
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
@@ -1513,4 +1516,66 @@ model HomepageSection {
 
   @@unique([sectionType])
   @@index([isVisible, sortOrder])
+}
+
+// -------------------------------------------------------------
+// 10. HUMAN CUSTOMER SUPPORT CONVERSATIONS
+// -------------------------------------------------------------
+
+enum SupportConversationStatus {
+  OPEN
+  RESOLVED
+}
+
+enum SupportSenderType {
+  CUSTOMER
+  ADMIN
+  SYSTEM
+}
+
+model SupportConversation {
+  id                    String                    @id @default(uuid())
+  conversationCode      String                    @unique
+  customerId            String?
+  guestName             String?
+  guestEmail            String?
+  guestSessionTokenHash String?
+  orderId               String?
+  orderNumber           String?
+  returnRequestId       String?
+  subject               String
+  status                SupportConversationStatus @default(OPEN)
+  assignedAdminId       String?
+  assignedAdminName     String?
+  unreadForCustomer     Int                       @default(0)
+  unreadForAdmin        Int                       @default(0)
+  lastMessageAt         DateTime                  @default(now())
+  resolvedAt            DateTime?
+  customer              Customer?                 @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  order                 Order?                    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  assignedAdmin         AdminUser?                @relation(fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  messages              SupportMessage[]
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+
+  @@index([customerId, status, lastMessageAt])
+  @@index([status, lastMessageAt])
+  @@index([orderId])
+  @@index([orderNumber])
+}
+
+model SupportMessage {
+  id              String              @id @default(uuid())
+  conversationId  String
+  senderType      SupportSenderType
+  senderId        String?
+  senderName      String
+  body            String              @db.Text
+  isInternal      Boolean             @default(false)
+  clientMessageId String?
+  conversation    SupportConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  createdAt       DateTime            @default(now())
+
+  @@unique([conversationId, clientMessageId])
+  @@index([conversationId, createdAt])
 }

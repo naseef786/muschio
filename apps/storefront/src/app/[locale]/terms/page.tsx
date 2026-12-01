@@ -8,7 +8,7 @@ const sections = [
     title: "1. About these terms",
     body: [
       "These Terms and Conditions explain how you may use the Muschio website, place an order, and receive products from us. By using the website or placing an order, you agree to these terms. If you do not agree, please do not use the website.",
-      "Muschio is a fragrance retailer serving customers in the United Arab Emirates and selected GCC destinations. The legal name, licence number, registered address, and VAT details of the operating entity should be shown on your invoice and completed here before publication.",
+      "Muschio is a fragrance retailer serving customers across the United Arab Emirates. The legal name, licence number, registered address, and VAT details of the operating entity should be shown on your invoice and completed here before publication.",
     ],
   },
   {
@@ -60,7 +60,7 @@ const sections = [
     title: "8. Returns, refunds, and damaged items",
     body: [
       "Returns and refunds are handled under our published return policy and applicable UAE consumer-protection rules. Some products may be excluded from return for hygiene, safety, or tamper-related reasons once opened or used. The applicable return conditions will be communicated before or with your order.",
-      "If you receive the wrong product, a defective product, or a product damaged in transit, contact us as soon as possible at concierge@muschio.luxury with your order number, a description of the issue, and supporting photographs. We will assess the issue and provide an appropriate remedy, which may include replacement, repair where applicable, or refund.",
+      "If you receive the wrong product, a defective product, or a product damaged in transit, contact us as soon as possible at farzeen@muschio.ae with your order number, a description of the issue, and supporting photographs. We will assess the issue and provide an appropriate remedy, which may include replacement, repair where applicable, or refund.",
       "Nothing in these terms limits any consumer right or remedy that cannot legally be excluded or restricted.",
     ],
   },
@@ -95,7 +95,7 @@ const sections = [
     title: "13. Complaints and contact",
     body: [
       "If something goes wrong, please contact our concierge team first so we can investigate and resolve it promptly. Include your order number, contact details, and a clear description of the issue.",
-      "Email: concierge@muschio.luxury · Phone: +971 4 800 MUSCHIO",
+      "Email: farzeen@muschio.ae · Phone: +971 54 373 1674",
     ],
   },
   {
@@ -120,7 +120,7 @@ const arabicSections = [
   ["10. محتوى الموقع والملكية الفكرية", "اسم موسكيو وشعاره وصوره ونصوصه وتصميمه وبرمجياته مملوكة لموسكيو أو مرخصة لها. يسمح باستخدام الموقع للتسوق الشخصي فقط، ولا يجوز نسخ المحتوى أو استغلاله تجارياً دون إذن."],
   ["11. الخصوصية والتواصل", "توضح سياسة الخصوصية كيفية جمع المعلومات واستخدامها وحمايتها والاحتفاظ بها. نستخدم المعلومات اللازمة للدفع والتوصيل والدعم ومنع الاحتيال والالتزامات القانونية. يمكن إلغاء الرسائل التسويقية، بينما قد تستمر رسائل الخدمة الخاصة بالطلب."],
   ["12. توفر الخدمة والمسؤولية", "نسعى إلى إبقاء الموقع دقيقاً وآمناً ومتاحاً، لكن لا نضمن عدم انقطاعه. لا تستبعد هذه الشروط أي مسؤولية أو حق للمستهلك لا يجوز استبعاده قانوناً."],
-  ["13. الشكاوى والتواصل", "يرجى التواصل مع فريق الكونسيرج أولاً لحل أي مشكلة بسرعة. البريد الإلكتروني: concierge@muschio.luxury · الهاتف: +971 4 800 MUSCHIO"],
+  ["13. الشكاوى والتواصل", "يرجى التواصل مع فريق الكونسيرج أولاً لحل أي مشكلة بسرعة. البريد الإلكتروني: farzeen@muschio.ae · الهاتف: +971 54 373 1674"],
   ["14. القانون والتحديثات", "تهدف هذه الشروط إلى الخضوع لقوانين دولة الإمارات والقوانين المطبقة في الإمارة التي ترخص الكيان المشغل، مع مراعاة حقوق المستهلك الإلزامية. قد نحدث الشروط عند تغير الخدمات أو المتطلبات القانونية، وسيظهر تاريخ النفاذ الجديد على هذه الصفحة."],
 ];
 

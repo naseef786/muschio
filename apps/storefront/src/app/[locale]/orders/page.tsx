@@ -8,6 +8,7 @@ import { Link } from "../../../navigation";
 import { muschioApi } from "../../../lib/api";
 import { customerCopy } from "../../../lib/customer-copy";
 import { useAuth } from "../../../context/auth-context";
+import { useSupportChat } from "../../../context/support-context";
 import {
   Package,
   Truck,
@@ -23,6 +24,7 @@ import {
   CreditCard,
   MapPin,
   RotateCcw,
+  MessageCircle,
 } from "lucide-react";
 
 type OrderFilterStatus = "ALL" | "ACTIVE" | "DELIVERED" | "CANCELLED";
@@ -42,6 +44,7 @@ export default function MyOrdersPage(
   const c = useCallback((en: string, ar: string) => customerCopy(en, ar, isAr), [isAr]);
 
   const { user, isLoggedIn } = useAuth();
+  const { openSupportChat } = useSupportChat();
 
   const [orders, setOrders] = useState<StorefrontOrder[] | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(true);
@@ -267,8 +270,8 @@ export default function MyOrdersPage(
           </h1>
           <p className="text-xs sm:text-sm text-luxury-muted font-sans leading-relaxed">
             {c(
-              "View your order history, track deliveries across the GCC, and download official receipts.",
-              "استعرض سجل طلباتك، وتتبع شحناتك في دول الخليج، واطلع على إيصالات الشراء والفواتير الضريبية."
+              "View your order history, track deliveries across the UAE, and download official receipts.",
+              "استعرض سجل طلباتك، وتتبع شحناتك في الإمارات، واطلع على إيصالات الشراء والفواتير الضريبية."
             )}
           </p>
         </div>
@@ -574,7 +577,7 @@ export default function MyOrdersPage(
                     <Button asChild variant="accent" size="sm">
                       <Link href={`/track?order=${encodeURIComponent(order.orderNumber)}`}>
                         <Truck size={13} />
-                        <span>{c("Track Delivery", "تتبع الشحنة")}</span>
+                        <span>{c("Track & Manage", "تتبع وإدارة الطلب")}</span>
                       </Link>
                     </Button>
 
@@ -586,6 +589,16 @@ export default function MyOrdersPage(
                         </Link>
                       </Button>
                     )}
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openSupportChat({ orderNumber: order.orderNumber })}
+                    >
+                      <MessageCircle size={13} />
+                      <span>{c("Ask Support", "دعم بشري")}</span>
+                    </Button>
                   </div>
                 </div>
               </div>

@@ -89,7 +89,7 @@ const sections = [
     title: "12. Updates and contact",
     body: [
       "We may update this policy when our services, providers, technology, or legal requirements change. The latest version will be posted on this page with a new effective date.",
-      "For privacy questions, access or deletion requests, marketing preferences, or complaints, email concierge@muschio.luxury and include enough information for us to identify your request. You may also contact us at +971 4 800 MUSCHIO.",
+      "For privacy questions, access or deletion requests, marketing preferences, or complaints, email farzeen@muschio.ae and include enough information for us to identify your request. You may also contact us at +971 54 373 1674.",
     ],
   },
 ];
@@ -106,7 +106,7 @@ const arabicSections = [
   ["9. اختياراتك وحقوقك", "وفق القانون والاستثناءات المشروعة، يمكنك طلب معلومات عن استخدام بياناتك، والحصول على نسخة منها، وتصحيحها أو طلب حذفها أو تقييد معالجتها، والاعتراض على التسويق المباشر، وسحب الموافقة عند انطباق ذلك. قد نتحقق من هويتك ونحتفظ بمعلومات مطلوبة للطلبات أو القانون أو الأمن أو المطالبات."],
   ["10. الأطفال", "الموقع مخصص للبالغين القادرين قانونياً على الشراء. لا نقصد جمع معلومات الأطفال لإنشاء حسابات مستقلة أو للتسويق. تواصل معنا إذا اعتقدت أن طفلاً قدم معلوماته."],
   ["11. الروابط والخدمات الخارجية", "قد يحتوي الموقع على روابط لمواقع العلامات التجارية أو الدفع أو التوصيل أو التواصل الاجتماعي. تخضع هذه المواقع لسياساتها الخاصة، لذا يرجى مراجعتها قبل تقديم المعلومات."],
-  ["12. التحديثات والتواصل", "قد نحدث السياسة عند تغير الخدمات أو المزودين أو التقنية أو المتطلبات القانونية. للاستفسارات أو طلبات الوصول أو الحذف أو تفضيلات التسويق، تواصل عبر concierge@muschio.luxury أو +971 4 800 MUSCHIO."],
+  ["12. التحديثات والتواصل", "قد نحدث السياسة عند تغير الخدمات أو المزودين أو التقنية أو المتطلبات القانونية. للاستفسارات أو طلبات الوصول أو الحذف أو تفضيلات التسويق، تواصل عبر farzeen@muschio.ae أو +971 54 373 1674."],
 ];
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: StorefrontLocale }> }) {

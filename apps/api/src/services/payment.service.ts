@@ -32,6 +32,21 @@ const EventSchema = z.object({
     }),
   }),
 });
+const RefundWebhookSchema = z.object({
+  id: z.string().startsWith("evt_"),
+  type: z.enum(["refund.updated", "charge.refunded"]),
+  livemode: z.boolean(),
+  data: z.object({
+    object: z.object({
+      id: z.string(),
+      payment_intent: z.string().startsWith("pi_").nullable().optional(),
+      amount: z.number().int().nonnegative().optional(),
+      amount_refunded: z.number().int().nonnegative().optional(),
+      status: z.string().optional(),
+      currency: z.string().nullable().optional(),
+    }),
+  }),
+});
 
 /** Verify raw bytes, signed timestamp, and every v1 signature with a replay tolerance. */
 export function verifyStripeSignature(
@@ -529,9 +544,80 @@ export class PaymentService {
         "checkout.session.expired",
         "checkout.session.async_payment_failed",
         "checkout.session.async_payment_succeeded",
+        "refund.updated",
+        "charge.refunded",
       ].includes(envelope.type)
     )
       return { status: "IGNORED" };
+
+    if (envelope.type === "refund.updated" || envelope.type === "charge.refunded") {
+      const refEvent = RefundWebhookSchema.parse(json);
+      if (refEvent.livemode !== process.env.STRIPE_SECRET_KEY!.startsWith("sk_live_")) {
+        throw new ApiError(400, "PAYMENT_MODE_MISMATCH", "Payment mode mismatch");
+      }
+      return prisma.$transaction(async (tx) => {
+        const existing = await tx.webhookEvent.findUnique({ where: { eventId: refEvent.id } });
+        if (existing?.processed) return { status: "ALREADY_PROCESSED" };
+        const obj = refEvent.data.object;
+        const pi = obj.payment_intent;
+        const payment = pi
+          ? await tx.payment.findFirst({
+              where: { gatewayPaymentIntentId: pi, provider: "CREDIT_CARD" },
+              include: { order: true, events: true },
+            })
+          : null;
+        if (!payment) {
+          await tx.webhookEvent.upsert({
+            where: { eventId: refEvent.id },
+            create: { eventId: refEvent.id, provider: "CREDIT_CARD", payload: json as Prisma.InputJsonValue, processed: true },
+            update: { processed: true },
+          });
+          return { status: "IGNORED" };
+        }
+        await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${payment.orderId} FOR UPDATE`;
+        const refundAmountAed =
+          refEvent.type === "charge.refunded"
+            ? Number(((obj.amount_refunded ?? 0) / 100).toFixed(2))
+            : Number(((obj.amount ?? 0) / 100).toFixed(2));
+        const objStatus = (obj.status || "").toLowerCase();
+        const isSuccess = refEvent.type === "charge.refunded" || objStatus === "succeeded";
+        const isFailure = objStatus === "failed" || objStatus === "canceled";
+
+        if (isSuccess) {
+          await tx.paymentEvent.create({
+            data: {
+              paymentId: payment.id,
+              eventType: "REFUND_SUCCEEDED",
+              payload: { refundId: obj.id, amount: refundAmountAed, source: refEvent.type },
+            },
+          });
+          const fullRefund = refundAmountAed >= Number(payment.amount) - 0.01;
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: { status: fullRefund ? "REFUNDED" : "PARTIALLY_REFUNDED" },
+          });
+          if (fullRefund) {
+            await tx.order.update({ where: { id: payment.orderId }, data: { status: "REFUNDED" } });
+          }
+        } else if (isFailure) {
+          await tx.paymentEvent.create({
+            data: {
+              paymentId: payment.id,
+              eventType: "REFUND_FAILED",
+              payload: { refundId: obj.id, amount: refundAmountAed, status: objStatus, source: refEvent.type },
+            },
+          });
+        }
+
+        await tx.webhookEvent.upsert({
+          where: { eventId: refEvent.id },
+          create: { eventId: refEvent.id, provider: "CREDIT_CARD", payload: json as Prisma.InputJsonValue, processed: true },
+          update: { processed: true },
+        });
+        return { status: "PROCESSED" };
+      });
+    }
+
     const event = EventSchema.parse(json);
     if (
       event.livemode !== process.env.STRIPE_SECRET_KEY!.startsWith("sk_live_")
@@ -575,13 +661,96 @@ export class PaymentService {
             "Captured amount does not match order",
           );
         if (payment.status !== "CAPTURED") {
-          if (!["PENDING", "PAYMENT_PENDING"].includes(payment.order.status))
+          const isLateAfterCancelOrExpiry = ["CANCELLED", "PAYMENT_FAILED", "REFUNDED"].includes(payment.order.status);
+          if (isLateAfterCancelOrExpiry) {
+            await tx.payment.update({
+              where: { id: payment.id },
+              data: {
+                status: "CAPTURED",
+                gatewayPaymentIntentId: session.payment_intent || undefined,
+              },
+            });
+            await tx.paymentEvent.create({
+              data: {
+                paymentId: payment.id,
+                eventType: "LATE_PAYMENT_AFTER_CANCELLATION",
+                payload: {
+                  sessionId: session.id,
+                  orderStatus: payment.order.status,
+                  amount: Number(payment.amount),
+                  requiresRefundReview: true,
+                },
+              },
+            });
+            await tx.businessEvent.create({
+              data: {
+                eventName: "PAYMENT_AFTER_CANCELLATION",
+                aggregateType: "ORDER",
+                aggregateId: payment.orderId,
+                payload: {
+                  orderNumber: payment.order.orderNumber,
+                  orderStatus: payment.order.status,
+                  amount: Number(payment.amount),
+                  currency: payment.currency,
+                  message: "Payment succeeded after cancellation/expiry; refund review required.",
+                },
+              },
+            });
+            await tx.webhookEvent.upsert({
+              where: { eventId: event.id },
+              create: {
+                eventId: event.id,
+                provider: "CREDIT_CARD",
+                payload: json as Prisma.InputJsonValue,
+                processed: true,
+              },
+              update: { processed: true },
+            });
+            return { status: "REQUIRES_REFUND_REVIEW" };
+          }
+          if (!["PENDING", "PAYMENT_PENDING", "AUTHORIZED"].includes(payment.order.status))
             throw new ApiError(
               409,
               "ORDER_NOT_PAYABLE",
               "Order requires payment reconciliation",
             );
-          await InventoryService.commitOrderInventory(payment.orderId, tx);
+          try {
+            await InventoryService.commitOrderInventory(payment.orderId, tx);
+          } catch (invErr: any) {
+            if (invErr?.code === "RESERVATION_EXPIRED" || invErr?.code === "INSUFFICIENT_STOCK") {
+              await tx.payment.update({
+                where: { id: payment.id },
+                data: {
+                  status: "CAPTURED",
+                  gatewayPaymentIntentId: session.payment_intent || undefined,
+                },
+              });
+              await tx.businessEvent.create({
+                data: {
+                  eventName: "LATE_PAYMENT_STOCK_CONFLICT",
+                  aggregateType: "ORDER",
+                  aggregateId: payment.orderId,
+                  payload: {
+                    orderNumber: payment.order.orderNumber,
+                    reason: invErr.message,
+                    requiresRefundReview: true,
+                  },
+                },
+              });
+              await tx.webhookEvent.upsert({
+                where: { eventId: event.id },
+                create: {
+                  eventId: event.id,
+                  provider: "CREDIT_CARD",
+                  payload: json as Prisma.InputJsonValue,
+                  processed: true,
+                },
+                update: { processed: true },
+              });
+              return { status: "REQUIRES_REFUND_REVIEW" };
+            }
+            throw invErr;
+          }
           await tx.payment.update({
             where: { id: payment.id },
             data: {
@@ -625,55 +794,262 @@ export class PaymentService {
     });
   }
 
-  /** Issue a provider-backed, idempotent refund and reconcile internal state. */
-  static async refundOrder(orderId: string, reason = "Order refund") {
+  /** Issue a provider-backed, idempotent full or partial refund and reconcile internal state. */
+  static async refundOrder(
+    orderId: string,
+    reason = "Order refund",
+    options?: { amountAed?: number; idempotencyKey?: string; actorId?: string },
+  ) {
     if (!configured()) throw new ApiError(503, "PAYMENTS_UNAVAILABLE", "Stripe is not configured");
 
-    const payment = await prisma.$transaction(async (tx) => {
+    const { payment, refundAmount, alreadyRefunded } = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
       const order = await tx.order.findUnique({ where: { id: orderId } });
       if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
       const captured = await tx.payment.findFirst({
-        where: { orderId, status: "CAPTURED", gatewayPaymentIntentId: { not: null } },
+        where: {
+          orderId,
+          status: { in: ["CAPTURED", "PARTIALLY_REFUNDED"] },
+          gatewayPaymentIntentId: { not: null },
+        },
+        include: { events: true },
         orderBy: { createdAt: "desc" },
       });
       if (!captured?.gatewayPaymentIntentId) {
         throw new ApiError(409, "REFUND_REFERENCE_MISSING", "The captured payment cannot be reconciled for refund");
       }
-      return captured;
+
+      const prevRefunded = captured.events
+        .filter((ev) => ev.eventType === "REFUND_SUCCEEDED" || ev.eventType === "REFUND_PENDING")
+        .reduce((sum, ev) => {
+          const amt = Number((ev.payload as any)?.amount ?? 0);
+          return sum + (Number.isFinite(amt) ? amt : 0);
+        }, 0);
+      const capturedTotal = Number(captured.amount);
+      const remaining = Number(Math.max(0, capturedTotal - prevRefunded).toFixed(2));
+      if (remaining <= 0) {
+        throw new ApiError(409, "ALREADY_REFUNDED", "Captured payment has already been fully refunded.");
+      }
+      const requested =
+        options?.amountAed !== undefined && Number.isFinite(options.amountAed) && options.amountAed > 0
+          ? Number(options.amountAed.toFixed(2))
+          : remaining;
+      if (requested > remaining + 0.01) {
+        throw new ApiError(
+          400,
+          "REFUND_EXCEEDS_CAPTURED",
+          `Requested refund (${requested} ${captured.currency}) exceeds remaining refundable balance (${remaining} ${captured.currency}).`,
+        );
+      }
+
+      return {
+        payment: captured,
+        refundAmount: Math.min(requested, remaining),
+        alreadyRefunded: prevRefunded,
+      };
     });
 
-    const refund = await stripeJsonRequest(
-      "refunds",
-      new URLSearchParams({ payment_intent: payment.gatewayPaymentIntentId! }),
-      `muschio-refund-${payment.id}`,
-    );
-    if (refund.status !== "succeeded") {
-      throw new ApiError(409, "REFUND_PENDING", "Stripe has not completed the refund yet");
+    const amountFils = Math.round(refundAmount * 100);
+    if (amountFils <= 0) {
+      throw new ApiError(400, "INVALID_REFUND_AMOUNT", "Refund amount must be positive.");
     }
+
+    const idemKey =
+      options?.idempotencyKey ||
+      `muschio-refund-${payment.id}-${amountFils}-${Math.round(alreadyRefunded * 100)}`;
+
+    let refund: any;
+    try {
+      refund = await stripeJsonRequest(
+        "refunds",
+        new URLSearchParams({
+          payment_intent: payment.gatewayPaymentIntentId!,
+          amount: String(amountFils),
+        }),
+        idemKey,
+      );
+    } catch (err: any) {
+      await prisma.paymentEvent.create({
+        data: {
+          paymentId: payment.id,
+          eventType: "REFUND_FAILED",
+          payload: { amount: refundAmount, reason, error: err?.message || "Stripe refund failed" },
+        },
+      }).catch(() => null);
+      throw err;
+    }
+
+    if (refund.status === "pending") {
+      await prisma.paymentEvent.create({
+        data: {
+          paymentId: payment.id,
+          eventType: "REFUND_PENDING",
+          payload: {
+            refundId: typeof refund.id === "string" ? refund.id : null,
+            amount: refundAmount,
+            reason,
+            actorId: options?.actorId || null,
+          },
+        },
+      });
+      return {
+        status: "PENDING" as const,
+        refundId: refund.id,
+        amount: refundAmount,
+        currency: payment.currency,
+        providerConfirmed: false,
+      };
+    }
+
+    if (refund.status !== "succeeded") {
+      await prisma.paymentEvent.create({
+        data: {
+          paymentId: payment.id,
+          eventType: "REFUND_FAILED",
+          payload: {
+            refundId: typeof refund.id === "string" ? refund.id : null,
+            amount: refundAmount,
+            status: refund.status,
+            reason,
+          },
+        },
+      }).catch(() => null);
+      throw new ApiError(409, "REFUND_FAILED", `Stripe refund ended with status: ${refund.status}`);
+    }
+
+    const totalAfter = Number((alreadyRefunded + refundAmount).toFixed(2));
+    const isFullRefund = totalAfter >= Number(payment.amount) - 0.01;
 
     const result = await prisma.$transaction(async (tx) => {
       const updatedPayment = await tx.payment.update({
         where: { id: payment.id },
-        data: { status: "REFUNDED" },
+        data: { status: isFullRefund ? "REFUNDED" : "PARTIALLY_REFUNDED" },
       });
-      const updatedOrder = await tx.order.update({
-        where: { id: orderId },
-        data: { status: "REFUNDED" },
-      });
+      const updatedOrder = isFullRefund
+        ? await tx.order.update({ where: { id: orderId }, data: { status: "REFUNDED" } })
+        : await tx.order.findUnique({ where: { id: orderId } });
+
       await tx.paymentEvent.create({
         data: {
           paymentId: payment.id,
           eventType: "REFUND_SUCCEEDED",
-          payload: { refundId: typeof refund.id === "string" ? refund.id : null, reason },
+          payload: {
+            refundId: typeof refund.id === "string" ? refund.id : null,
+            amount: refundAmount,
+            totalRefunded: totalAfter,
+            reason,
+            actorId: options?.actorId || null,
+          },
         },
       });
-      await LoyaltyService.refundOrderRedemption(orderId, tx);
-      return { payment: updatedPayment, order: updatedOrder };
+      if (isFullRefund) {
+        await LoyaltyService.refundOrderRedemption(orderId, tx);
+      }
+      return {
+        status: "SUCCEEDED" as const,
+        refundId: refund.id,
+        amount: refundAmount,
+        totalRefunded: totalAfter,
+        currency: payment.currency,
+        providerConfirmed: true,
+        payment: updatedPayment,
+        order: updatedOrder,
+      };
     });
-    await LoyaltyService.reverseOrderPoints(orderId, reason).catch((err) =>
-      console.error("Failed to reverse earned loyalty points after refund:", err),
-    );
+
+    if (isFullRefund) {
+      await LoyaltyService.reverseOrderPoints(orderId, reason).catch((err) =>
+        console.error("Failed to reverse earned loyalty points after refund:", err),
+      );
+    }
     return result;
+  }
+
+  /**
+   * Explicitly records a manual refund confirmation for COD / offline payments.
+   * Never impersonates a Stripe provider refund.
+   */
+  static async recordManualRefund(params: {
+    orderId: string;
+    amountAed?: number;
+    reason: string;
+    confirmationReference?: string;
+    actorId?: string;
+  }) {
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${params.orderId} FOR UPDATE`;
+      const order = await tx.order.findUnique({
+        where: { id: params.orderId },
+        include: { payments: { include: { events: true }, orderBy: { createdAt: "desc" } } },
+      });
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      const payment = order.payments[0];
+      if (!payment) throw new ApiError(409, "PAYMENT_MISSING", "No payment record on order");
+      if (payment.provider === "CREDIT_CARD" && payment.gatewayPaymentIntentId) {
+        throw new ApiError(409, "USE_STRIPE_REFUND", "Stripe card payments must be refunded through Stripe, not manual confirmation.");
+      }
+
+      const prevRefunded = payment.events
+        .filter((ev) => ev.eventType === "MANUAL_REFUND_CONFIRMED" || ev.eventType === "REFUND_SUCCEEDED")
+        .reduce((sum, ev) => sum + Number((ev.payload as any)?.amount ?? 0), 0);
+      const maxTotal = Number(payment.amount || order.totalAmount);
+      const remaining = Number(Math.max(0, maxTotal - prevRefunded).toFixed(2));
+      if (remaining <= 0) {
+        throw new ApiError(409, "ALREADY_REFUNDED", "Order balance has already been refunded.");
+      }
+
+      const refundAmount =
+        params.amountAed !== undefined && Number.isFinite(params.amountAed) && params.amountAed > 0
+          ? Number(params.amountAed.toFixed(2))
+          : remaining;
+      if (refundAmount > remaining + 0.01) {
+        throw new ApiError(400, "REFUND_EXCEEDS_CAPTURED", `Refund exceeds remaining amount (${remaining} ${order.currency}).`);
+      }
+
+      const totalAfter = Number((prevRefunded + refundAmount).toFixed(2));
+      const isFull = totalAfter >= maxTotal - 0.01;
+
+      const updatedPayment = await tx.payment.update({
+        where: { id: payment.id },
+        data: { status: isFull ? "REFUNDED" : "PARTIALLY_REFUNDED" },
+      });
+      const updatedOrder = isFull
+        ? await tx.order.update({ where: { id: order.id }, data: { status: "REFUNDED" } })
+        : order;
+
+      await tx.paymentEvent.create({
+        data: {
+          paymentId: payment.id,
+          eventType: "MANUAL_REFUND_CONFIRMED",
+          payload: {
+            amount: refundAmount,
+            totalRefunded: totalAfter,
+            reason: params.reason,
+            confirmationReference: params.confirmationReference || "MANUAL_OPERATOR_CONFIRMATION",
+            method: payment.provider,
+            providerConfirmed: false,
+            actorId: params.actorId || null,
+          },
+        },
+      });
+      if (isFull) {
+        await LoyaltyService.refundOrderRedemption(order.id, tx);
+      }
+
+      return {
+        status: "MANUAL_CONFIRMED" as const,
+        amount: refundAmount,
+        totalRefunded: totalAfter,
+        currency: order.currency,
+        providerConfirmed: false,
+        payment: updatedPayment,
+        order: updatedOrder,
+      };
+    }).then(async (res) => {
+      if (res.payment.status === "REFUNDED") {
+        await LoyaltyService.reverseOrderPoints(params.orderId, params.reason).catch(() => null);
+      }
+      return res;
+    });
   }
 }

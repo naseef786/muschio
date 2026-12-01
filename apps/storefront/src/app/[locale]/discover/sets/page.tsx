@@ -491,7 +491,7 @@ export default function DiscoverySetsPage(
           <Truck size={18} className="text-accent flex-shrink-0" />
           <div>
             <span className="font-medium text-luxury-text block">
-              {c("Same-Day GCC Courier", "توصيل سريع بنفس اليوم")}
+              {c("Same-Day UAE Courier", "توصيل سريع بنفس اليوم")}
             </span>
             <span className="text-[11px] text-luxury-muted">
               {c("Climate-controlled transit", "نقل مبرد يحافظ على جودة العطور")}

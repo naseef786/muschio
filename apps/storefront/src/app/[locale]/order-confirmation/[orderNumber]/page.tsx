@@ -9,6 +9,7 @@ import { Link } from "../../../../navigation";
 import { muschioApi } from "../../../../lib/api";
 import { customerCopy } from "../../../../lib/customer-copy";
 import { useCart } from "../../../../context/cart-context";
+import { useAuth } from "../../../../context/auth-context";
 import {
   CheckCircle2,
   Clock,
@@ -53,6 +54,7 @@ export default function OrderStatusPage(
   const [paymentSuccess, setPaymentSuccess] = useState("");
   const [copied, setCopied] = useState(false);
   const cart = useCart();
+  const { isLoggedIn, openAuthModal } = useAuth();
 
   const [processingCard, setProcessingCard] = useState(false);
   const [paymentVerificationPending, setPaymentVerificationPending] = useState(Boolean(sessionId));
@@ -395,6 +397,46 @@ export default function OrderStatusPage(
         </div>
       )}
 
+      {/* Guest Post-Purchase Account Creation Banner */}
+      {!isLoggedIn && order && (
+        <div className="p-5 sm:p-6 border border-accent/40 bg-luxury-surface2 rounded-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <span className="eyebrow text-accent">
+              {c("SAVE THIS ORDER TO YOUR PROFILE", "احفظ هذا الطلب في حسابك")}
+            </span>
+            <h3 className="font-serif text-lg sm:text-xl text-luxury-text font-normal">
+              {c("Create your account in one step", "أنشئ حسابك بخطوة واحدة")}
+            </h3>
+            <p className="text-xs text-luxury-muted leading-relaxed">
+              {c(
+                "Use the details from this order to track shipments anytime, save your UAE address, earn 5% rewards, and sync your wishlist.",
+                "استخدم بيانات هذا الطلب لتتبع الشحنات في أي وقت، وحفظ عنوانك في الإمارات، وكسب ٥٪ نقاط مكافآت، ومزامنة المفضلة.",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              openAuthModal({
+                mode: "SIGNUP",
+                name: order.shippingAddress?.fullName || "",
+                email: order.customerEmail || "",
+                phone: order.shippingAddress?.phone || "",
+                title: c("Save Order & Create Account", "حفظ الطلب وإنشاء حساب"),
+                subtitle: c(
+                  `Your order #${order.orderNumber} and delivery address will automatically link to your profile.`,
+                  `سيتم ربط طلبك #${order.orderNumber} وعنوان التوصيل تلقائياً بحسابك.`,
+                ),
+                redirectTo: "/account",
+              })
+            }
+            className="editorial-button text-xs py-2.5 px-5 shrink-0"
+          >
+            {c("Create Account Now", "إنشاء الحساب الآن")}
+          </button>
+        </div>
+      )}
+
       {/* Real-Time Dispatch Notice (Email & WhatsApp Active) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="p-4 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 flex items-center gap-3.5 rounded-sm">
@@ -610,7 +652,7 @@ export default function OrderStatusPage(
                   </span>
                 </div>
                 <div className="font-semibold text-xs text-neutral-900 dark:text-white pt-1">
-                  {order.carrier || "Muschio GCC Climate Courier"}
+                  {order.carrier || "Muschio UAE Climate Courier"}
                 </div>
                 {order.trackingNumber && (
                   <div className="flex items-center gap-1.5 pt-1 font-mono text-xs text-neutral-900 dark:text-white">
@@ -641,7 +683,7 @@ export default function OrderStatusPage(
                     : c("Next 24–48 Hours", "خلال ٢٤ إلى ٤٨ ساعة")}
                 </div>
                 <div className="text-[10px] text-neutral-400 pt-0.5">
-                  {c("White-Glove GCC Delivery", "توصيل فاخر للباب")}
+                  {c("White-Glove UAE Delivery", "توصيل فاخر للباب")}
                 </div>
               </div>
 
@@ -656,7 +698,7 @@ export default function OrderStatusPage(
                 <div className="font-semibold text-xs text-neutral-900 dark:text-white pt-1 truncate">
                   {order.shippingAddress
                     ? `${order.shippingAddress.city || "Dubai"}, ${order.shippingAddress.country || "United Arab Emirates"}`
-                    : c("United Arab Emirates / GCC", "الإمارات العربية المتحدة / الخليج")}
+                    : c("United Arab Emirates", "الإمارات العربية المتحدة")}
                 </div>
                 <div className="text-[10px] text-neutral-400 truncate pt-0.5">
                   {order.customerName || "Muschio Client"}
@@ -678,7 +720,7 @@ export default function OrderStatusPage(
                   <PriceDisplay price={order.totalAmount} locale={locale} size="sm" />
                 </div>
                 <div className="flex items-start justify-between gap-3">
-                  <span>{c("White-Glove GCC Express Shipping", "الشحن السريع المبرد")}</span>
+                  <span>{c("White-Glove UAE Express Shipping", "الشحن السريع المبرد")}</span>
                   <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                     {c("Complimentary", "مجاني")}
                   </span>

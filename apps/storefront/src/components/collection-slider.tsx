@@ -317,7 +317,7 @@ export function CollectionSlider({
 
       {/* 2. Optional Collection Filter Tabs */}
       {enableTabs && tabs.length > 1 && (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-4 pt-1">
+        <div className="flex flex-wrap items-center gap-2 pb-4 pt-1">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -362,7 +362,7 @@ export function CollectionSlider({
           {displayProducts.map((product) => (
             <div
               key={product.slug}
-              className="w-[280px] sm:w-[310px] md:w-[330px] lg:w-[350px] shrink-0 snap-start flex flex-col"
+              className="w-[172px] sm:w-[210px] md:w-[235px] lg:w-[255px] xl:w-[265px] shrink-0 snap-start flex flex-col"
               onClickCapture={(e) => {
                 if (hasMoved) {
                   e.preventDefault();
@@ -384,7 +384,7 @@ export function CollectionSlider({
                 images={product.images}
                 badge={product.badge}
                 locale={locale}
-                aspectRatio="3/4"
+                aspectRatio="4/5"
               />
             </div>
           ))}

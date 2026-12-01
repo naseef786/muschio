@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { muschioApi } from "../../../lib/api";
 import { customerCopy } from "../../../lib/customer-copy";
+import { useSupportChat } from "../../../context/support-context";
 import { PriceDisplay } from "@muschio/ui";
 import { Link } from "../../../navigation";
 import {
@@ -42,12 +43,14 @@ export default function OrderTrackingPage(
 
   const isAr = locale === "ar";
   const c = useCallback((en: string, ar: string) => customerCopy(en, ar, isAr), [isAr]);
+  const { openSupportChat } = useSupportChat();
 
   const searchParams = useSearchParams();
   const initialRef = searchParams.get("ref") || searchParams.get("order") || "";
+  const initialContact = searchParams.get("email") || searchParams.get("phone") || "";
 
   const [orderQuery, setOrderQuery] = useState(initialRef);
-  const [emailOrPhone, setEmailOrPhone] = useState("");
+  const [emailOrPhone, setEmailOrPhone] = useState(initialContact);
   const [loading, setLoading] = useState(false);
   const [orderData, setOrderData] = useState<any | null>(null);
   const [searchError, setSearchError] = useState("");
@@ -58,15 +61,66 @@ export default function OrderTrackingPage(
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [recentOrderRef, setRecentOrderRef] = useState<string | null>(null);
   const lookupContactRef = useRef<string | undefined>(undefined);
+  const inFlightLookupRef = useRef<boolean>(false);
 
   // 7-Day Guarantee RMA Return Modal State
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [returnReason, setReturnReason] = useState("Pristine Sealed Bottle (Changed Mind)");
   const [returnAction, setReturnAction] = useState<"REFUND" | "STORE_CREDIT" | "REPLACEMENT">("REFUND");
   const [returnNotes, setReturnNotes] = useState("");
+  const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
+  const [returnEvidenceInput, setReturnEvidenceInput] = useState("");
   const [returnSubmitting, setReturnSubmitting] = useState(false);
   const [returnSuccessData, setReturnSuccessData] = useState<any | null>(null);
   const [returnError, setReturnError] = useState("");
+
+  // Customer Cancellation State
+  const [showCancelBox, setShowCancelBox] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelSubmitting, setCancelSubmitting] = useState(false);
+  const [cancelResultMsg, setCancelResultMsg] = useState("");
+  const [cancelError, setCancelError] = useState("");
+
+  const handleCancelOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderData?.orderNumber || cancelSubmitting) return;
+    setCancelSubmitting(true);
+    setCancelError("");
+    setCancelResultMsg("");
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const jwt = localStorage.getItem("muschio_session_token");
+      if (jwt) headers["Authorization"] = `Bearer ${jwt}`;
+      const contact = lookupContactRef.current || emailOrPhone.trim();
+      const res = await fetch("/api/v1/orders/cancel", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          orderNumber: orderData.orderNumber,
+          reason: cancelReason.trim() || "Customer cancellation request",
+          email: contact.includes("@") ? contact : undefined,
+          phone: !contact.includes("@") && contact ? contact : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Unable to cancel order");
+      }
+      const mode = json.data?.mode;
+      setCancelResultMsg(
+        mode === "REQUESTED" || mode === "ALREADY_REQUESTED"
+          ? c("Cancellation request submitted and awaiting staff review.", "تم إرسال طلب الإلغاء وهو قيد مراجعة فريق المتجر.")
+          : c("Your order has been cancelled and reserved stock released.", "تم إلغاء طلبك وتحرير المخزون المحجوز."),
+      );
+      setShowCancelBox(false);
+      setCancelReason("");
+      await performLookup(orderData.orderNumber, contact, true);
+    } catch (err: any) {
+      setCancelError(err?.message || c("Could not cancel order.", "تعذر إلغاء الطلب."));
+    } finally {
+      setCancelSubmitting(false);
+    }
+  };
 
   const handleRequestReturn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,22 +129,35 @@ export default function OrderTrackingPage(
     setReturnError("");
 
     try {
-      const itemsPayload = Array.isArray(orderData.items)
-        ? orderData.items.map((it: any) => ({
-            orderItemId: it.id,
-            quantity: it.quantity || 1,
-          }))
-        : [];
+      const itemsPayload = Object.entries(returnQuantities)
+        .filter(([, qty]) => Number(qty) > 0)
+        .map(([orderItemId, quantity]) => ({ orderItemId, quantity: Number(quantity) }));
+
+      if (itemsPayload.length === 0) {
+        throw new Error(c("Select at least one item and quantity to return.", "اختر منتجاً واحداً على الأقل وكميته للاسترجاع."));
+      }
+
+      const evidenceImages = returnEvidenceInput
+        .split(/\r?\n|,/)
+        .map((s) => s.trim())
+        .filter((s) => /^https?:\/\//i.test(s));
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const jwt = localStorage.getItem("muschio_session_token");
+      if (jwt) headers["Authorization"] = `Bearer ${jwt}`;
+      const contact = lookupContactRef.current || emailOrPhone.trim();
 
       const res = await fetch("/api/v1/returns", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           orderId: orderData.id,
-          customerId: orderData.customerId || "guest",
+          email: contact.includes("@") ? contact : undefined,
+          phone: !contact.includes("@") && contact ? contact : undefined,
           reason: returnReason,
           requestedAction: returnAction,
           items: itemsPayload,
+          evidenceImages,
           notes: returnNotes.trim() || undefined,
         }),
       });
@@ -98,6 +165,9 @@ export default function OrderTrackingPage(
       const json = await res.json();
       if (json.success && json.data) {
         setReturnSuccessData(json.data);
+        setReturnQuantities({});
+        setReturnEvidenceInput("");
+        setReturnNotes("");
         if (orderData?.orderNumber) {
           void performLookup(orderData.orderNumber, undefined, true);
         }
@@ -108,7 +178,7 @@ export default function OrderTrackingPage(
       setReturnError(
         err?.message ||
           c(
-            "Unable to submit return request. Please contact our concierge.",
+            "Unable to submit return request. Please contact our support team.",
             "تعذر تسجيل طلب الاسترجاع. يرجى التواصل مع خدمة العملاء.",
           ),
       );
@@ -140,6 +210,8 @@ export default function OrderTrackingPage(
     async (ref: string, contact?: string, isSilent = false) => {
       const cleanRef = ref.trim();
       if (!cleanRef) return;
+      if (isSilent && inFlightLookupRef.current) return;
+      inFlightLookupRef.current = true;
       if (!isSilent) {
         lookupContactRef.current = contact?.trim() || undefined;
       } else if (contact?.trim()) {
@@ -196,6 +268,7 @@ export default function OrderTrackingPage(
           );
         }
       } finally {
+        inFlightLookupRef.current = false;
         if (!isSilent) setLoading(false);
         setIsSyncing(false);
       }
@@ -206,9 +279,9 @@ export default function OrderTrackingPage(
   // Initial lookup on mount or param change
   useEffect(() => {
     if (initialRef) {
-      void performLookup(initialRef);
+      void performLookup(initialRef, initialContact || undefined);
     }
-  }, [initialRef, performLookup]);
+  }, [initialRef, initialContact, performLookup]);
 
   // Real-Time Background Synchronization every 4 seconds
   useEffect(() => {
@@ -220,7 +293,7 @@ export default function OrderTrackingPage(
       if (typeof document !== "undefined" && document.visibilityState === "visible" && !isTerminal) {
         void performLookup(currentRef, lookupContactRef.current, true);
       }
-    }, 4000);
+    }, 8000);
 
     const secondsTimer = setInterval(() => {
       setSecondsAgo((s) => s + 1);
@@ -295,14 +368,6 @@ export default function OrderTrackingPage(
     },
   ];
 
-  const whatsappInquiryUrl =
-    "https://wa.me/971543731674?text=" +
-    encodeURIComponent(
-      isAr
-        ? `مرحباً، أود الاستفسار عن حالة طلبي رقم: ${orderData?.orderNumber || orderQuery}`
-        : `Hello Muschio Concierge, I would like to inquire about my order #${orderData?.orderNumber || orderQuery}`,
-    );
-
   return (
     <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-14 space-y-10 font-sans">
       {/* 1. Minimalist Luxury Breadcrumbs (Level Shoes Pattern) */}
@@ -338,8 +403,8 @@ export default function OrderTrackingPage(
         </h1>
         <p className="text-xs sm:text-sm text-neutral-500 max-w-2xl leading-relaxed">
           {c(
-            "Enter your official order reference number to monitor real-time temperature-regulated transit and dispatch updates across the GCC.",
-            "أدخل الرقم المرجعي لمتابعة التحديثات المباشرة ومسار التوصيل المبرد لشحنتك في كافة دول مجلس التعاون الخليجي.",
+            "Enter your official order reference number to monitor real-time temperature-regulated transit and dispatch updates across the UAE.",
+            "أدخل الرقم المرجعي لمتابعة التحديثات المباشرة ومسار التوصيل المبرد لشحنتك داخل الإمارات العربية المتحدة.",
           )}
         </p>
       </div>
@@ -455,182 +520,200 @@ export default function OrderTrackingPage(
             </div>
           )}
 
-          {/* Active Return & RMA Reverse Logistics Card */}
+          {/* Active Returns & Reverse Logistics Cards */}
           {Array.isArray(orderData.returnRequests) && orderData.returnRequests.length > 0 && (
-            <div className="bg-gradient-to-br from-neutral-900 to-neutral-950 text-white border border-neutral-800 p-6 sm:p-8 rounded-sm space-y-6 shadow-xl">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-800 pb-5">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs text-amber-400 font-mono">
-                    <RotateCcw size={14} className="animate-pulse" />
-                    <span className="uppercase tracking-widest font-semibold text-[10px]">
-                      {c("WHITE-GLOVE REVERSE LOGISTICS & RETURN TRACKING", "تتبع مسار الإرجاع والتسليم العكسي")}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-base sm:text-lg font-bold text-white">
-                      {orderData.returnRequests[0].returnNumber}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => copyText(orderData.returnRequests[0].returnNumber, "ref")}
-                      className="p-1 rounded text-neutral-400 hover:text-white transition-colors"
-                      title={c("Copy RMA reference", "نسخ رقم الاسترجاع")}
-                    >
-                      {copiedRef ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                    </button>
-                  </div>
-                  <p className="text-xs text-neutral-400">
-                    {c(
-                      "7-Day Guarantee RMA Request initiated for this order.",
-                      "تم تسجيل طلب الاسترجاع بموجب ضمان التجربة لمدة 7 أيام.",
-                    )}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {/* Status Badge */}
-                  <span
-                    className={`px-3 py-1.5 text-xs font-mono uppercase tracking-wider font-semibold rounded-none border ${
-                      orderData.returnRequests[0].status === "COMPLETED"
-                        ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-                        : orderData.returnRequests[0].status === "REJECTED"
-                        ? "bg-rose-500/20 text-rose-400 border-rose-500/40"
-                        : orderData.returnRequests[0].status === "IN_TRANSIT" || orderData.returnRequests[0].status === "AUTHORIZED"
-                        ? "bg-blue-500/20 text-blue-400 border-blue-500/40"
-                        : "bg-amber-500/20 text-amber-400 border-amber-500/40"
-                    }`}
-                  >
-                    {orderData.returnRequests[0].status === "COMPLETED"
-                      ? c("RETURN COMPLETED & RESOLVED", "تم استكمال الاسترجاع والتسوية")
-                      : orderData.returnRequests[0].status === "REJECTED"
-                      ? c("RETURN REJECTED", "تم رفض طلب الاسترجاع")
-                      : orderData.returnRequests[0].status === "IN_TRANSIT"
-                      ? c("COURIER IN TRANSIT", "مندوب الشحن في الطريق للمستودع")
-                      : orderData.returnRequests[0].status === "AUTHORIZED"
-                      ? c("AUTHORIZED · PICKUP SCHEDULED", "تمت الموافقة · جاري جدولة الاستلام")
-                      : orderData.returnRequests[0].status === "RECEIVED_AT_WAREHOUSE"
-                      ? c("RECEIVED AT ATELIER", "تم الاستلام في الورشة للفحص")
-                      : c("REQUEST PENDING REVIEW", "طلب الاسترجاع قيد المراجعة")}
-                  </span>
-                </div>
-              </div>
-
-              {/* Reverse Logistics Timeline */}
-              {(() => {
-                const ret = orderData.returnRequests[0];
+            <div id="returns" className="space-y-4">
+              {orderData.returnRequests.map((ret: any) => {
                 const retStatus = ret.status;
+                const pickup = ret.pickup || {};
                 const retStep =
                   retStatus === "COMPLETED"
                     ? 4
-                    : retStatus === "RECEIVED_AT_WAREHOUSE"
+                    : retStatus === "RECEIVED_AT_WAREHOUSE" || retStatus === "INSPECTING"
                     ? 3
                     : retStatus === "IN_TRANSIT" || retStatus === "AUTHORIZED"
                     ? 2
                     : 1;
 
                 const retSteps = [
-                  { num: 1, titleEn: "RMA Initiated", titleAr: "تسجيل الطلب", descEn: "Request logged under 7-day guarantee", descAr: "تم تسجيل الطلب في النظام" },
-                  { num: 2, titleEn: "Courier Dispatch", titleAr: "مندوب الشحن", descEn: "Doorstep pickup and verification", descAr: "استلام المندوب للعبوة المغلفة" },
-                  { num: 3, titleEn: "Atelier Inspection", titleAr: "فحص الورشة", descEn: "Weight & integrity confirmation", descAr: "فحص سلامة العبوة والوزن" },
-                  { num: 4, titleEn: ret.requestedAction === "STORE_CREDIT" ? "Credit Issued" : "Refund Settled", titleAr: ret.requestedAction === "STORE_CREDIT" ? "رصيد المتجر" : "استرداد المبلغ", descEn: ret.requestedAction === "STORE_CREDIT" ? "Store voucher active" : "Reimbursed to payment method", descAr: ret.requestedAction === "STORE_CREDIT" ? "تم تفعيل كود الرصيد" : "تم تحويل المبلغ للبطاقة" },
+                  { num: 1, titleEn: "RMA Initiated", titleAr: "تسجيل الطلب", descEn: "Return request logged", descAr: "تم تسجيل الطلب في النظام" },
+                  { num: 2, titleEn: "Return Collection", titleAr: "استلام المرتجع", descEn: pickup.status === "FAILED_PICKUP" ? "Pickup attempt failed · reschedule" : pickup.status === "COLLECTED" ? "Parcel collected by courier" : "Pickup arrangement", descAr: pickup.status === "FAILED_PICKUP" ? "تعذر الاستلام · جاري إعادة الجدولة" : "تنسيق استلام الطرد" },
+                  { num: 3, titleEn: "Warehouse Inspection", titleAr: "فحص المستودع", descEn: "Physical check & disposition", descAr: "فحص سلامة العبوة" },
+                  { num: 4, titleEn: ret.requestedAction === "STORE_CREDIT" ? "Credit Issued" : "Refund Status", titleAr: ret.requestedAction === "STORE_CREDIT" ? "رصيد المتجر" : "حالة الاسترداد", descEn: ret.refundStatus || "Resolution finalized", descAr: "حالة التسوية المالية" },
                 ];
 
-                const reverseTracking =
-                  ret.trackingNumber ||
-                  `DXB-RET-${ret.returnNumber.replace(/[^0-9]/g, "").slice(-6) || "882104"}`;
-
                 return (
-                  <div className="space-y-6">
-                    {/* Stepper Bar */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      {retSteps.map((st) => {
-                        const isDone = retStep >= st.num;
-                        const isCurr = retStep === st.num;
-                        return (
-                          <div
-                            key={st.num}
-                            className={`p-3 border rounded-none text-start space-y-1 ${
-                              isCurr
-                                ? "border-amber-400 bg-amber-400/10"
-                                : isDone
-                                ? "border-emerald-500/40 bg-emerald-500/10"
-                                : "border-neutral-800 bg-neutral-900/40 opacity-50"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between text-xs font-mono font-bold">
-                              <span>0{st.num}. {c(st.titleEn, st.titleAr)}</span>
-                              {isDone && <Check size={13} className="text-emerald-400" />}
-                            </div>
-                            <p className="text-[11px] text-neutral-400 leading-snug">
-                              {c(st.descEn, st.descAr)}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Reverse Logistics Details Grid */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-4 border-t border-neutral-800 text-xs font-sans">
-                      <div className="p-3 bg-neutral-900/80 border border-neutral-800 space-y-1">
-                        <span className="text-[10px] uppercase font-mono text-neutral-400 block">
-                          {c("REVERSE COURIER", "شركة الشحن العكسي")}
-                        </span>
-                        <div className="font-semibold text-white">
-                          {ret.carrier || "Muschio GCC Reverse Logistics"}
+                  <div key={ret.id} className="bg-gradient-to-br from-neutral-900 to-neutral-950 text-white border border-neutral-800 p-6 sm:p-8 rounded-sm space-y-5 shadow-xl">
+                    <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-800 pb-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 text-xs text-amber-400 font-mono">
+                          <RotateCcw size={14} />
+                          <span className="uppercase tracking-widest font-semibold text-[10px]">
+                            {c("RETURN & COLLECTION TRACKING", "تتبع الاسترجاع واستلام الطرد")}
+                          </span>
                         </div>
-                        <div className="flex items-center gap-2 pt-1 font-mono text-[11px] text-amber-400">
-                          <span>{reverseTracking}</span>
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono text-base sm:text-lg font-bold text-white">
+                            {ret.returnNumber}
+                          </span>
                           <button
                             type="button"
-                            onClick={() => copyText(reverseTracking, "tracking")}
-                            className="text-neutral-400 hover:text-white"
-                            title={c("Copy reverse tracking", "نسخ رقم الشحنة العكسية")}
+                            onClick={() => copyText(ret.returnNumber, "ref")}
+                            className="p-1 rounded text-neutral-400 hover:text-white transition-colors"
+                            title={c("Copy RMA reference", "نسخ رقم الاسترجاع")}
                           >
-                            {copiedTracking ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                            {copiedRef ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
                           </button>
                         </div>
                       </div>
 
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-3 py-1.5 text-xs font-mono uppercase tracking-wider font-semibold rounded-none border ${
+                            retStatus === "COMPLETED"
+                              ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
+                              : retStatus === "REJECTED"
+                              ? "bg-rose-500/20 text-rose-400 border-rose-500/40"
+                              : retStatus === "INSPECTING" || retStatus === "RECEIVED_AT_WAREHOUSE"
+                              ? "bg-purple-500/20 text-purple-300 border-purple-500/40"
+                              : "bg-amber-500/20 text-amber-400 border-amber-500/40"
+                          }`}
+                        >
+                          {retStatus}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openSupportChat({
+                              orderNumber: orderData.orderNumber,
+                              returnRequestId: ret.id,
+                              subject: `Return ${ret.returnNumber} Support`,
+                            })
+                          }
+                          className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-medium flex items-center gap-1.5 border border-white/15"
+                        >
+                          <MessageSquare size={12} />
+                          <span>{c("Ask Support", "تواصل مع الدعم")}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {retStatus !== "REJECTED" && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        {retSteps.map((st) => {
+                          const isDone = retStep >= st.num;
+                          const isCurr = retStep === st.num;
+                          return (
+                            <div
+                              key={st.num}
+                              className={`p-3 border rounded-none text-start space-y-1 ${
+                                isCurr
+                                  ? "border-amber-400 bg-amber-400/10"
+                                  : isDone
+                                  ? "border-emerald-500/40 bg-emerald-500/10"
+                                  : "border-neutral-800 bg-neutral-900/40 opacity-50"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-xs font-mono font-bold">
+                                <span>0{st.num}. {c(st.titleEn, st.titleAr)}</span>
+                                {isDone && <Check size={13} className="text-emerald-400" />}
+                              </div>
+                              <p className="text-[11px] text-neutral-400 leading-snug">{c(st.descEn, st.descAr)}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Returned Items */}
+                    {Array.isArray(ret.items) && ret.items.length > 0 && (
+                      <div className="flex flex-wrap gap-2 text-xs">
+                        {ret.items.map((rit: any) => (
+                          <span key={rit.id} className="px-2.5 py-1 bg-neutral-900 border border-neutral-800 text-neutral-200 font-mono">
+                            {c(rit.productNameEn || "Item", rit.productNameAr || rit.productNameEn || "منتج")} × {rit.quantity}
+                            {rit.condition ? ` (${rit.condition})` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Customer-Visible Decision & Failed Pickup Note */}
+                    {ret.customerDecisionNote && (
+                      <div className="p-3 bg-neutral-900 border border-neutral-700 text-xs text-neutral-200">
+                        {ret.customerDecisionNote}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-neutral-800 text-xs font-sans">
                       <div className="p-3 bg-neutral-900/80 border border-neutral-800 space-y-1">
                         <span className="text-[10px] uppercase font-mono text-neutral-400 block">
-                          {c("REQUESTED RESOLUTION", "طريقة التسوية المطلوبة")}
+                          {c("RETURN PICKUP", "استلام المرتجع")}
                         </span>
                         <div className="font-semibold text-white">
-                          {ret.requestedAction === "STORE_CREDIT"
-                            ? c("Store Credit Voucher (Valid 12M)", "رصيد متجر فاخر (صالح ١٢ شهر)")
-                            : c("Refund to Original Payment", "استرداد للبطاقة البنكية الأصلية")}
+                          {pickup.status || "NOT_SCHEDULED"}
+                          {pickup.carrier ? ` · ${pickup.carrier}` : ""}
                         </div>
-                        <div className="text-[11px] text-neutral-400">
-                          {c("Zero restocking fees on sealed bottles", "بدون أي رسوم استرجاع للعبوات السليمة")}
-                        </div>
+                        {pickup.scheduledWindow && (
+                          <div className="text-[11px] text-neutral-300">
+                            {c("Window:", "الموعد:")} {pickup.scheduledWindow}
+                          </div>
+                        )}
+                        {pickup.address && (
+                          <div className="text-[11px] text-neutral-400">{pickup.address}</div>
+                        )}
+                        {pickup.pickupReference && (
+                          <div className="font-mono text-[11px] text-amber-400">Ref: {pickup.pickupReference}</div>
+                        )}
+                        {pickup.failedReason && (
+                          <div className="text-[11px] text-rose-400">
+                            {c("Failed pickup:", "تعذر الاستلام:")} {pickup.failedReason}
+                            {pickup.rescheduledWindow ? ` → ${pickup.rescheduledWindow}` : ""}
+                          </div>
+                        )}
                       </div>
 
                       <div className="p-3 bg-neutral-900/80 border border-neutral-800 space-y-1">
                         <span className="text-[10px] uppercase font-mono text-neutral-400 block">
-                          {c("SETTLEMENT STATUS", "حالة التسوية المالية")}
+                          {c("REQUESTED RESOLUTION", "الإجراء المطلوب")}
                         </span>
                         <div className="font-semibold text-white">
-                          {ret.status === "COMPLETED" ? (
-                            <span className="text-emerald-400 flex items-center gap-1.5 font-mono">
-                              <CheckCircle2 size={13} />
-                              {ret.reason?.includes("CREDIT-RET-")
-                                ? c(`Voucher Issued: ${ret.reason.match(/CREDIT-RET-\d+/)?.[0] || "Active"}`, `تم إصدار القسيمة: ${ret.reason.match(/CREDIT-RET-\d+/)?.[0] || "فعالة"}`)
-                                : c("Refund Reconciled", "تم تحويل المبلغ")}
+                          {ret.requestedAction === "STORE_CREDIT"
+                            ? c("Store Credit Voucher", "رصيد متجر")
+                            : ret.requestedAction === "REPLACEMENT"
+                            ? c("Replacement", "استبدال")
+                            : c("Refund to Original Payment", "استرداد للبطاقة الأصلية")}
+                        </div>
+                        <div className="text-[11px] text-neutral-400">{ret.reason}</div>
+                      </div>
+
+                      <div className="p-3 bg-neutral-900/80 border border-neutral-800 space-y-1">
+                        <span className="text-[10px] uppercase font-mono text-neutral-400 block">
+                          {c("REFUND & VOUCHER STATUS", "حالة الاسترداد")}
+                        </span>
+                        <div className="font-semibold text-white">
+                          {ret.refundStatus === "STORE_CREDIT_ISSUED" && ret.voucherCode ? (
+                            <span className="text-emerald-400 font-mono">
+                              {c("Voucher:", "القسيمة:")} {ret.voucherCode}
                             </span>
+                          ) : ret.refundStatus === "SUCCEEDED" || ret.refundStatus === "MANUAL_CONFIRMED" ? (
+                            <span className="text-emerald-400">
+                              {c("Completed", "مكتمل")} ({Number(ret.refundAmount || 0).toFixed(2)} {orderData.currency || "AED"})
+                            </span>
+                          ) : ret.refundStatus === "PENDING" ? (
+                            <span className="text-amber-400">{c("Refund Pending", "الاسترداد قيد المعالجة")}</span>
+                          ) : ret.refundStatus === "FAILED" ? (
+                            <span className="text-rose-400">{c("Refund Failed — Support Required", "فشل الاسترداد — تواصل مع الدعم")}</span>
                           ) : (
-                            <span className="text-amber-400">
-                              {c("Pending Atelier Inspection", "بانتظار وصول وفحص العبوة")}
+                            <span className="text-neutral-300">
+                              {c("Awaiting Warehouse Inspection", "بانتظار الاستلام والفحص")}
                             </span>
                           )}
-                        </div>
-                        <div className="text-[11px] text-neutral-400 truncate">
-                          {ret.reason ? ret.reason.split("|")[0].trim() : c("Sealed bottle guarantee", "ضمان العبوة المغلقة")}
                         </div>
                       </div>
                     </div>
                   </div>
                 );
-              })()}
+              })}
             </div>
           )}
 
@@ -776,7 +859,7 @@ export default function OrderTrackingPage(
                   </span>
                 </div>
                 <div className="font-semibold text-xs text-neutral-900 dark:text-white pt-1">
-                  {orderData.carrier || "Muschio GCC Climate Courier"}
+                  {orderData.carrier || "Muschio UAE Climate Courier"}
                 </div>
                 {orderData.trackingNumber && (
                   <div className="flex items-center gap-2 pt-1 font-mono text-xs text-neutral-900 dark:text-white">
@@ -818,7 +901,7 @@ export default function OrderTrackingPage(
                     : c("Next 24–48 Hours", "خلال ٢٤ إلى ٤٨ ساعة")}
                 </div>
                 <div className="text-[10px] text-neutral-400 pt-0.5">
-                  {c("Express UAE dispatch / GCC Priority", "شحن سريع داخل الإمارات ودول الخليج")}
+                  {c("Express UAE dispatch", "شحن سريع داخل الإمارات")}
                 </div>
               </div>
 
@@ -833,7 +916,7 @@ export default function OrderTrackingPage(
                 <div className="font-semibold text-xs text-neutral-900 dark:text-white pt-1 truncate">
                   {orderData.shippingAddress
                     ? `${orderData.shippingAddress.city || "Dubai"}, ${orderData.shippingAddress.country || "United Arab Emirates"}`
-                    : c("United Arab Emirates / GCC", "الإمارات العربية المتحدة / الخليج")}
+                    : c("United Arab Emirates", "الإمارات العربية المتحدة")}
                 </div>
                 <div className="text-[10px] text-neutral-400 truncate pt-0.5">
                   {orderData.customerName || "Muschio Client"}
@@ -1004,53 +1087,169 @@ export default function OrderTrackingPage(
             </div>
           )}
 
-          {/* 7. Action Footer & Concierge Assistance (Level Shoes Minimalist Standard) */}
-          <div className="bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8 rounded-sm flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="space-y-1 text-start">
-              <span className="text-[11px] uppercase font-semibold tracking-wider text-neutral-900 dark:text-white block">
-                {c("VIP OLFACTORY CONCIERGE", "المساعد العطري الخاص")}
-              </span>
-              <p className="text-xs text-neutral-500">
-                {c(
-                  "Our Dubai concierge is on standby for special delivery instructions or gift customization.",
-                  "فريق كونسيرج دبي في خدمتكم لتنسيق أي تعليمات خاصة بالتسليم أو التغليف الفاخر.",
+          {/* Refund Summary Card */}
+          {Array.isArray(orderData.refundSummary?.refunds) && orderData.refundSummary.refunds.length > 0 && (
+            <div className="bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8 rounded-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 dark:border-neutral-800 pb-3">
+                <div>
+                  <span className="text-xs font-semibold uppercase tracking-[0.16em] text-neutral-900 dark:text-white block">
+                    {c("REFUND SUMMARY", "ملخص المبالغ المستردة")}
+                  </span>
+                  <span className="text-xs text-neutral-500">
+                    {c("Total Refunded:", "إجمالي المسترد:")} {Number(orderData.refundSummary.totalRefunded || 0).toFixed(2)} {orderData.currency}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openSupportChat({ orderNumber: orderData.orderNumber, subject: `Refund Inquiry #${orderData.orderNumber}` })}
+                  className="py-1.5 px-3 border border-neutral-300 dark:border-neutral-700 text-xs font-medium flex items-center gap-1.5 hover:border-neutral-900 dark:hover:border-white"
+                >
+                  <MessageSquare size={12} />
+                  <span>{c("Ask Human Support", "استفسار من الدعم")}</span>
+                </button>
+              </div>
+              <div className="space-y-2 text-xs">
+                {orderData.refundSummary.refunds.map((rf: any, idx: number) => (
+                  <div key={idx} className="p-3 border border-neutral-100 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono font-semibold text-neutral-900 dark:text-white">
+                        {Number(rf.amount).toFixed(2)} {rf.currency}
+                      </span>
+                      <span className="mx-2 text-neutral-400">·</span>
+                      <span className="font-mono text-neutral-600 dark:text-neutral-300">
+                        {rf.status === "MANUAL_CONFIRMED"
+                          ? c("Manual Refund Confirmed", "تم تأكيد الاسترداد يدوياً")
+                          : rf.status}
+                      </span>
+                      {rf.reference && <span className="ms-2 font-mono text-[11px] text-neutral-400">({rf.reference})</span>}
+                    </div>
+                    <div className="text-[11px] text-neutral-500">
+                      {rf.createdAt ? new Date(rf.createdAt).toLocaleString(isAr ? "ar-AE" : "en-AE") : ""}
+                      {rf.status === "FAILED" && (
+                        <span className="block text-rose-600">{c("Refund did not settle. Contact support to retry.", "تعذر إتمام الاسترداد، يرجى التواصل مع الدعم.")}</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 7. Action Footer, Cancellation & Human Support */}
+          <div className="bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8 rounded-sm space-y-4">
+            {cancelResultMsg && (
+              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs">
+                {cancelResultMsg}
+              </div>
+            )}
+            {cancelError && (
+              <div className="p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs">
+                {cancelError}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="space-y-1 text-start">
+                <span className="text-[11px] uppercase font-semibold tracking-wider text-neutral-900 dark:text-white block">
+                  {c("ORDER ACTIONS & HUMAN SUPPORT", "إدارة الطلب والدعم البشري")}
+                </span>
+                <p className="text-xs text-neutral-500">
+                  {c(
+                    "Manage cancellation before dispatch, request a return after delivery, or chat directly with our support team.",
+                    "يمكنك طلب الإلغاء قبل الشحن أو تقديم طلب استرجاع بعد التوصيل أو التحدث مع فريق الدعم البشري.",
+                  )}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {["PENDING", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "FULFILLING", "AUTHORIZED"].includes(status) && (
+                  <button
+                    type="button"
+                    data-testid="track-cancel-toggle-btn"
+                    onClick={() => setShowCancelBox((v) => !v)}
+                    className="py-2.5 px-4 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
+                  >
+                    <X size={13} />
+                    <span>
+                      {["PAID", "FULFILLING", "AUTHORIZED"].includes(status)
+                        ? c("Request Cancellation", "طلب إلغاء الطلب")
+                        : c("Cancel Order", "إلغاء الطلب")}
+                    </span>
+                  </button>
                 )}
-              </p>
+
+                {status === "DELIVERED" && (
+                  <button
+                    type="button"
+                    data-testid="track-request-return-btn"
+                    onClick={() => {
+                      const defaults: Record<string, number> = {};
+                      for (const it of orderData.items || []) {
+                        defaults[it.id] = 1;
+                      }
+                      setReturnQuantities(defaults);
+                      setShowReturnModal(true);
+                      setReturnSuccessData(null);
+                      setReturnError("");
+                    }}
+                    className="py-2.5 px-4 border border-neutral-300 dark:border-neutral-700 hover:border-neutral-900 dark:hover:border-white text-neutral-800 dark:text-neutral-200 text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
+                  >
+                    <RotateCcw size={13} />
+                    <span>{c("Request Return (RMA)", "طلب استرجاع")}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="py-2.5 px-4 border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:border-neutral-900 dark:hover:border-white text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
+                >
+                  <Printer size={13} />
+                  <span>{c("Print Receipt", "طباعة الإيصال")}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="track-ask-support-btn"
+                  onClick={() =>
+                    openSupportChat({
+                      orderNumber: orderData.orderNumber,
+                      guestEmail: orderData.customerEmail || undefined,
+                      guestContactVerify: lookupContactRef.current || emailOrPhone.trim() || undefined,
+                    })
+                  }
+                  className="py-2.5 px-4 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-neutral-100 text-xs font-medium rounded-sm flex items-center gap-2 transition-colors shadow-sm"
+                >
+                  <MessageSquare size={13} />
+                  <span>{c("Ask Human Support", "محادثة الدعم البشري")}</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowReturnModal(true);
-                  setReturnSuccessData(null);
-                  setReturnError("");
-                }}
-                className="py-2.5 px-4 border border-neutral-300 dark:border-neutral-700 hover:border-neutral-900 dark:hover:border-white text-neutral-800 dark:text-neutral-200 text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
-              >
-                <RotateCcw size={13} />
-                <span>{c("Request Return (RMA)", "طلب استرجاع")}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="py-2.5 px-4 border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:border-neutral-900 dark:hover:border-white text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
-              >
-                <Printer size={13} />
-                <span>{c("Print Receipt", "طباعة الإيصال")}</span>
-              </button>
-
-              <a
-                href={whatsappInquiryUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="py-2.5 px-4 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-neutral-100 text-xs font-medium rounded-sm flex items-center gap-2 transition-colors shadow-sm"
-              >
-                <MessageSquare size={13} />
-                <span>{c("WhatsApp Concierge", "محادثة المستشار")}</span>
-              </a>
-            </div>
+            {showCancelBox && (
+              <form onSubmit={handleCancelOrder} className="pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-3">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                  {c("Reason for Cancellation", "سبب طلب الإلغاء")}
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    placeholder={c("Optional reason...", "السبب (اختياري)...")}
+                    className="flex-1 p-2.5 border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={cancelSubmitting}
+                    data-testid="track-confirm-cancel-btn"
+                    className="py-2.5 px-5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium uppercase tracking-wider disabled:opacity-50"
+                  >
+                    {cancelSubmitting ? c("Submitting...", "جاري الإرسال...") : c("Confirm Cancellation", "تأكيد الإلغاء")}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -1118,6 +1317,63 @@ export default function OrderTrackingPage(
                   </div>
                 )}
 
+                {/* Per-item and quantity selector */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-neutral-200">
+                    {c("Select Items & Quantities", "اختر المنتجات والكمية")}
+                  </label>
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                    {(orderData?.items || []).map((item: any) => {
+                      const priorQty = (orderData.returnRequests || [])
+                        .filter((r: any) => r.status !== "REJECTED")
+                        .flatMap((r: any) => r.items || [])
+                        .filter((ri: any) => ri.orderItemId === item.id)
+                        .reduce((s: number, ri: any) => s + Number(ri.quantity || 0), 0);
+                      const maxReturnable = Math.max(0, Number(item.quantity || 1) - priorQty);
+                      const selectedQty = returnQuantities[item.id] ?? 0;
+
+                      return (
+                        <div key={item.id} className="p-2.5 border border-neutral-200 dark:border-neutral-800 bg-[#FAFAFA] dark:bg-neutral-900 flex items-center justify-between gap-3 text-xs">
+                          <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              disabled={maxReturnable <= 0}
+                              checked={selectedQty > 0}
+                              onChange={(e) =>
+                                setReturnQuantities((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.checked ? Math.min(1, maxReturnable) : 0,
+                                }))
+                              }
+                            />
+                            <span className="truncate font-medium text-neutral-900 dark:text-white">
+                              {c(item.productNameEn, item.productNameAr)}
+                            </span>
+                            <span className="text-[10px] font-mono text-neutral-500 shrink-0">
+                              ({maxReturnable}/{item.quantity} {c("avail", "متاح")})
+                            </span>
+                          </label>
+                          {maxReturnable > 0 && (
+                            <input
+                              type="number"
+                              min={0}
+                              max={maxReturnable}
+                              value={selectedQty}
+                              onChange={(e) =>
+                                setReturnQuantities((prev) => ({
+                                  ...prev,
+                                  [item.id]: Math.max(0, Math.min(maxReturnable, Number(e.target.value) || 0)),
+                                }))
+                              }
+                              className="w-16 p-1 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black text-center font-mono text-xs"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-neutral-200">
                     {c("Return Reason", "سبب الاسترجاع")}
@@ -1173,7 +1429,7 @@ export default function OrderTrackingPage(
                     {c("Additional Notes (Optional)", "ملاحظات إضافية (اختياري)")}
                   </label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={returnNotes}
                     onChange={(e) => setReturnNotes(e.target.value)}
                     placeholder={c(
@@ -1181,6 +1437,19 @@ export default function OrderTrackingPage(
                       "أي تفاصيل تود إضافتها لفريق الفحص في المستودع...",
                     )}
                     className="w-full bg-[#FAFAFA] dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 p-2.5 text-xs text-neutral-900 dark:text-white rounded focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-neutral-200">
+                    {c("Supporting Image URLs (Optional)", "روابط صور توضيحية (اختياري)")}
+                  </label>
+                  <input
+                    type="text"
+                    value={returnEvidenceInput}
+                    onChange={(e) => setReturnEvidenceInput(e.target.value)}
+                    placeholder="https://... (comma-separated image URLs)"
+                    className="w-full bg-[#FAFAFA] dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 p-2 text-xs font-mono text-neutral-900 dark:text-white rounded focus:outline-none"
                   />
                 </div>
 

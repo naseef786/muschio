@@ -55,16 +55,16 @@ export default function FragranceGuidePage(
     {
       id: "climate",
       icon: Thermometer,
-      titleEn: "GCC Climate & Longevity",
-      titleAr: "طقس الخليج وثبات العطور",
-      summaryEn: "Secrets for monolithic sillage in air conditioning and summer humidity.",
+      titleEn: "UAE Climate & Longevity",
+      titleAr: "أجواء الإمارات وثبات العطور",
+      summaryEn: "Secrets for long-lasting sillage in air conditioning and summer humidity.",
       summaryAr: "أسرار الفوحان الملكي والثبات في الأماكن المكيفة والطقس الرطب.",
     },
     {
       id: "layering",
       icon: Wind,
       titleEn: "The Royal Art of Layering",
-      titleAr: "فن المزج والتعطير الخليجي",
+      titleAr: "فن المزج والتعطير الإماراتي",
       summaryEn: "Traditional layering of pure Dehn Al Oud, Taif Rose attars, and high extraits.",
       summaryAr: "طقوس مزج دهن العود المعتق مع ورد الطائف ورش الخلاصات المركزة.",
     },
@@ -93,8 +93,8 @@ export default function FragranceGuidePage(
         </h1>
         <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed">
           {isAr
-            ? "دليل شامل وموثوق صممه خبراؤنا العطريون لشرح تشريح النوتات، وفهم التركيزات الملكية، وأسرار ثبات العطور في مناخ الخليج العربي، مع روابط مباشرة لمجموعاتنا المعتمدة."
-            : "An authoritative guide crafted by master evaluators exploring olfactory architecture, extrait concentrations, climate performance in the Arabian Gulf, and the art of confident acquisition."}
+            ? "دليل شامل وموثوق صممه خبراؤنا العطريون لشرح تشريح النوتات، وفهم التركيزات الملكية، وأسرار ثبات العطور في مناخ الإمارات، مع روابط مباشرة لمجموعاتنا المعتمدة."
+            : "An authoritative guide crafted by master evaluators exploring olfactory architecture, extrait concentrations, climate performance in the United Arab Emirates, and the art of confident acquisition."}
         </p>
       </section>
 
@@ -257,13 +257,13 @@ export default function FragranceGuidePage(
         {activeTab === "climate" && (
           <div className="space-y-8">
             <div className="space-y-3">
-              <Badge variant="gold">{isAr ? "مناخ الخليج" : "GCC High-Heat Mastery"}</Badge>
+              <Badge variant="gold">{isAr ? "مناخ الإمارات" : "UAE High-Heat Mastery"}</Badge>
               <h2 className="font-serif text-3xl sm:text-4xl text-zinc-900 dark:text-zinc-100">
-                {isAr ? "كيف تحافظ على فوحان عالي في طقس الخليج؟" : "Mastering Sillage in Arabian Heat & Humidity"}
+                {isAr ? "كيف تحافظ على فوحان عالي في أجواء الإمارات؟" : "Mastering Sillage in Warm Heat & Humidity"}
               </h2>
               <p className="text-xs sm:text-sm text-zinc-500 font-sans max-w-2xl leading-relaxed">
                 {isAr
-                  ? "تتطلب حرارة الصيف والمكيفات في الخليج عطوراً تعتمد على الراتنجات الطبيعية الثقيلة واللبان والعنبر لضمان عدم تبخر العطر خلال ساعات قليلة."
+                  ? "تتطلب حرارة الصيف والمكيفات في الإمارات عطوراً تعتمد على الراتنجات الطبيعية الثقيلة واللبان والعنبر لضمان عدم تبخر العطر خلال ساعات قليلة."
                   : "Extreme outdoor heat contrasted with intense indoor air conditioning demands heavy natural resins, ambergris, and ouds that resist rapid evaporation."}
               </p>
             </div>

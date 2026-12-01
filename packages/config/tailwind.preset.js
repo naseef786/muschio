@@ -4,33 +4,33 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        ivory: "var(--bg-canvas)",
-        nearBlack: "var(--text-primary)",
-        mutedStone: "var(--text-muted)",
-        fineBorder: "var(--border-subtle)",
+        ivory: "rgb(var(--bg-canvas-rgb, 255 255 255) / <alpha-value>)",
+        nearBlack: "rgb(var(--text-primary-rgb, 10 10 10) / <alpha-value>)",
+        mutedStone: "rgb(var(--text-muted-rgb, 115 115 115) / <alpha-value>)",
+        fineBorder: "rgb(var(--border-subtle-rgb, 240 240 240) / <alpha-value>)",
         gold: {
           DEFAULT: "#C5A880",
           dark: "#9A7B4F",
           light: "#E5D3B8",
         },
         accent: {
-          DEFAULT: "var(--accent-olive)",
-          hover: "var(--accent-olive-hover)",
+          DEFAULT: "rgb(var(--accent-olive-rgb, 70 81 59) / <alpha-value>)",
+          hover: "rgb(var(--accent-olive-hover-rgb, 53 62 45) / <alpha-value>)",
           subtle: "rgba(70, 81, 59, 0.08)",
         },
         olive: {
-          DEFAULT: "var(--accent-olive)",
-          hover: "var(--accent-olive-hover)",
+          DEFAULT: "rgb(var(--accent-olive-rgb, 70 81 59) / <alpha-value>)",
+          hover: "rgb(var(--accent-olive-hover-rgb, 53 62 45) / <alpha-value>)",
           subtle: "rgba(70, 81, 59, 0.08)",
         },
         luxury: {
-          canvas: "var(--bg-canvas)",
-          surface: "var(--bg-surface)",
-          surface2: "var(--bg-surface-2)",
-          text: "var(--text-primary)",
-          muted: "var(--text-muted)",
-          border: "var(--border-subtle)",
-          borderBold: "var(--border-bold)",
+          canvas: "rgb(var(--bg-canvas-rgb, 255 255 255) / <alpha-value>)",
+          surface: "rgb(var(--bg-surface-rgb, 255 255 255) / <alpha-value>)",
+          surface2: "rgb(var(--bg-surface-2-rgb, 248 248 248) / <alpha-value>)",
+          text: "rgb(var(--text-primary-rgb, 10 10 10) / <alpha-value>)",
+          muted: "rgb(var(--text-muted-rgb, 115 115 115) / <alpha-value>)",
+          border: "rgb(var(--border-subtle-rgb, 240 240 240) / <alpha-value>)",
+          borderBold: "rgb(var(--border-bold-rgb, 224 224 224) / <alpha-value>)",
         },
       },
       fontFamily: {

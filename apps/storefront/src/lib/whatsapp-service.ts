@@ -37,7 +37,7 @@ export class WhatsAppService {
   }
 
   public static getAdminWhatsApp(): string {
-    return process.env.WHATSAPP_ADMIN_PHONE || "971543731674";
+    return process.env.WHATSAPP_ADMIN_PHONE || "";
   }
 
   public static getStoreUrl(): string {
@@ -300,6 +300,9 @@ If this cancellation was unintended, please reply immediately to this chat to ha
    */
   public static async sendAdminOrderAlert(order: any) {
     const adminPhone = this.getAdminWhatsApp();
+    if (!adminPhone) {
+      return { success: false, simulated: true, error: "WHATSAPP_ADMIN_PHONE is not configured" };
+    }
     const customerName =
       order.shippingAddress?.fullName ||
       order.customer?.name ||
@@ -338,7 +341,7 @@ Items: ${order.items?.length || 1} flacons
     const orderNumber = order.orderNumber || "Order";
     const total = order.totalAmount ? `${Number(order.totalAmount).toLocaleString()} ${order.currency || "AED"}` : "";
     const text = `Hello Muschio Concierge, I would like assistance regarding my order #${orderNumber} (${total}).`;
-    return `https://wa.me/${this.getAdminWhatsApp()}?text=${encodeURIComponent(text)}`;
+    return `https://wa.me/${this.getAdminWhatsApp() || "971543731674"}?text=${encodeURIComponent(text)}`;
   }
 
   /**

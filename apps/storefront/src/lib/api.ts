@@ -80,31 +80,53 @@ async function guestToken(): Promise<string | null> {
   return sessionRequest;
 }
 
+function isSecuredEndpoint(endpoint: string): boolean {
+  return /^\/(cart|checkout|orders|payments\/session|auth\/(me|profile)|customers\/(addresses|sync))(\/|\?|$)/.test(
+    endpoint,
+  );
+}
+
+function buildApiInit(
+  secured: boolean,
+  token: string | null,
+  options?: RequestInit,
+  timeoutMs = 30000,
+): RequestInit {
+  return {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { "x-storefront-session": token, Authorization: `Bearer ${token}` } : {}),
+      ...(options?.headers || {}),
+    },
+    ...(secured ||
+    options?.cache === "no-store" ||
+    (options?.method && options.method !== "GET")
+      ? { cache: "no-store" as const }
+      : { next: { revalidate: 60 } }),
+    signal: options?.signal ?? AbortSignal.timeout(timeoutMs),
+  };
+}
+
 async function apiRequest<T>(
   endpoint: string,
-  options?: RequestInit,
+  options?: RequestInit & { timeoutMs?: number },
 ): Promise<T | null> {
   const apiBase = resolveApiBase();
   try {
-    const secured = /^\/(cart|checkout|orders|payments\/session|auth\/(me|profile)|customers\/addresses)(\/|\?|$)/.test(
-      endpoint,
-    );
-    const token = secured ? await guestToken() : null;
+    const secured = isSecuredEndpoint(endpoint);
+    let token = secured ? await guestToken() : null;
     if (secured && !token) return null;
-    const res = await fetch(`${apiBase}${endpoint}`, {
-      ...options,
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { "x-storefront-session": token, Authorization: `Bearer ${token}` } : {}),
-        ...(options?.headers || {}),
-      },
-      ...(secured ||
-      options?.cache === "no-store" ||
-      (options?.method && options.method !== "GET")
-        ? { cache: "no-store" as const }
-        : { next: { revalidate: 60 } }),
-      signal: options?.signal ?? AbortSignal.timeout(20000),
-    });
+    const timeoutMs = options?.timeoutMs ?? 30000;
+    let res = await fetch(`${apiBase}${endpoint}`, buildApiInit(secured, token, options, timeoutMs));
+
+    if (res.status === 401 && secured && typeof window !== "undefined") {
+      localStorage.removeItem("muschio_session_token");
+      token = await guestToken();
+      if (token) {
+        res = await fetch(`${apiBase}${endpoint}`, buildApiInit(secured, token, options, timeoutMs));
+      }
+    }
 
     if (!res.ok) {
       if (res.status === 401 && secured && typeof window !== "undefined")
@@ -121,6 +143,61 @@ async function apiRequest<T>(
     }
     return null;
   }
+}
+
+async function strictApiRequest<T>(
+  endpoint: string,
+  options?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  const apiBase = resolveApiBase();
+  const secured = isSecuredEndpoint(endpoint);
+  let token = secured ? await guestToken() : null;
+  if (secured && !token) {
+    throw new Error("Unable to initialize checkout session. Please refresh and try again.");
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 60000;
+  let res: Response;
+  try {
+    res = await fetch(`${apiBase}${endpoint}`, buildApiInit(secured, token, options, timeoutMs));
+    if (res.status === 401 && secured && typeof window !== "undefined") {
+      localStorage.removeItem("muschio_session_token");
+      token = await guestToken();
+      if (token) {
+        res = await fetch(`${apiBase}${endpoint}`, buildApiInit(secured, token, options, timeoutMs));
+      }
+    }
+  } catch (err: any) {
+    if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+      throw new Error("Order submission timed out. Please check My Orders or try placing the order again.");
+    }
+    throw new Error("Network error while creating your order. Your bag is saved; please try again.");
+  }
+
+  let payload: any = null;
+  try {
+    payload = await res.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!res.ok) {
+    if (res.status === 401 && secured && typeof window !== "undefined") {
+      localStorage.removeItem("muschio_session_token");
+    }
+    const err = new Error(
+      payload?.error?.message || payload?.message || `Checkout failed (status ${res.status})`,
+    ) as Error & { code?: string; status?: number };
+    err.code = payload?.error?.code;
+    err.status = res.status;
+    throw err;
+  }
+
+  if (!payload || payload.data === undefined || payload.data === null) {
+    throw new Error("Order creation did not return order details. Please try again.");
+  }
+
+  return payload.data as T;
 }
 
 function normalizeRawStorefrontProduct(raw: any): StorefrontProduct {
@@ -402,6 +479,7 @@ export const muschioApi = {
     return apiRequest<Cart>("/cart/items", {
       method: "POST",
       body: JSON.stringify(input),
+      timeoutMs: 45000,
     });
   },
 
@@ -409,14 +487,16 @@ export const muschioApi = {
     return apiRequest<any>(`/cart/items/${itemId}`, {
       method: "PATCH",
       body: JSON.stringify({ quantity }),
+      timeoutMs: 45000,
     });
   },
 
   // Checkout & Payments
   async submitCheckout(payload: CheckoutPayload): Promise<any | null> {
-    return apiRequest<any>("/checkout", {
+    return strictApiRequest<any>("/checkout", {
       method: "POST",
       body: JSON.stringify(payload),
+      timeoutMs: 60000,
     });
   },
 
@@ -432,6 +512,7 @@ export const muschioApi = {
     return apiRequest<any>("/payments/initiate", {
       method: "POST",
       body: JSON.stringify(payload),
+      timeoutMs: 45000,
     });
   },
 
@@ -439,6 +520,7 @@ export const muschioApi = {
     return apiRequest<any>("/payments/session", {
       method: "POST",
       body: JSON.stringify(request),
+      timeoutMs: 45000,
     });
   },
 
@@ -446,6 +528,7 @@ export const muschioApi = {
     return apiRequest<any>("/payments/verify-session", {
       method: "POST",
       body: JSON.stringify({ sessionId }),
+      timeoutMs: 45000,
     });
   },
   async getOrderTracking(
@@ -600,6 +683,28 @@ export const muschioApi = {
         cache: "no-store",
       },
     );
+  },
+
+  async getCustomerSyncedState(): Promise<{
+    cartItems: any[];
+    wishlistItems: any[];
+  } | null> {
+    return apiRequest<{ cartItems: any[]; wishlistItems: any[] }>("/customers/sync", {
+      cache: "no-store",
+    });
+  },
+
+  async syncCustomerState(payload: {
+    cartItems?: Array<{ variantId: string; quantity: number }>;
+    wishlistSlugs?: string[];
+    replaceCart?: boolean;
+    replaceWishlist?: boolean;
+  }): Promise<{ cartItems: any[]; wishlistItems: any[] } | null> {
+    return apiRequest<{ cartItems: any[]; wishlistItems: any[] }>("/customers/sync", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
   },
 
   // AI Scent Discovery

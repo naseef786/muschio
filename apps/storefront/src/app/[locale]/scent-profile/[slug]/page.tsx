@@ -99,11 +99,11 @@ export async function generateMetadata({
     locale,
     path: `/scent-profile/${cleanSlug}`,
     title: locale === "ar"
-      ? `عطور ${name}: استكشف المجموعة العطرية | موسكيو الخليج`
-      : `${name} Perfumes & Scent Profile | Muschio Haute Parfumerie`,
+      ? `عطور ${name}: استكشف المجموعة العطرية | موسكيو الإمارات`
+      : `${name} Perfumes & Scent Profile | Muschio UAE`,
     description: description || (locale === "ar"
-      ? `استكشف أرقى العطور ذات الطابع العطري ${name}. ننتقي أفخم إبداعات النيش والخلطات الخاصة في الخليج العربي.`
-      : `Explore fine fragrances defined by the ${name} scent profile. Curated luxury niche and private blend flacons across the Arabian Gulf.`),
+      ? `استكشف أرقى العطور ذات الطابع العطري ${name}. ننتقي أفخم إبداعات النيش والخلطات الخاصة في الإمارات العربية المتحدة.`
+      : `Explore fine fragrances defined by the ${name} scent profile. Curated luxury niche and private blend fragrances across the United Arab Emirates.`),
     image: profile.imageUrl || "https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=1200&q=85",
   });
 }

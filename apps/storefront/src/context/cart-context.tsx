@@ -1,7 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import { z } from "zod/v3";
+import { muschioApi } from "../lib/api";
 const SavedItemSchema = z.object({
   id: z.string().min(1).max(100),
   variantId: z.string().min(1).max(100),
@@ -63,6 +64,7 @@ export function CartProvider({
   const [items, setItems] = useState<CartItemModel[]>([]);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  const skipNextSyncRef = useRef(false);
 
   // Load from localStorage on client mount
   useEffect(() => {
@@ -86,15 +88,50 @@ export function CartProvider({
     }
   }, []);
 
-  // Save to localStorage
+  // Listen for profile sync on login / signup
   useEffect(() => {
-    if (isLoaded) {
-      try {
-        localStorage.setItem("muschio_cart", JSON.stringify(items));
-      } catch (e) {
-        // Ignore
+    const handleProfileSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ cartItems?: CartItemModel[] }>).detail;
+      if (Array.isArray(detail?.cartItems)) {
+        skipNextSyncRef.current = true;
+        setItems(
+          detail.cartItems.flatMap((item) => {
+            const result = SavedItemSchema.safeParse(item);
+            return result.success ? [result.data] : [];
+          }),
+        );
       }
+    };
+    window.addEventListener("muschio:profile-synced", handleProfileSync);
+    return () => window.removeEventListener("muschio:profile-synced", handleProfileSync);
+  }, []);
+
+  // Save to localStorage and sync to authenticated customer profile
+  useEffect(() => {
+    if (!isLoaded) return;
+    try {
+      localStorage.setItem("muschio_cart", JSON.stringify(items));
+    } catch (e) {
+      // Ignore
     }
+
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+
+    const token = typeof window !== "undefined" ? localStorage.getItem("muschio_session_token") : null;
+    if (!token) return;
+
+    const timer = setTimeout(() => {
+      muschioApi
+        .syncCustomerState({
+          cartItems: items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
+          replaceCart: true,
+        })
+        .catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
   }, [items, isLoaded]);
 
   const addItem = async (

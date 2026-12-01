@@ -53,13 +53,23 @@ export function MediaUploadField({
         reader.readAsDataURL(file);
       });
 
+      let authToken = "";
+      try {
+        const stored = localStorage.getItem("muschio_admin_auth");
+        if (stored) authToken = JSON.parse(stored)?.token || "";
+      } catch { }
+
       // Upload via Muschio Media API
       const res = await fetch("/api/v1/media/upload", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify({
           file: base64,
           folder,
+          fileName: file.name,
         }),
       });
 

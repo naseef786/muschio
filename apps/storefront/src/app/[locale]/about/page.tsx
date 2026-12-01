@@ -190,8 +190,8 @@ export default async function AboutPage(
               <div>
                 <p className={styles.body}>
                   {c(
-                    "A fragrance can mark an occasion, recall a place, or become part of an everyday ritual. In the Gulf, it is also a language of welcome and an expression of identity.",
-                    "قد يرافق العطر مناسبة، أو يستحضر مكاناً، أو يصبح جزءاً من طقوسك اليومية. وفي الخليج، هو أيضاً لغة ترحيب وتعبير عن الهوية.",
+                    "A fragrance can mark an occasion, recall a place, or become part of an everyday ritual. In the Emirates, it is also a language of welcome and an expression of identity.",
+                    "قد يرافق العطر مناسبة، أو يستحضر مكاناً، أو يصبح جزءاً من طقوسك اليومية. وفي الإمارات، هو أيضاً لغة ترحيب وتعبير عن الهوية.",
                   )}
                 </p>
                 <p className={styles.body}>

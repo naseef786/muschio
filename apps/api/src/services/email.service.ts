@@ -331,7 +331,7 @@ export class EmailService {
                 MUSCHIO
               </div>
               <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase; color: #C5A265; font-weight: 500;">
-                HAUTE PARFUMERIE • DUBAI &amp; GCC
+                HAUTE PARFUMERIE • DUBAI, UAE
               </div>
               <div style="font-family: 'Times New Roman', serif; font-size: 13px; color: #8A857B; margin-top: 6px; font-style: italic;">
                 دار العطور النيش والزيوت الملكية النادرة
@@ -352,7 +352,7 @@ export class EmailService {
                       Order Confirmation: <span style="font-family: monospace; color: #F5F2EB;">${orderNumber}</span>
                     </div>
                     <div style="font-size: 11px; color: #7A756D;">
-                      Placed on ${orderDate} • GCC White-Glove Vault Dispatch
+                      Placed on ${orderDate} • UAE White-Glove Vault Dispatch
                     </div>
                   </td>
                 </tr>
@@ -403,7 +403,7 @@ export class EmailService {
                 </tr>
                 <tr>
                   <td align="right" style="padding: 4px 0; font-size: 12px; color: #8A857B;">
-                    White-Glove GCC Courier:
+                    White-Glove UAE Courier:
                   </td>
                   <td align="right" width="120" style="padding: 4px 0; font-size: 12px; color: #10B981; font-weight: 500;">
                     Complimentary
@@ -456,7 +456,7 @@ export class EmailService {
                     </div>
                     <div style="font-size: 12px; color: #D6D0C2; line-height: 1.5;">
                       <strong>Same-Day Dubai</strong> (orders before 2 PM)<br />
-                      <strong>Next-Day GCC</strong> temperature-regulated transit with pre-cleared customs.
+                      <strong>Next-Day UAE</strong> temperature-regulated courier delivery across all Emirates.
                     </div>
                   </td>
                 </tr>

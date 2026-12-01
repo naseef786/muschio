@@ -50,13 +50,13 @@ export function FloatingCartBar({ locale = "en" }: FloatingCartBarProps) {
       aria-label={c("Active shopping bag summary", "ملخص حقيبة التسوق الحالية")}
       className="fixed bottom-3 sm:bottom-5 inset-x-0 z-30 pointer-events-none select-none px-3 sm:px-6"
     >
-      <div className="max-w-xl mx-auto pointer-events-auto">
+      <div className="max-w-xl mx-auto pointer-events-none">
         {/* Minimized Floating Luxury Pill */}
         {isMinimized ? (
-          <div className="flex justify-center sm:justify-start">
+          <div className="flex justify-center sm:justify-start pointer-events-none">
             <button
               onClick={() => setIsMinimized(false)}
-              className="group flex items-center gap-3 px-4 py-2.5 rounded-full bg-luxury-surface/95 dark:bg-luxury-surface2/95 backdrop-blur-md text-luxury-text border border-luxury-border shadow-luxury dark:shadow-luxury-dark hover:border-accent transition-all duration-200"
+              className="pointer-events-auto group flex items-center gap-3 px-4 py-2.5 rounded-full bg-white/95 dark:bg-luxury-surface2/95 backdrop-blur-md text-luxury-text border border-luxury-borderBold shadow-luxury dark:shadow-luxury-dark hover:border-accent transition-all duration-200"
               aria-label={c("Expand bag summary", "عرض ملخص الحقيبة")}
             >
               <div className="relative">
@@ -77,8 +77,8 @@ export function FloatingCartBar({ locale = "en" }: FloatingCartBarProps) {
             </button>
           </div>
         ) : (
-          /* Full Expanded Floating Luxury Bar — Follows App Theme Perfectly */
-          <div className="bg-luxury-surface/95 dark:bg-luxury-surface2/95 backdrop-blur-md text-luxury-text border border-luxury-border shadow-[0_12px_36px_rgba(0,0,0,0.14)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.5)] rounded-2xl p-3 sm:px-4 sm:py-3 transition-all duration-300">
+          /* Full Expanded Floating Luxury Bar — High contrast over light canvas and dark footer */
+          <div className="pointer-events-auto bg-white/95 dark:bg-luxury-surface2/95 backdrop-blur-md text-luxury-text border border-luxury-borderBold shadow-[0_12px_36px_rgba(0,0,0,0.22)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.55)] rounded-2xl p-3 sm:px-4 sm:py-3 transition-all duration-300">
             <div className="flex items-center justify-between gap-3">
               {/* Left: Thumbnail Preview Stack & Total */}
               <div className="flex items-center gap-3 min-w-0">

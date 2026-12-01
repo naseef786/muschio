@@ -30,6 +30,37 @@ export function storefrontOrder(order: any) {
   const shipment = order.fulfillments?.[0]?.shipments?.[0];
   const trackingNumber = shipment?.trackingNumber || order.trackingNumber || null;
   const carrier = shipment?.carrier || order.carrier || null;
+  const shipmentStatus = shipment?.status || null;
+
+  const refundEvents = (order.payments || []).flatMap((p: any) =>
+    (p.events || [])
+      .filter((ev: any) =>
+        ["REFUND_SUCCEEDED", "REFUND_PENDING", "REFUND_FAILED", "MANUAL_REFUND_CONFIRMED"].includes(ev.eventType),
+      )
+      .map((ev: any) => ({
+        status:
+          ev.eventType === "REFUND_SUCCEEDED"
+            ? "SUCCEEDED"
+            : ev.eventType === "MANUAL_REFUND_CONFIRMED"
+              ? "MANUAL_CONFIRMED"
+              : ev.eventType === "REFUND_PENDING"
+                ? "PENDING"
+                : "FAILED",
+        amount: toFiniteNumber(ev.payload?.amount),
+        currency: p.currency || order.currency || "AED",
+        method: p.provider || "MANUAL",
+        providerConfirmed: ev.eventType === "REFUND_SUCCEEDED",
+        reference: ev.payload?.refundId || ev.payload?.confirmationReference || null,
+        error: ev.payload?.error || null,
+        createdAt: ev.createdAt ? new Date(ev.createdAt).toISOString() : undefined,
+      })),
+  );
+  const totalRefunded = refundEvents
+    .filter((r: any) => r.status === "SUCCEEDED" || r.status === "MANUAL_CONFIRMED")
+    .reduce((sum: number, r: any) => sum + r.amount, 0);
+  const pendingRefundAmount = refundEvents
+    .filter((r: any) => r.status === "PENDING")
+    .reduce((sum: number, r: any) => sum + r.amount, 0);
 
   return {
     id: order.id,
@@ -61,33 +92,48 @@ export function storefrontOrder(order: any) {
     customerPhone: order.shippingAddress?.phone || order.customer?.phone || null,
     carrier,
     trackingNumber,
+    shipmentStatus,
+    refundSummary: {
+      totalRefunded: Number(totalRefunded.toFixed(2)),
+      pendingRefundAmount: Number(pendingRefundAmount.toFixed(2)),
+      refunds: refundEvents,
+    },
     shippingAddress: order.shippingAddress || null,
     createdAt: order.createdAt ? new Date(order.createdAt).toISOString() : undefined,
     updatedAt: order.updatedAt ? new Date(order.updatedAt).toISOString() : undefined,
-    returnRequests: (order.returnRequests || []).map((ret: any) => ({
-      id: ret.id,
-      returnNumber: ret.returnNumber,
-      orderId: ret.orderId,
-      status: ret.status,
-      reason: ret.reason,
-      requestedAction: ret.requestedAction,
-      refundAmount: ret.refundAmount ? toFiniteNumber(ret.refundAmount) : null,
-      trackingNumber: ret.trackingNumber || null,
-      carrier: ret.carrier || null,
-      createdAt: ret.createdAt ? new Date(ret.createdAt).toISOString() : undefined,
-      updatedAt: ret.updatedAt ? new Date(ret.updatedAt).toISOString() : undefined,
-      items: (ret.items || []).map((it: any) => ({
-        id: it.id,
-        orderItemId: it.orderItemId,
-        quantity: it.quantity,
-        reason: it.reason,
-        condition: it.condition || it.inspection?.condition || null,
-        disposition: it.disposition || it.inspection?.disposition || null,
-        productNameEn: it.orderItem?.productNameEn || it.orderItem?.variant?.product?.nameEn || null,
-        productNameAr: it.orderItem?.productNameAr || it.orderItem?.variant?.product?.nameAr || null,
-        image: it.orderItem?.image || it.orderItem?.variant?.product?.images?.[0] || null,
-      })),
-    })),
+    returnRequests: (order.returnRequests || []).map((ret: any) => {
+      const meta = (ret.metadata && typeof ret.metadata === "object" ? ret.metadata : {}) as any;
+      return {
+        id: ret.id,
+        returnNumber: ret.returnNumber,
+        orderId: ret.orderId,
+        status: ret.status,
+        reason: ret.reason,
+        requestedAction: ret.requestedAction,
+        refundAmount: meta.refundedAmount ?? meta.approvedRefundAmount ?? (ret.refundAmount ? toFiniteNumber(ret.refundAmount) : null),
+        refundStatus: meta.refundStatus || null,
+        voucherCode: meta.voucherCode || null,
+        customerDecisionNote: meta.customerDecisionNote || null,
+        pickup: meta.pickup || null,
+        evidenceImages: Array.isArray(meta.evidenceImages) ? meta.evidenceImages : [],
+        trackingNumber: meta.pickup?.trackingNumber || ret.trackingNumber || null,
+        carrier: meta.pickup?.carrier || ret.carrier || null,
+        createdAt: ret.createdAt ? new Date(ret.createdAt).toISOString() : undefined,
+        updatedAt: ret.updatedAt ? new Date(ret.updatedAt).toISOString() : undefined,
+        items: (ret.items || []).map((it: any) => ({
+          id: it.id,
+          orderItemId: it.orderItemId,
+          quantity: it.quantity,
+          reason: it.reason,
+          condition: it.condition || it.inspection?.condition || null,
+          disposition: it.disposition || it.inspection?.disposition || null,
+          refundApproved: it.inspection?.refundApproved ?? null,
+          productNameEn: it.orderItem?.productNameEn || it.orderItem?.variant?.product?.nameEn || null,
+          productNameAr: it.orderItem?.productNameAr || it.orderItem?.variant?.product?.nameAr || null,
+          image: it.orderItem?.image || it.orderItem?.variant?.product?.images?.[0] || null,
+        })),
+      };
+    }),
     items: (order.items || []).map((item: any) => ({
       id: item.id,
       productNameEn: item.productNameEn,

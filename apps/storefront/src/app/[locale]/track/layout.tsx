@@ -9,8 +9,8 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: S
     title: locale === "ar" ? "تتبع حالة الطلب والشحنة | موسكيو" : "Track Order & Live Shipment Status | Muschio",
     description:
       locale === "ar"
-        ? "تتبع شحنة طلبك من موسكيو مباشرة مع تحديثات شركات الشحن في الإمارات ودول مجلس التعاون الخليجي."
-        : "Track your Muschio luxury fragrance delivery in real time with live courier updates across the UAE and GCC.",
+        ? "تتبع شحنة طلبك من موسكيو مباشرة مع تحديثات شركات الشحن داخل الإمارات العربية المتحدة."
+        : "Track your Muschio luxury fragrance delivery in real time with live courier updates across the UAE.",
     index: false,
   });
 }

@@ -41,6 +41,16 @@ export interface ClientProfile {
   joinedDate: string;
 }
 
+export interface AuthModalOptions {
+  mode?: "LOGIN" | "SIGNUP";
+  email?: string;
+  name?: string;
+  phone?: string;
+  title?: string;
+  subtitle?: string;
+  redirectTo?: string;
+}
+
 interface AuthContextType {
   user: ClientProfile | null;
   isLoggedIn: boolean;
@@ -55,6 +65,10 @@ interface AuthContextType {
   setDefaultAddress: (id: string) => void;
   redeemedLoyaltyCredits: number;
   setRedeemedLoyaltyCredits: (amount: number) => void;
+  authModalOpen: boolean;
+  authModalOptions: AuthModalOptions;
+  openAuthModal: (options?: AuthModalOptions) => void;
+  closeAuthModal: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -136,7 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.addresses && res.addresses.length > 0) {
         const formatted: SavedAddress[] = res.addresses.map((a: any) => ({
           id: a.id,
-          label: a.label || (a.countryCode === "AE" ? "Dubai Address" : "GCC Residence"),
+          label: a.label || (a.countryCode === "AE" ? "Dubai Address" : "UAE Residence"),
           fullName: a.fullName,
           phone: a.phone,
           email: a.email || res.customer.email,
@@ -174,6 +188,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, [savedAddresses, isLoaded]);
 
+  const syncGuestDataToProfile = useCallback(async () => {
+    try {
+      const rawCart = localStorage.getItem("muschio_cart");
+      const rawWishlist = localStorage.getItem("muschio_wishlist");
+      const parsedCart = rawCart ? JSON.parse(rawCart) : [];
+      const parsedWishlist = rawWishlist ? JSON.parse(rawWishlist) : [];
+
+      const cartItems = Array.isArray(parsedCart)
+        ? parsedCart
+            .filter((item: any) => item?.variantId && Number(item?.quantity) > 0)
+            .map((item: any) => ({ variantId: String(item.variantId), quantity: Number(item.quantity) }))
+        : [];
+      const wishlistSlugs = Array.isArray(parsedWishlist)
+        ? parsedWishlist.filter((item: any) => item?.slug).map((item: any) => String(item.slug))
+        : [];
+
+      const synced = await muschioApi.syncCustomerState({ cartItems, wishlistSlugs });
+      if (synced) {
+        localStorage.setItem("muschio_cart", JSON.stringify(synced.cartItems || []));
+        localStorage.setItem("muschio_wishlist", JSON.stringify(synced.wishlistItems || []));
+        window.dispatchEvent(new CustomEvent("muschio:profile-synced", { detail: synced }));
+      }
+    } catch {
+      // ignore sync errors
+    }
+  }, []);
+
+  const formatAddresses = (rawAddresses: any[], email: string): SavedAddress[] =>
+    rawAddresses.map((a: any) => ({
+      id: a.id,
+      label: a.label || "Dubai Address",
+      fullName: a.fullName,
+      phone: a.phone,
+      email: a.email || email,
+      country: a.countryCode || "AE",
+      city: a.city,
+      stateOrEmirate: a.emirateState || a.city,
+      addressLine1: a.streetAddress,
+      isDefault: Boolean(a.isDefault),
+    }));
+
   const login = useCallback(async (email: string, password?: string): Promise<boolean> => {
     try {
       const backendRes = await muschioApi.loginCustomer(email, password);
@@ -197,27 +252,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(client);
 
         if (backendRes.addresses?.length) {
-          const formatted: SavedAddress[] = backendRes.addresses.map((a: any) => ({
-            id: a.id,
-            label: a.label || (a.countryCode === "AE" ? "Dubai Address" : "GCC Residence"),
-            fullName: a.fullName,
-            phone: a.phone,
-            email: a.email || client.email,
-            country: a.countryCode || "AE",
-            city: a.city,
-            stateOrEmirate: a.emirateState || a.city,
-            addressLine1: a.streetAddress,
-            isDefault: Boolean(a.isDefault),
-          }));
-          setSavedAddresses(formatted);
+          setSavedAddresses(formatAddresses(backendRes.addresses, client.email));
         }
+        await syncGuestDataToProfile();
         return true;
       }
       return false;
     } catch {
       return false;
     }
-  }, []);
+  }, [syncGuestDataToProfile]);
 
   const signup = useCallback(
     async (data: { name: string; email: string; phone?: string; password?: string }): Promise<boolean> => {
@@ -241,6 +285,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             joinedDate: backendRes.customer.joinedDate,
           };
           setUser(client);
+          if (backendRes.addresses?.length) {
+            setSavedAddresses(formatAddresses(backendRes.addresses, client.email));
+          }
+          await syncGuestDataToProfile();
           return true;
         }
         return false;
@@ -248,7 +296,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [],
+    [syncGuestDataToProfile],
   );
 
   const logout = useCallback(() => {
@@ -290,7 +338,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const newAddress: SavedAddress = {
             ...addrInput,
             id: addrInput.id || `addr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-            label: addrInput.label || (addrInput.country === "AE" ? "Dubai Address" : "GCC Residence"),
+            label: addrInput.label || (addrInput.country === "AE" ? "Dubai Address" : "UAE Residence"),
             isDefault: addrInput.isDefault ?? (prev.length === 0),
           };
           returnedAddress = newAddress;
@@ -409,6 +457,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user],
   );
 
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalOptions, setAuthModalOptions] = useState<AuthModalOptions>({});
+
+  const openAuthModal = useCallback((options: AuthModalOptions = {}) => {
+    setAuthModalOptions(options);
+    setAuthModalOpen(true);
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
+
   const defaultAddress = savedAddresses.find((a) => a.isDefault) || savedAddresses[0] || null;
 
   return (
@@ -427,6 +487,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setDefaultAddress,
         redeemedLoyaltyCredits,
         setRedeemedLoyaltyCredits,
+        authModalOpen,
+        authModalOptions,
+        openAuthModal,
+        closeAuthModal,
       }}
     >
       {children}

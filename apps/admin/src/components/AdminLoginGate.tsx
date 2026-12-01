@@ -101,7 +101,7 @@ export function AdminLoginGate({ onLoginSuccess }: AdminLoginGateProps) {
               MUSCHIO
             </h1>
             <p className="text-xs uppercase tracking-[0.2em] text-neutral-600 dark:text-neutral-400 font-medium mt-1">
-              HAUTE PARFUMERIE • DUBAI & GCC
+              HAUTE PARFUMERIE • DUBAI, UAE
             </p>
           </div>
 

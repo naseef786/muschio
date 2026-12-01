@@ -214,12 +214,44 @@ export class CustomerService {
     // Award welcome bonus points with ledger transaction if new
     if (isNewCustomer) {
       await LoyaltyService.awardWelcomeBonus(customer.id);
-      const refreshed = await prisma.customer.findUnique({
-        where: { id: customer.id },
-        include: { fragranceProfile: true, addresses: true },
-      });
-      if (refreshed) customer = refreshed;
     }
+
+    // Link any prior guest orders matching this email and seed default address if none saved yet
+    await prisma.order.updateMany({
+      where: { guestEmail: email, customerId: null },
+      data: { customerId: customer.id },
+    });
+
+    if (customer.addresses.length === 0) {
+      const latestOrder = await prisma.order.findFirst({
+        where: { customerId: customer.id },
+        orderBy: { createdAt: "desc" },
+        include: { shippingAddress: true },
+      });
+      const addr = latestOrder?.shippingAddress;
+      if (addr) {
+        await prisma.address.create({
+          data: {
+            customerId: customer.id,
+            fullName: addr.fullName,
+            phone: addr.phone,
+            streetAddress: addr.streetAddress,
+            apartment: addr.apartment,
+            city: addr.city,
+            emirateState: addr.emirateState,
+            postalCode: addr.postalCode,
+            countryCode: addr.countryCode || "AE",
+            isDefault: true,
+          },
+        });
+      }
+    }
+
+    const refreshed = await prisma.customer.findUnique({
+      where: { id: customer.id },
+      include: { fragranceProfile: true, addresses: { orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }] } },
+    });
+    if (refreshed) customer = refreshed;
 
     const token = this.createToken(customer.id, customer.email);
     return {
@@ -464,5 +496,171 @@ export class CustomerService {
         data: { isDefault: true },
       });
     });
+  }
+
+  static async getSyncedState(customerId: string) {
+    const [cart, wishlistRows] = await Promise.all([
+      prisma.cart.findFirst({
+        where: { customerId },
+        include: {
+          items: {
+            include: {
+              variant: {
+                include: {
+                  inventory: true,
+                  product: { include: { brand: true } },
+                },
+              },
+            },
+            orderBy: { createdAt: "asc" },
+          },
+        },
+      }),
+      prisma.wishlist.findMany({
+        where: { customerId },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+
+    const productIds = wishlistRows.map((w) => w.productId);
+    const wishlistProducts = productIds.length
+      ? await prisma.product.findMany({
+          where: { id: { in: productIds }, isPublished: true },
+          include: {
+            brand: true,
+            variants: { orderBy: { price: "asc" } },
+          },
+        })
+      : [];
+
+    const productById = new Map(wishlistProducts.map((p) => [p.id, p]));
+
+    const cartItems = (cart?.items || [])
+      .filter((ci) => ci.variant?.product)
+      .map((ci) => {
+        const v = ci.variant;
+        const p = v.product;
+        const stockQuantity = Math.max(
+          0,
+          (v.inventory?.sealedQuantity ?? 99) - (v.inventory?.reservedQuantity ?? 0),
+        );
+        return {
+          id: v.id,
+          variantId: v.id,
+          slug: p.slug,
+          title: p.nameEn,
+          titleAr: p.nameAr,
+          brand: p.brand.name,
+          price: Number(v.price),
+          compareAtPrice: v.compareAtPrice ? Number(v.compareAtPrice) : null,
+          quantity: ci.quantity,
+          image: p.images[0] || "/product-placeholder.svg",
+          sizeLabel: v.sizeLabelEn || (v.volumeMl ? `${v.volumeMl}ml` : undefined),
+          volume: v.volumeMl ? `${v.volumeMl}ml` : undefined,
+          stockQuantity,
+        };
+      });
+
+    const wishlistItems = wishlistRows
+      .map((w) => productById.get(w.productId))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+      .map((p) => {
+        const v = p.variants[0];
+        return {
+          slug: p.slug,
+          nameEn: p.nameEn,
+          nameAr: p.nameAr,
+          brand: p.brand.name,
+          brandType: p.brand.type,
+          concentration: p.concentration.replaceAll("_", " "),
+          price: v ? Number(v.price) : 0,
+          compareAtPrice: v?.compareAtPrice ? Number(v.compareAtPrice) : null,
+          image: p.images[0] || "/product-placeholder.svg",
+          variantId: v?.id,
+        };
+      });
+
+    return { cartItems, wishlistItems };
+  }
+
+  static async syncCartAndWishlist(
+    customerId: string,
+    payload: {
+      cartItems?: Array<{ variantId: string; quantity: number }>;
+      wishlistSlugs?: string[];
+      replaceCart?: boolean;
+      replaceWishlist?: boolean;
+    },
+  ) {
+    let cart = await prisma.cart.findFirst({ where: { customerId } });
+    if (!cart) {
+      cart = await prisma.cart.create({ data: { customerId } });
+    }
+
+    if (Array.isArray(payload.cartItems)) {
+      const incoming = payload.cartItems.filter(
+        (item) => typeof item?.variantId === "string" && item.variantId.trim() && Number(item.quantity) > 0,
+      );
+      const validVariants = incoming.length
+        ? await prisma.productVariant.findMany({
+            where: { id: { in: incoming.map((i) => i.variantId) } },
+            select: { id: true },
+          })
+        : [];
+      const validVariantIds = new Set(validVariants.map((v) => v.id));
+
+      if (payload.replaceCart) {
+        await prisma.cartItem.deleteMany({ where: { cartId: cart.id } });
+      }
+
+      for (const item of incoming) {
+        if (!validVariantIds.has(item.variantId)) continue;
+        const qty = Math.min(99, Math.max(1, Math.round(Number(item.quantity))));
+        const existing = await prisma.cartItem.findUnique({
+          where: { cartId_variantId: { cartId: cart.id, variantId: item.variantId } },
+        });
+        if (existing) {
+          await prisma.cartItem.update({
+            where: { id: existing.id },
+            data: { quantity: payload.replaceCart ? qty : Math.min(99, Math.max(existing.quantity, qty)) },
+          });
+        } else {
+          await prisma.cartItem.create({
+            data: { cartId: cart.id, variantId: item.variantId, quantity: qty },
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(payload.wishlistSlugs)) {
+      const cleanSlugs = Array.from(
+        new Set(payload.wishlistSlugs.filter((s): s is string => typeof s === "string" && Boolean(s.trim()))),
+      );
+      const products = cleanSlugs.length
+        ? await prisma.product.findMany({
+            where: { slug: { in: cleanSlugs }, isPublished: true },
+            select: { id: true },
+          })
+        : [];
+
+      if (payload.replaceWishlist) {
+        await prisma.wishlist.deleteMany({
+          where: {
+            customerId,
+            ...(products.length ? { productId: { notIn: products.map((p) => p.id) } } : {}),
+          },
+        });
+      }
+
+      for (const prod of products) {
+        await prisma.wishlist.upsert({
+          where: { customerId_productId: { customerId, productId: prod.id } },
+          create: { customerId, productId: prod.id },
+          update: {},
+        });
+      }
+    }
+
+    return this.getSyncedState(customerId);
   }
 }

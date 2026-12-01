@@ -159,7 +159,6 @@ export default function CheckoutPage(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [delivery, setDelivery] = useState<{ id?: string; fee?: number }>({});
-  const [checkoutIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const selectDelivery = useCallback(
     (id?: string, fee?: number) => setDelivery({ id, fee }),
@@ -294,7 +293,7 @@ export default function CheckoutPage(
           city: cleanCity,
           stateOrEmirate: form.stateOrEmirate,
           addressLine1: cleanAddress,
-          label: form.country === "AE" ? `${cleanCity || "Dubai"} Residence` : "GCC Delivery",
+          label: form.country === "AE" ? `${cleanCity || "Dubai"} Residence` : "UAE Delivery",
           isDefault: savedAddresses.length === 0,
         });
       }
@@ -320,12 +319,21 @@ export default function CheckoutPage(
       const digest = await crypto.subtle.digest(
         "SHA-256",
         new TextEncoder().encode(
-          JSON.stringify({ signature, form, deliveryId: delivery.id, paymentMethod }),
+          JSON.stringify({
+            signature,
+            form,
+            deliveryId: delivery.id,
+            paymentMethod,
+            couponCode: appliedPromo?.code || null,
+            loyaltyCredits: requestedLoyaltyCredits,
+            customerId: user?.id || "guest",
+          }),
         ),
       );
       const fingerprint = Array.from(new Uint8Array(digest))
         .map((byte) => byte.toString(16).padStart(2, "0"))
         .join("");
+      const idempotencyKey = `chk-${fingerprint.slice(0, 32)}`;
       const saved = localStorage.getItem("muschio_pending_order");
       let order = null;
 
@@ -359,26 +367,28 @@ export default function CheckoutPage(
           );
 
         if (!isCartInSync) {
-          if (!serverCart && items[0]) {
-            serverCart = await muschioApi.addToCart({
-              variantId: items[0].variantId,
-              quantity: items[0].quantity,
-            });
-          } else if (serverCart) {
+          if (serverCart && serverCart.items?.length) {
             for (const item of serverCart.items) {
               await muschioApi.updateCartItem(item.id, 0).catch(() => null);
             }
-            for (const item of items) {
-              serverCart = await muschioApi.addToCart({
-                variantId: item.variantId,
-                quantity: item.quantity,
-              });
-            }
+          }
+          for (const item of items) {
+            const addedCart = await muschioApi.addToCart({
+              variantId: item.variantId,
+              quantity: item.quantity,
+            });
+            if (addedCart) serverCart = addedCart;
           }
         }
 
         if (!serverCart?.id) {
-          throw new Error("Unable to initialize acquisition cart");
+          setError(
+            c(
+              "Unable to initialize your checkout bag. Please refresh the page and try again.",
+              "تعذر تجهيز حقيبة التسوق لإتمام الطلب. يرجى تحديث الصفحة والمحاولة مرة أخرى.",
+            ),
+          );
+          return;
         }
 
         const result = await muschioApi.submitCheckout({
@@ -398,20 +408,29 @@ export default function CheckoutPage(
           saveAddressToProfile: saveToProfile && isEnteringNewAddress,
           loyaltyCreditsRedeemed: requestedLoyaltyCredits,
           couponCode: appliedPromo?.code || undefined,
-          idempotencyKey: checkoutIdempotencyKey,
+          idempotencyKey,
         });
 
         if (!result) {
-          throw new Error("Order creation could not be completed");
+          setError(
+            c(
+              "Order creation could not be completed. Your bag is saved; please try again.",
+              "تعذر إتمام إنشاء الطلب. حقيبتك محفوظة، يرجى المحاولة مرة أخرى.",
+            ),
+          );
+          return;
         }
 
         const parsed = StorefrontOrderSchema.safeParse(result);
         if (!parsed.success) {
-          console.error("Checkout returned an invalid order response", parsed.error.flatten());
-          throw new Error(c(
-            "We could not verify your order. Your bag is unchanged; please try again.",
-            "تعذر التحقق من طلبك. لم تتغير حقيبتك، يرجى المحاولة مرة أخرى.",
-          ));
+          console.warn("Checkout returned an invalid order response", parsed.error.flatten());
+          setError(
+            c(
+              "We could not verify your order. Your bag is unchanged; please try again.",
+              "تعذر التحقق من طلبك. لم تتغير حقيبتك، يرجى المحاولة مرة أخرى.",
+            ),
+          );
+          return;
         }
         order = parsed.data;
 
@@ -506,12 +525,14 @@ export default function CheckoutPage(
         return;
       }
     } catch (err: any) {
-      console.error("Checkout submission failed:", err);
+      console.warn("Checkout submission failed:", err);
+      const detail = typeof err?.message === "string" && err.message.trim() ? err.message.trim() : "";
       setError(
-        c(
-          "Checkout could not be completed. Your bag is saved. Please verify your details or select Cash on Delivery.",
-          "تعذر إتمام الطلب. حقيبتك محفوظة. يرجى التحقق من بياناتك أو اختيار الدفع عند الاستلام.",
-        ),
+        detail ||
+          c(
+            "Checkout could not be completed. Your bag is saved. Please verify your details or select Cash on Delivery.",
+            "تعذر إتمام الطلب. حقيبتك محفوظة. يرجى التحقق من بياناتك أو اختيار الدفع عند الاستلام.",
+          ),
       );
     } finally {
       setLoading(false);
@@ -695,7 +716,7 @@ export default function CheckoutPage(
                 <span className="font-mono text-luxury-text">AED {subtotal.toLocaleString()}</span>
               </div>
               <div className="flex justify-between">
-                <span>{c("White-Glove GCC Courier", "الشحن السريع المبرد")}</span>
+                <span>{c("White-Glove UAE Courier", "الشحن السريع المبرد")}</span>
                 <span className="font-mono text-emerald-600 dark:text-emerald-400 font-medium">
                   {shipping === 0 ? c("Complimentary", "مجاني") : `AED ${shipping}`}
                 </span>
@@ -975,11 +996,6 @@ export default function CheckoutPage(
                     >
                       {[
                         ["AE", c("United Arab Emirates (UAE)", "الإمارات العربية المتحدة")],
-                        ["SA", c("Kingdom of Saudi Arabia (KSA)", "المملكة العربية السعودية")],
-                        ["QA", c("State of Qatar", "دولة قطر")],
-                        ["KW", c("State of Kuwait", "دولة الكويت")],
-                        ["BH", c("Kingdom of Bahrain", "مملكة البحرين")],
-                        ["OM", c("Sultanate of Oman", "سلطنة عمان")],
                       ].map(([value, name]) => (
                         <option value={value} key={value}>
                           {name}
@@ -1299,7 +1315,7 @@ export default function CheckoutPage(
               <PriceDisplay price={subtotal} locale={locale} size="sm" />
             </div>
             <div className="flex justify-between items-center">
-              <span>{c("White-Glove GCC Courier", "الشحن السريع المبرد")}</span>
+              <span>{c("White-Glove UAE Courier", "الشحن السريع المبرد")}</span>
               {shipping === 0 ? (
                 <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                   {c("Complimentary", "مجاني")}
@@ -1418,7 +1434,7 @@ export default function CheckoutPage(
                 {c("Order Total", "المجموع الكلي")}
               </span>
               <span className="text-[10px] text-luxury-muted block">
-                {c("VAT & GCC duties included", "شامل الضريبة والرسوم الجمركية")}
+                {c("UAE VAT included", "شامل ضريبة القيمة المضافة")}
               </span>
               <span className="text-[9px] font-mono text-luxury-muted block mt-0.5">
                 {c(

@@ -21,6 +21,7 @@ import {
   Crown,
   MapPin,
   Plus,
+  Pencil,
   Trash2,
   Check,
   LogOut,
@@ -45,11 +46,11 @@ export default function AccountPage(
   const {
     user,
     isLoggedIn,
-    login,
-    signup,
     logout,
+    openAuthModal,
     savedAddresses,
     saveAddress,
+    updateAddress,
     deleteAddress,
     setDefaultAddress,
   } = useAuth();
@@ -57,17 +58,9 @@ export default function AccountPage(
   const [orders, setOrders] = useState<StorefrontOrder[] | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(true);
 
-  // Authentication tabs if not logged in
-  const [authTab, setAuthTab] = useState<"LOGIN" | "SIGNUP">("LOGIN");
-  const [authEmail, setAuthEmail] = useState("");
-  const [authPassword, setAuthPassword] = useState("");
-  const [authName, setAuthName] = useState("");
-  const [authPhone, setAuthPhone] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
-
-  // Add address modal / toggle
+  // Add / Edit address modal / toggle
   const [showAddAddress, setShowAddAddress] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [newAddressForm, setNewAddressForm] = useState({
     label: "",
     fullName: "",
@@ -120,55 +113,8 @@ export default function AccountPage(
     void loadOrders();
   }, [loadOrders, isLoggedIn]);
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!authEmail.trim()) return;
-    setAuthLoading(true);
-    setAuthError("");
-    try {
-      await login(authEmail, authPassword);
-    } catch {
-      setAuthError(c("Failed to authenticate.", "تعذر تسجيل الدخول."));
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleSignupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!authEmail.trim() || !authName.trim()) return;
-    setAuthLoading(true);
-    setAuthError("");
-    try {
-      await signup({
-        name: authName,
-        email: authEmail,
-        phone: authPhone,
-        password: authPassword,
-      });
-    } catch {
-      setAuthError(c("Failed to register profile.", "تعذر إنشاء الحساب."));
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleCreateAddress = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newAddressForm.fullName.trim() || !newAddressForm.addressLine1.trim()) return;
-
-    saveAddress({
-      label: newAddressForm.label || (newAddressForm.country === "AE" ? "Dubai Address" : "GCC Residence"),
-      fullName: newAddressForm.fullName,
-      phone: newAddressForm.phone || user?.phone || "+971 50 000 0000",
-      country: newAddressForm.country,
-      city: newAddressForm.city || "Dubai",
-      stateOrEmirate: newAddressForm.stateOrEmirate || "Dubai",
-      addressLine1: newAddressForm.addressLine1,
-      isDefault: newAddressForm.isDefault || savedAddresses.length === 0,
-    });
-
-    setShowAddAddress(false);
+  const resetAddressForm = () => {
+    setEditingAddressId(null);
     setNewAddressForm({
       label: "",
       fullName: "",
@@ -179,6 +125,49 @@ export default function AccountPage(
       addressLine1: "",
       isDefault: false,
     });
+  };
+
+  const startEditAddress = (addr: (typeof savedAddresses)[number]) => {
+    setEditingAddressId(addr.id);
+    setNewAddressForm({
+      label: addr.label || "",
+      fullName: addr.fullName || "",
+      phone: addr.phone || "",
+      country: "AE",
+      city: addr.city || "",
+      stateOrEmirate: addr.stateOrEmirate || "",
+      addressLine1: addr.addressLine1 || "",
+      isDefault: Boolean(addr.isDefault),
+    });
+    setShowAddAddress(true);
+  };
+
+  const handleCreateAddress = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAddressForm.fullName.trim() || !newAddressForm.addressLine1.trim()) return;
+
+    const payload = {
+      label: newAddressForm.label || "Dubai Address",
+      fullName: newAddressForm.fullName,
+      phone: newAddressForm.phone || user?.phone || "+971 50 000 0000",
+      country: "AE",
+      city: newAddressForm.city || "Dubai",
+      stateOrEmirate: newAddressForm.stateOrEmirate || "Dubai",
+      addressLine1: newAddressForm.addressLine1,
+      isDefault: newAddressForm.isDefault || savedAddresses.length === 0,
+    };
+
+    if (editingAddressId) {
+      updateAddress(editingAddressId, payload);
+      if (payload.isDefault) {
+        setDefaultAddress(editingAddressId);
+      }
+    } else {
+      saveAddress(payload);
+    }
+
+    setShowAddAddress(false);
+    resetAddressForm();
   };
 
   const getStatusBadge = (status: string) => {
@@ -213,8 +202,8 @@ export default function AccountPage(
           <p className="text-xs sm:text-sm text-luxury-muted font-sans leading-relaxed">
             {isLoggedIn
               ? c(
-                  "Manage your saved GCC addresses, view your exclusive Olfactory Loyalty balance, track ongoing orders, and access personalized fragrance recommendations.",
-                  "إدارة عناوين التوصيل في الخليج، ومتابعة رصيد الولاء العطري الحصري، وتتبع طلباتك، والاطلاع على التوصيات المخصصة لك.",
+                  "Manage your saved UAE addresses, view your exclusive Olfactory Loyalty balance, track ongoing orders, and access personalized fragrance recommendations.",
+                  "إدارة عناوين التوصيل في الإمارات، ومتابعة رصيد الولاء العطري الحصري، وتتبع طلباتك، والاطلاع على التوصيات المخصصة لك.",
                 )
               : c(
                   "Access your recent orders, private vault wishlist, and bespoke discovery sets. Join Muschio Privilege to unlock saved address books and 5% olfactory loyalty rewards.",
@@ -268,8 +257,8 @@ export default function AccountPage(
               <p className="text-xs text-luxury-text leading-relaxed">
                 {user.tier === "GOLD_SILLAGE"
                   ? c(
-                      "Complimentary climate-controlled GCC air courier on all orders, private batch reserve priority, and dedicated sommelier advisory.",
-                      "شحن جوي مبرد مجاني لكافة الطلبات، وأولوية حجز الدفعات الخاصة، ومستشار عطري مخصص.",
+                      "Complimentary climate-controlled UAE courier on all orders, private batch reserve priority, and dedicated advisor support.",
+                      "شحن مبرد مجاني داخل الإمارات لكافة الطلبات، وأولوية حجز الدفعات الخاصة، ودعم مخصص.",
                     )
                   : c(
                       "Earn 5% Olfactory Loyalty credits on every order, complimentary 7-day returns, and priority dispatch.",
@@ -303,11 +292,18 @@ export default function AccountPage(
 
             {/* Loyalty Tier Progress Bar (Fully Dynamic Server-Calculated) */}
             <div className="space-y-2 pt-4 border-t border-luxury-border">
-              {user.nextTier ? (
+              {user.nextTier ? (() => {
+                const nextTierData = user.nextTier as typeof user.nextTier & {
+                  nameEn?: string;
+                  nameAr?: string;
+                };
+                const nextTierNameEn = nextTierData.tierNameEn || nextTierData.nameEn || nextTierData.tierKey || "Next Tier";
+                const nextTierNameAr = nextTierData.tierNameAr || nextTierData.nameAr || nextTierData.tierKey || "الفئة التالية";
+                return (
                 <>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-luxury-text font-medium">
-                      {c(`Tier Progress: ${user.nextTier.tierNameEn}`, `التقدم نحو فئة ${user.nextTier.tierNameAr}`)}
+                      {c(`Tier Progress: ${nextTierNameEn}`, `التقدم نحو فئة ${nextTierNameAr}`)}
                     </span>
                     <span className="font-mono text-accent">
                       {user.loyaltyPoints.toLocaleString()} / {user.nextTier.pointsThreshold.toLocaleString()} Points
@@ -326,12 +322,13 @@ export default function AccountPage(
                   </div>
                   <span className="text-[10px] text-luxury-muted block">
                     {c(
-                      `Accumulate ${user.nextTier.pointsNeeded.toLocaleString()} more points to upgrade to ${user.nextTier.tierNameEn}.`,
-                      `اجمع ${user.nextTier.pointsNeeded.toLocaleString()} نقطة إضافية للترقية إلى فئة ${user.nextTier.tierNameAr}.`,
+                      `Accumulate ${user.nextTier.pointsNeeded.toLocaleString()} more points to upgrade to ${nextTierNameEn}.`,
+                      `اجمع ${user.nextTier.pointsNeeded.toLocaleString()} نقطة إضافية للترقية إلى فئة ${nextTierNameAr}.`,
                     )}
                   </span>
                 </>
-              ) : (
+                );
+              })() : (
                 <>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-luxury-text font-medium">
@@ -366,8 +363,8 @@ export default function AccountPage(
               </h2>
               <p className="text-xs text-luxury-muted leading-relaxed">
                 {c(
-                  "Join our community of fragrance lovers across the GCC. Save multiple delivery addresses for fast checkout, earn 5% reward points on every order, and get early access to exclusive releases.",
-                  "انضم لمجتمع عشاق العطور في الخليج. احفظ عناوين التوصيل المتعددة لتسهيل الشراء بسرعة، واكسب ٥٪ نقاط مكافآت مع كل طلب، واحصل على أسبقية الوصول للإصدارات الحصرية.",
+                  "Join our community of fragrance lovers across the United Arab Emirates. Save multiple delivery addresses for fast checkout, earn 5% reward points on every order, and get early access to exclusive releases.",
+                  "انضم لمجتمع عشاق العطور في الإمارات. احفظ عناوين التوصيل المتعددة لتسهيل الشراء بسرعة، واكسب ٥٪ نقاط مكافآت مع كل طلب، واحصل على أسبقية الوصول للإصدارات الحصرية.",
                 )}
               </p>
             </div>
@@ -375,7 +372,7 @@ export default function AccountPage(
             <div className="space-y-2.5 pt-4 border-t border-luxury-border text-xs text-luxury-text">
               <div className="flex items-center gap-2">
                 <Check size={14} className="text-emerald-600 flex-shrink-0" />
-                <span>{c("Saved GCC Address Book (UAE, KSA, Qatar, Kuwait, Bahrain, Oman)", "دفتر عناوين محفوظ لكافة دول الخليج")}</span>
+                <span>{c("Saved UAE Address Book", "دفتر عناوين التوصيل في الإمارات")}</span>
               </div>
               <div className="flex items-center gap-2">
                 <Check size={14} className="text-emerald-600 flex-shrink-0" />
@@ -388,139 +385,64 @@ export default function AccountPage(
             </div>
           </div>
 
-          {/* Right Form: Login or Register */}
-          <div className="lg:col-span-7 p-6 sm:p-10 space-y-6">
-            <div className="grid grid-cols-2 border border-luxury-border text-center text-xs font-sans uppercase tracking-wider font-medium">
-              <button
-                type="button"
-                onClick={() => setAuthTab("LOGIN")}
-                className={`py-3 transition-colors ${
-                  authTab === "LOGIN"
-                    ? "bg-luxury-text text-luxury-canvas"
-                    : "bg-luxury-surface text-luxury-muted hover:text-luxury-text"
-                }`}
-              >
-                {c("Sign In", "تسجيل الدخول")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthTab("SIGNUP")}
-                className={`py-3 transition-colors ${
-                  authTab === "SIGNUP"
-                    ? "bg-luxury-text text-luxury-canvas"
-                    : "bg-luxury-surface text-luxury-muted hover:text-luxury-text"
-                }`}
-              >
-                {c("Create Account", "إنشاء حساب جديد")}
-              </button>
+          {/* Right: Dedicated Auth Modal & Page Triggers */}
+          <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-between space-y-6">
+            <div className="space-y-3">
+              <h3 className="font-serif text-xl sm:text-2xl text-luxury-text font-normal">
+                {orders && orders.length > 0
+                  ? c("We found a recent guest order on this device", "تم العثور على طلب سابق على هذا الجهاز")
+                  : c("Sign in or create your Muschio profile", "سجّل الدخول أو أنشئ حسابك الشخصي")}
+              </h3>
+              <p className="text-xs text-luxury-muted leading-relaxed">
+                {orders && orders.length > 0
+                  ? c(
+                      "Create an account using your recent order details to claim your order history, save your UAE address, and sync your bag & wishlist.",
+                      "أنشئ حساباً باستخدام بيانات طلبك الأخير لربط سجل الطلبات وحفظ عنوانك ومزامنة حقيبتك والمفضلة.",
+                    )
+                  : c(
+                      "Your current shopping bag, wishlist, and any past orders placed with your email will automatically sync to your profile.",
+                      "ستتم مزامنة حقيبة التسوق والمفضلة وأي طلبات سابقة تلقائياً مع ملفك الشخصي.",
+                    )}
+              </p>
             </div>
 
-            {authTab === "LOGIN" ? (
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-luxury-text mb-1.5">
-                    {c("Email Address", "البريد الإلكتروني")}
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="client@muschio.luxury"
-                    className="glass-input w-full p-3 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-luxury-text mb-1.5">
-                    {c("Password", "كلمة المرور")}
-                  </label>
-                  <input
-                    type="password"
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="glass-input w-full p-3 text-xs"
-                  />
-                </div>
-
-                {authError && <p className="text-xs text-red-600">{authError}</p>}
-
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row gap-3">
                 <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="editorial-button w-full text-xs py-3.5"
+                  type="button"
+                  onClick={() => openAuthModal({ mode: "LOGIN" })}
+                  className="editorial-button flex-1 text-xs py-3.5"
                 >
-                  {authLoading ? c("Verifying…", "جارٍ التحقق…") : c("Sign In to Suite", "تسجيل الدخول")}
+                  {c("Sign In", "تسجيل الدخول")}
                 </button>
-              </form>
-            ) : (
-              <form onSubmit={handleSignupSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-luxury-text mb-1.5">
-                    {c("Full Name", "الاسم الكامل")}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={authName}
-                    onChange={(e) => setAuthName(e.target.value)}
-                    placeholder={c("e.g. Abdullah Al-Falasi", "مثال: عبد الله الفلاسي")}
-                    className="glass-input w-full p-3 text-xs"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-luxury-text mb-1.5">
-                      {c("Email Address", "البريد الإلكتروني")}
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={authEmail}
-                      onChange={(e) => setAuthEmail(e.target.value)}
-                      placeholder="client@muschio.luxury"
-                      className="glass-input w-full p-3 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-luxury-text mb-1.5">
-                      {c("Phone Number", "رقم الهاتف")}
-                    </label>
-                    <input
-                      type="tel"
-                      value={authPhone}
-                      onChange={(e) => setAuthPhone(e.target.value)}
-                      placeholder="+971 50 123 4567"
-                      className="glass-input w-full p-3 text-xs"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-luxury-text mb-1.5">
-                    {c("Choose Password", "كلمة المرور")}
-                  </label>
-                  <input
-                    type="password"
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="glass-input w-full p-3 text-xs"
-                  />
-                </div>
-
-                {authError && <p className="text-xs text-red-600">{authError}</p>}
-
                 <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="editorial-button w-full text-xs py-3.5"
+                  type="button"
+                  onClick={() => {
+                    const recent = orders?.[0] as any;
+                    openAuthModal({
+                      mode: "SIGNUP",
+                      name: recent?.shippingAddress?.fullName || "",
+                      email: recent?.customerEmail || recent?.guestEmail || recent?.shippingAddress?.email || "",
+                      phone: recent?.shippingAddress?.phone || "",
+                    });
+                  }}
+                  className="editorial-button-secondary flex-1 text-xs py-3.5"
                 >
-                  {authLoading
-                    ? c("Registering…", "جارٍ إنشاء الحساب…")
-                    : c("Join Muschio Privilege (+100 Welcome Points)", "انضم لمسكيو بريفيلج (+١٠٠ نقطة ترحيبية)")}
+                  {orders && orders.length > 0
+                    ? c("Create Account from Order", "إنشاء حساب من الطلب")
+                    : c("Create Account (+100 Points)", "إنشاء حساب (+١٠٠ نقطة)")}
                 </button>
-              </form>
-            )}
+              </div>
+
+              <div className="text-center pt-1">
+                <Link
+                  href="/auth"
+                  className="text-[11px] text-luxury-muted hover:text-accent underline transition-colors"
+                >
+                  {c("Open dedicated sign-in & registration page →", "الانتقال إلى صفحة تسجيل الدخول الكاملة ←")}
+                </Link>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -530,7 +452,7 @@ export default function AccountPage(
         <div className="flex items-center justify-between pb-4 border-b border-luxury-border">
           <div>
             <span className="eyebrow mb-1">
-              {c("GCC DELIVERY ADDRESSES", "دفتر العناوين المعتمد")}
+              {c("UAE DELIVERY ADDRESSES", "دفتر العناوين المعتمد")}
             </span>
             <h2 className="font-serif text-2xl text-luxury-text font-normal">
               {c("Saved Addresses", "العناوين المحفوظة")}
@@ -539,7 +461,15 @@ export default function AccountPage(
 
           <button
             type="button"
-            onClick={() => setShowAddAddress(!showAddAddress)}
+            onClick={() => {
+              if (showAddAddress) {
+                setShowAddAddress(false);
+                resetAddressForm();
+              } else {
+                resetAddressForm();
+                setShowAddAddress(true);
+              }
+            }}
             className="editorial-button text-xs py-2 px-3.5 inline-flex items-center gap-1.5"
           >
             {showAddAddress ? (
@@ -563,7 +493,9 @@ export default function AccountPage(
             className="border border-luxury-border bg-luxury-surface p-6 sm:p-8 rounded-sm space-y-5"
           >
             <span className="eyebrow text-accent">
-              {c("NEW GCC DELIVERY DESTINATION", "وجهة توصيل خليجية جديدة")}
+              {editingAddressId
+                ? c("EDIT UAE DELIVERY ADDRESS", "تعديل عنوان التوصيل في الإمارات")
+                : c("NEW UAE DELIVERY DESTINATION", "وجهة توصيل جديدة في الإمارات")}
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -619,11 +551,6 @@ export default function AccountPage(
                   className="glass-input w-full p-2.5 text-xs"
                 >
                   <option value="AE">{c("United Arab Emirates", "الإمارات العربية المتحدة")}</option>
-                  <option value="SA">{c("Saudi Arabia", "المملكة العربية السعودية")}</option>
-                  <option value="QA">{c("Qatar", "دولة قطر")}</option>
-                  <option value="KW">{c("Kuwait", "دولة الكويت")}</option>
-                  <option value="BH">{c("Bahrain", "مملكة البحرين")}</option>
-                  <option value="OM">{c("Oman", "سلطنة عمان")}</option>
                 </select>
               </div>
 
@@ -634,7 +561,7 @@ export default function AccountPage(
                 <input
                   type="text"
                   required
-                  placeholder={c("Dubai / Riyadh / Doha", "دبي / الرياض / الدوحة")}
+                  placeholder={c("Dubai / Abu Dhabi / Sharjah", "دبي / أبوظبي / الشارقة")}
                   value={newAddressForm.city}
                   onChange={(e) => setNewAddressForm({ ...newAddressForm, city: e.target.value })}
                   className="glass-input w-full p-2.5 text-xs"
@@ -643,12 +570,12 @@ export default function AccountPage(
 
               <div>
                 <label className="block text-xs font-medium text-luxury-text mb-1">
-                  {c("State / Emirate / Province", "الإمارة / المنطقة")}
+                  {c("Emirate", "الإمارة")}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder={c("Dubai Emirate / Central Region", "إمارة دبي / المنطقة الوسطى")}
+                  placeholder={c("Dubai / Abu Dhabi / Sharjah", "دبي / أبوظبي / الشارقة")}
                   value={newAddressForm.stateOrEmirate}
                   onChange={(e) => setNewAddressForm({ ...newAddressForm, stateOrEmirate: e.target.value })}
                   className="glass-input w-full p-2.5 text-xs"
@@ -682,7 +609,9 @@ export default function AccountPage(
               </label>
 
               <button type="submit" className="editorial-button text-xs py-2 px-5">
-                {c("Save to Address Book", "حفظ في دفتر العناوين")}
+                {editingAddressId
+                  ? c("Save Changes", "حفظ التعديلات")
+                  : c("Save to Address Book", "حفظ في دفتر العناوين")}
               </button>
             </div>
           </form>
@@ -743,17 +672,28 @@ export default function AccountPage(
 
                 <div className="pt-3 border-t border-luxury-border flex items-center justify-between text-xs">
                   <span className="text-[10px] text-luxury-muted font-mono uppercase">
-                    {addr.country === "AE" ? "UAE Courier" : "GCC Transit"}
+                    UAE Courier
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => deleteAddress(addr.id)}
-                    aria-label="Delete address"
-                    className="text-luxury-muted hover:text-rose-600 transition-colors inline-flex items-center gap-1 text-[11px]"
-                  >
-                    <Trash2 size={12} />
-                    <span>{c("Delete", "حذف")}</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => startEditAddress(addr)}
+                      aria-label="Edit address"
+                      className="text-luxury-muted hover:text-accent transition-colors inline-flex items-center gap-1 text-[11px]"
+                    >
+                      <Pencil size={12} />
+                      <span>{c("Edit", "تعديل")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteAddress(addr.id)}
+                      aria-label="Delete address"
+                      className="text-luxury-muted hover:text-rose-600 transition-colors inline-flex items-center gap-1 text-[11px]"
+                    >
+                      <Trash2 size={12} />
+                      <span>{c("Delete", "حذف")}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

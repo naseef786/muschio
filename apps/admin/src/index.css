@@ -7,10 +7,28 @@
 @layer base {
   :root {
     color-scheme: light;
+    --bg-canvas-rgb: 255 255 255;
+    --bg-surface-rgb: 255 255 255;
+    --bg-surface-2-rgb: 248 248 248;
+    --text-primary-rgb: 10 10 10;
+    --text-muted-rgb: 115 115 115;
+    --border-subtle-rgb: 240 240 240;
+    --border-bold-rgb: 224 224 224;
+    --accent-olive-rgb: 70 81 59;
+    --accent-olive-hover-rgb: 53 62 45;
   }
 
   html.dark {
     color-scheme: dark;
+    --bg-canvas-rgb: 13 15 13;
+    --bg-surface-rgb: 20 23 20;
+    --bg-surface-2-rgb: 26 30 26;
+    --text-primary-rgb: 255 255 255;
+    --text-muted-rgb: 163 163 156;
+    --border-subtle-rgb: 36 40 36;
+    --border-bold-rgb: 52 58 52;
+    --accent-olive-rgb: 92 106 79;
+    --accent-olive-hover-rgb: 110 126 95;
   }
 
   html, body {

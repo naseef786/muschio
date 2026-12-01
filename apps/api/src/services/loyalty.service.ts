@@ -124,6 +124,8 @@ export class LoyaltyService {
         tierKey: nextTier.key,
         nameEn: nextTier.nameEn,
         nameAr: nextTier.nameAr,
+        tierNameEn: nextTier.nameEn,
+        tierNameAr: nextTier.nameAr,
         minPoints: nextTier.minPoints,
         pointsThreshold: nextTier.minPoints,
         pointsNeeded: pointsNeededForNext,

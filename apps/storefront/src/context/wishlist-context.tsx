@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import { muschioApi } from "../lib/api";
 
 export interface WishlistItem {
   slug: string;
@@ -33,6 +34,7 @@ const STORAGE_KEY = "muschio_wishlist";
 export function WishlistProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<WishlistItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
+  const skipNextSyncRef = useRef(false);
 
   // Load from localStorage on client mount
   useEffect(() => {
@@ -51,15 +53,45 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Save to localStorage whenever items change
+  // Listen for profile sync on login / signup
   useEffect(() => {
-    if (isLoaded) {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-      } catch {
-        // Ignore localStorage errors
+    const handleProfileSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ wishlistItems?: WishlistItem[] }>).detail;
+      if (Array.isArray(detail?.wishlistItems)) {
+        skipNextSyncRef.current = true;
+        setItems(detail.wishlistItems);
       }
+    };
+    window.addEventListener("muschio:profile-synced", handleProfileSync);
+    return () => window.removeEventListener("muschio:profile-synced", handleProfileSync);
+  }, []);
+
+  // Save to localStorage and sync to authenticated customer profile
+  useEffect(() => {
+    if (!isLoaded) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    } catch {
+      // Ignore localStorage errors
     }
+
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+
+    const token = typeof window !== "undefined" ? localStorage.getItem("muschio_session_token") : null;
+    if (!token) return;
+
+    const timer = setTimeout(() => {
+      muschioApi
+        .syncCustomerState({
+          wishlistSlugs: items.map((i) => i.slug),
+          replaceWishlist: true,
+        })
+        .catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
   }, [items, isLoaded]);
 
   const isInWishlist = useCallback(

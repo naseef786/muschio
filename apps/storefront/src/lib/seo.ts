@@ -149,16 +149,16 @@ export function generateOrganizationJsonLd() {
     url: CANONICAL_DOMAIN,
     logo: `${CANONICAL_DOMAIN}/icon.svg`,
     description:
-      "Haute Parfumerie & rare niche fragrance house serving Dubai, the UAE, and the Arabian Gulf.",
+      "Luxury & niche fragrance store serving Dubai and all seven Emirates of the United Arab Emirates.",
     sameAs: [
-      "https://www.instagram.com/muschio_parfums",
-      "https://www.tiktok.com/@muschio_parfums",
+      "https://www.instagram.com/muschio_ae",
+      "https://www.tiktok.com/@muschio.ae",
     ],
     contactPoint: {
       "@type": "ContactPoint",
-      telephone: "+971-4-000-0000",
+      telephone: "+971543731674",
       contactType: "customer service",
-      areaServed: ["AE", "SA", "KW", "QA", "BH", "OM"],
+      areaServed: ["AE"],
       availableLanguage: ["English", "Arabic"],
     },
   };

@@ -82,7 +82,7 @@ export function MediaLibraryManager({ authHeaders }: MediaLibraryManagerProps) {
         const response = await fetch("/api/v1/media/upload", {
           method: "POST",
           headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify({ file: base64, folder: FOLDER }),
+          body: JSON.stringify({ file: base64, folder: FOLDER, fileName: file.name }),
         });
         const payload = await response.json();
         if (!response.ok || !payload.success) throw new Error(payload.error?.message || `Failed to upload ${file.name}`);

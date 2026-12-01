@@ -428,8 +428,8 @@ export default function AIScentDiscoveryPage(
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
             <span className="text-[11px] text-luxury-muted">
               {c(
-                "Matched against authenticated GCC warehouse stock",
-                "يتم الفحص والمطابقة مع مخزون المستودعات المعتمدة في الخليج",
+                "Matched against authenticated UAE warehouse stock",
+                "يتم الفحص والمطابقة مع مخزون المستودعات المعتمدة في الإمارات",
               )}
             </span>
 

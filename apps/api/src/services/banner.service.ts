@@ -1,6 +1,20 @@
 import { prisma } from "../prisma";
 import { BannerSlot, HomepageSectionType } from "@prisma/client";
 
+export interface BannerLayoutMeta {
+  mobileImagePosition: "TOP" | "BOTTOM";
+  desktopImagePosition: "LEFT" | "RIGHT";
+  showOnMobile: boolean;
+  showOnDesktop: boolean;
+}
+
+const getDefaultBannerLayout = (slot: BannerSlot): BannerLayoutMeta => ({
+  mobileImagePosition: "BOTTOM",
+  desktopImagePosition: slot === "CAMPAIGN_MID" ? "LEFT" : "RIGHT",
+  showOnMobile: true,
+  showOnDesktop: true,
+});
+
 export class BannerService {
   static readonly DEFAULT_SECTIONS: Array<{
     sectionType: HomepageSectionType;
@@ -12,7 +26,7 @@ export class BannerService {
     { sectionType: "HERO_BANNER", titleEn: "Campaign Hero", titleAr: "الواجهة الرئيسية", sortOrder: 0, isVisible: true },
     { sectionType: "DISCOVERY_STRIP", titleEn: "Quick Category Jump", titleAr: "الاستكشاف السريع", sortOrder: 1, isVisible: true },
     { sectionType: "FEATURED_PRODUCTS", titleEn: "Curated Masterpieces", titleAr: "المختارات المميزة", sortOrder: 2, isVisible: true },
-    { sectionType: "HOUSES_GRID", titleEn: "Shop by Fragrance House", titleAr: "تسوق حسب الدار", sortOrder: 3, isVisible: true },
+    { sectionType: "HOUSES_GRID", titleEn: "Explore the Houses", titleAr: "استكشف دور العطور", sortOrder: 3, isVisible: true },
     { sectionType: "NOTES_GRID", titleEn: "Explore by Key Notes", titleAr: "المكتبة العطرية", sortOrder: 4, isVisible: true },
     { sectionType: "CUSTOM_BANNER", titleEn: "Promotional Offer & Deal Banner", titleAr: "عروض وحملات خاصة", sortOrder: 5, isVisible: true },
     { sectionType: "DISCOVERY_SETS", titleEn: "Bespoke Discovery Sets", titleAr: "مجموعات العينات", sortOrder: 6, isVisible: true },
@@ -47,12 +61,12 @@ export class BannerService {
           data: [
             {
               slot: "HERO_SLIDER",
-              eyebrowEn: "HAUTE PARFUMERIE · ARABIAN GULF",
-              eyebrowAr: "دار العطور الراقية · الخليج العربي",
+              eyebrowEn: "HAUTE PARFUMERIE · DUBAI, UAE",
+              eyebrowAr: "دار العطور الراقية · دبي، الإمارات",
               titleEn: "The Art of | Noble Sillage",
               titleAr: "فن | الحضور المهيب",
-              subtitleEn: "Curating the world's most formidable extraits de parfum, aged attars, and raw olfactory essences for the connoisseurs of the Gulf.",
-              subtitleAr: "ننتقي أرقى خلاصات العطور العالمية المعتقة والزيوت النادرة لعشاق العطور الراقية في الخليج العربي.",
+              subtitleEn: "Curating the world's most formidable extraits de parfum, aged attars, and raw olfactory essences for the connoisseurs of the UAE.",
+              subtitleAr: "ننتقي أرقى خلاصات العطور العالمية المعتقة والزيوت النادرة لعشاق العطور الراقية في الإمارات.",
               ctaTextEn: "Shop the Collection",
               ctaTextAr: "تسوق المجموعة",
               ctaUrl: "/shop",
@@ -71,8 +85,8 @@ export class BannerService {
               eyebrowAr: "عرض ترويجي حصري · صفقات خاصة",
               titleEn: "Private Client Reserve | Up to 20% Off",
               titleAr: "مختارات كبار الشخصيات | خصم حتى ٢٠٪",
-              subtitleEn: "Acquire rare artisanal extraits and pure parfums with complimentary white-glove courier delivery across the GCC.",
-              subtitleAr: "اقتنِ أنقى خلاصات العطور النيش النادرة مع توصيل مبرد مجاني لكافة مدن الخليج العربي.",
+              subtitleEn: "Acquire rare artisanal extraits and pure parfums with complimentary white-glove courier delivery across the UAE.",
+              subtitleAr: "اقتنِ أنقى خلاصات العطور النيش النادرة مع توصيل مبرد مجاني لكافة إمارات الدولة.",
               ctaTextEn: "Explore Privé Deals",
               ctaTextAr: "استكشف العروض الحصرية",
               ctaUrl: "/shop?deal=true",
@@ -105,13 +119,68 @@ export class BannerService {
 
   // ─── PUBLIC STOREFRONT QUERIES ───────────────────────────
 
+  private static async attachLayouts<T extends { id: string; slot: BannerSlot }>(
+    banners: T[],
+  ): Promise<Array<T & BannerLayoutMeta>> {
+    if (banners.length === 0) return [];
+    const events = await prisma.businessEvent.findMany({
+      where: {
+        aggregateType: "BANNER_LAYOUT",
+        aggregateId: { in: banners.map((b) => b.id) },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    const layoutMap = new Map<string, Partial<BannerLayoutMeta>>();
+    for (const ev of events) {
+      if (!layoutMap.has(ev.aggregateId) && ev.payload && typeof ev.payload === "object") {
+        layoutMap.set(ev.aggregateId, ev.payload as Partial<BannerLayoutMeta>);
+      }
+    }
+    return banners.map((b) => ({
+      ...b,
+      ...getDefaultBannerLayout(b.slot),
+      ...(layoutMap.get(b.id) || {}),
+    }));
+  }
+
+  private static async saveLayout(bannerId: string, slot: BannerSlot, data: Partial<BannerLayoutMeta>) {
+    const existing = await prisma.businessEvent.findFirst({
+      where: { aggregateType: "BANNER_LAYOUT", aggregateId: bannerId },
+      orderBy: { createdAt: "desc" },
+    });
+    const prev = (existing?.payload && typeof existing.payload === "object")
+      ? (existing.payload as Partial<BannerLayoutMeta>)
+      : {};
+    const merged: BannerLayoutMeta = {
+      ...getDefaultBannerLayout(slot),
+      ...prev,
+      ...(data.mobileImagePosition === "TOP" || data.mobileImagePosition === "BOTTOM"
+        ? { mobileImagePosition: data.mobileImagePosition }
+        : {}),
+      ...(data.desktopImagePosition === "LEFT" || data.desktopImagePosition === "RIGHT"
+        ? { desktopImagePosition: data.desktopImagePosition }
+        : {}),
+      ...(data.showOnMobile !== undefined ? { showOnMobile: Boolean(data.showOnMobile) } : {}),
+      ...(data.showOnDesktop !== undefined ? { showOnDesktop: Boolean(data.showOnDesktop) } : {}),
+    };
+    await prisma.businessEvent.create({
+      data: {
+        eventName: "BANNER_LAYOUT_UPDATED",
+        aggregateType: "BANNER_LAYOUT",
+        aggregateId: bannerId,
+        payload: merged as any,
+      },
+    });
+    return merged;
+  }
+
   /**
    * Get active banners for a given slot, filtered by scheduling window
    */
   static async getActiveBanners(slot?: BannerSlot) {
     await BannerService.ensureDefaultBanners();
     const now = new Date();
-    return prisma.banner.findMany({
+    const rows = await prisma.banner.findMany({
       where: {
         isActive: true,
         ...(slot ? { slot } : {}),
@@ -124,6 +193,7 @@ export class BannerService {
       },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
     });
+    return this.attachLayouts(rows);
   }
 
   /**
@@ -144,9 +214,10 @@ export class BannerService {
    */
   static async getAllBanners() {
     await BannerService.ensureDefaultBanners();
-    return prisma.banner.findMany({
+    const rows = await prisma.banner.findMany({
       orderBy: [{ slot: "asc" }, { sortOrder: "asc" }, { createdAt: "desc" }],
     });
+    return this.attachLayouts(rows);
   }
 
   /**
@@ -174,8 +245,12 @@ export class BannerService {
     isActive?: boolean;
     startsAt?: string | Date;
     endsAt?: string | Date;
+    mobileImagePosition?: "TOP" | "BOTTOM";
+    desktopImagePosition?: "LEFT" | "RIGHT";
+    showOnMobile?: boolean;
+    showOnDesktop?: boolean;
   }) {
-    return prisma.banner.create({
+    const created = await prisma.banner.create({
       data: {
         slot: data.slot,
         eyebrowEn: data.eyebrowEn,
@@ -200,6 +275,8 @@ export class BannerService {
         endsAt: data.endsAt ? new Date(data.endsAt) : null,
       },
     });
+    const layout = await this.saveLayout(created.id, created.slot, data);
+    return { ...created, ...layout };
   }
 
   /**
@@ -229,25 +306,46 @@ export class BannerService {
       isActive: boolean;
       startsAt: string | Date | null;
       endsAt: string | Date | null;
+      mobileImagePosition: "TOP" | "BOTTOM";
+      desktopImagePosition: "LEFT" | "RIGHT";
+      showOnMobile: boolean;
+      showOnDesktop: boolean;
     }>,
   ) {
-    const updateData: Record<string, any> = { ...data };
+    const {
+      mobileImagePosition,
+      desktopImagePosition,
+      showOnMobile,
+      showOnDesktop,
+      ...bannerFields
+    } = data;
+    const updateData: Record<string, any> = { ...bannerFields };
     if (data.startsAt !== undefined) {
       updateData.startsAt = data.startsAt ? new Date(data.startsAt) : null;
     }
     if (data.endsAt !== undefined) {
       updateData.endsAt = data.endsAt ? new Date(data.endsAt) : null;
     }
-    return prisma.banner.update({
+    const updated = await prisma.banner.update({
       where: { id },
       data: updateData,
     });
+    const layout = await this.saveLayout(updated.id, updated.slot, {
+      mobileImagePosition,
+      desktopImagePosition,
+      showOnMobile,
+      showOnDesktop,
+    });
+    return { ...updated, ...layout };
   }
 
   /**
    * Delete a banner
    */
   static async deleteBanner(id: string) {
+    await prisma.businessEvent.deleteMany({
+      where: { aggregateType: "BANNER_LAYOUT", aggregateId: id },
+    });
     return prisma.banner.delete({ where: { id } });
   }
 
@@ -257,10 +355,12 @@ export class BannerService {
   static async toggleBanner(id: string) {
     const banner = await prisma.banner.findUnique({ where: { id } });
     if (!banner) throw new Error("Banner not found");
-    return prisma.banner.update({
+    const updated = await prisma.banner.update({
       where: { id },
       data: { isActive: !banner.isActive },
     });
+    const [withLayout] = await this.attachLayouts([updated]);
+    return withLayout || updated;
   }
 
   // ─── HOMEPAGE SECTIONS MANAGEMENT ───────────────────────

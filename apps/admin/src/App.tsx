@@ -48,6 +48,7 @@ import {
   Gift,
   Users,
   Compass,
+  MessageCircle,
 } from "lucide-react";
 import {
   BrandItem,
@@ -72,12 +73,14 @@ import { ScentProfileModal } from "./components/ScentProfileModal";
 import { BulkScentProfileModal } from "./components/BulkScentProfileModal";
 import { SearchableScentProfileSelect } from "./components/SearchableScentProfileSelect";
 import { AdminLoginGate, AdminAuthSession } from "./components/AdminLoginGate";
-import { MediaUploadField } from "./components/MediaUploadField";
 import { MultiImageUploadField } from "./components/MultiImageUploadField";
 import { MediaLibraryPicker } from "./components/MediaLibraryPicker";
 import { MediaLibraryManager } from "./components/MediaLibraryManager";
 import { OrderDetailModal } from "./components/OrderDetailModal";
 import { MarketingPromotionsTab } from "./components/MarketingPromotionsTab";
+import { BannerModal, BannerFormState } from "./components/BannerModal";
+import { SupportInboxTab } from "./components/SupportInboxTab";
+import { ReturnsWorkflowTab, AdminReturnRow } from "./components/ReturnsWorkflowTab";
 import { ScentProfile } from "@muschio/types";
 
 const CustomerManager = lazy(() => import("./components/CustomerManager").then((module) => ({ default: module.CustomerManager })));
@@ -99,6 +102,7 @@ type AdminTab =
   | "markets"
   | "orders"
   | "customers"
+  | "support"
   | "enquiries"
   | "banners"
   | "settings"
@@ -118,6 +122,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   returns: "Returns",
   orders: "Orders & Real-Time Tracking",
   customers: "Customer Management",
+  support: "Human Support Chat",
   enquiries: "VIP Enquiries & Concierge",
   reviews: "Reviews",
   marketing: "Promotions & Loyalty",
@@ -138,13 +143,14 @@ const TAB_SUBTITLES: Record<AdminTab, string> = {
   notes: "Manage scent notes and fragrance notes pyramid",
   inventory: "Warehouse locations and stock allocation",
   purchasing: "Supplier purchase orders and incoming stock",
-  returns: "Customer returns and product inspection",
+  returns: "Customer returns, manual pickup scheduling, and warehouse inspection",
   orders: "Live customer orders, real-time cancellations, and dispatch workflow",
   customers: "Customer accounts, guest purchases, order history, and preferences",
+  support: "Live two-way human customer support inbox, order context, and availability",
   enquiries: "Live concierge consultations, bespoke inquiries, and VIP messages",
   reviews: "Moderate customer product ratings and reviews",
   marketing: "Automatic promotions, coupons, VIP discovery vouchers, gift cards, and rewards",
-  markets: "GCC countries, currencies, and VAT rates",
+  markets: "UAE & configured currencies and VAT rates",
   banners: "Homepage hero sliders, promos, and announcements",
   settings: "Social media links, contact info, and store settings",
   audit: "System security log and admin user activity",
@@ -209,6 +215,10 @@ interface BannerItem {
   isActive: boolean;
   startsAt: string;
   endsAt: string;
+  mobileImagePosition?: "TOP" | "BOTTOM";
+  desktopImagePosition?: "LEFT" | "RIGHT";
+  showOnMobile?: boolean;
+  showOnDesktop?: boolean;
 }
 
 interface HomepageSectionItem {
@@ -1097,7 +1107,7 @@ export function App() {
       try {
         const token = authSession.token;
         const authHeaders: Record<string, string> = { Authorization: `Bearer ${token}` };
-        const [ordersRes, enquiriesRes, bannersRes, sectionsRes, settingsRes, reviewsRes, returnsRes, auditRes] = await Promise.all([
+        const [ordersRes, enquiriesRes, bannersRes, sectionsRes, settingsRes, reviewsRes, returnsRes, auditRes, supportRes] = await Promise.all([
           fetch("/api/v1/admin/orders", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/enquiries", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/banners", { headers: authHeaders }).catch(() => null),
@@ -1106,6 +1116,7 @@ export function App() {
           fetch("/api/v1/admin/reviews", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/returns", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/audit-logs", { headers: authHeaders }).catch(() => null),
+          fetch("/api/v1/admin/support/conversations", { headers: authHeaders }).catch(() => null),
         ]);
 
         if (ordersRes && ordersRes.ok) {
@@ -1206,34 +1217,15 @@ export function App() {
         if (returnsRes && returnsRes.ok) {
           const json = await returnsRes.json();
           if (json.success && Array.isArray(json.data) && active) {
-            setReturns(
-              json.data.map((r: any) => {
-                const firstItem = r.items?.[0];
-                const prodName = firstItem?.orderItem?.variant?.product?.nameEn || "Complimentary Bottle";
-                const disposition = firstItem?.inspection?.disposition || (r.status === "COMPLETED" ? "RESTOCK_SELLABLE" : "PENDING_INSPECTION");
-                const condition = firstItem?.inspection?.condition || "PENDING";
-                return {
-                  id: r.id,
-                  number: r.returnNumber,
-                  orderId: r.orderId,
-                  orderNumber: r.order?.orderNumber || (r.orderId ? `MSC-ORD-${r.orderId.slice(-6).toUpperCase()}` : "MSC-ORD"),
-                  customer: r.customer ? `${r.customer.firstName} ${r.customer.lastName || ""}`.trim() : "Client",
-                  item: prodName,
-                  reason: r.reason,
-                  requestedAction: r.requestedAction || "REFUND",
-                  refundAmount: r.refundAmount || r.order?.totalAmount || null,
-                  trackingNumber: r.trackingNumber || `DXB-RET-${r.returnNumber?.slice(-6) || "882104"}`,
-                  condition,
-                  disposition,
-                  status: r.status,
-                  rawOrder: r.order,
-                  date: new Date(r.createdAt).toLocaleDateString("en-GB", {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                  }),
-                };
-              })
+            setReturns(json.data.map(mapReturnRow));
+          }
+        }
+
+        if (supportRes && supportRes.ok) {
+          const json = await supportRes.json();
+          if (json.success && Array.isArray(json.data) && active) {
+            setSupportUnreadCount(
+              json.data.reduce((sum: number, c: any) => sum + Number(c.unreadForAdmin || 0), 0)
             );
           }
         }
@@ -1425,8 +1417,71 @@ export function App() {
     };
   }, [isLiveActive, isAudioEnabled, authSession?.token, refreshDashboardMetrics]);
 
-  // 4. RETURNS
-  const [returns, setReturns] = usePersistentState<any[]>("returns", []);
+  // 4. RETURNS & SUPPORT CHAT
+  const [returns, setReturns] = usePersistentState<AdminReturnRow[]>("returns", []);
+  const [supportUnreadCount, setSupportUnreadCount] = useState<number>(0);
+
+  const mapReturnRow = useCallback((r: any): AdminReturnRow => {
+    const firstItem = r.items?.[0];
+    const prodName = firstItem?.orderItem?.variant?.product?.nameEn || firstItem?.orderItem?.productNameEn || "Fragrance Bottle";
+    const disposition = firstItem?.inspection?.disposition || (r.status === "COMPLETED" ? "RESTOCK_SELLABLE" : "PENDING_INSPECTION");
+    const condition = firstItem?.inspection?.condition || "PENDING";
+    const itemsSummary = Array.isArray(r.items)
+      ? r.items.map((it: any) => ({
+          id: it.id,
+          name: it.orderItem?.variant?.product?.nameEn || it.orderItem?.productNameEn || "Fragrance",
+          quantity: Number(it.quantity || 1),
+          unitPrice: Number(it.orderItem?.unitPrice || 0),
+          condition: it.inspection?.condition,
+          disposition: it.inspection?.disposition,
+        }))
+      : [];
+    const maxReturnValue = itemsSummary.reduce((sum: number, it: any) => sum + it.unitPrice * it.quantity, 0);
+    return {
+      id: r.id,
+      number: r.returnNumber,
+      orderId: r.orderId,
+      orderNumber: r.order?.orderNumber || (r.orderId ? `MSC-ORD-${r.orderId.slice(-6).toUpperCase()}` : "MSC-ORD"),
+      customer: r.customer ? `${r.customer.firstName || ""} ${r.customer.lastName || ""}`.trim() : r.order?.shippingAddress?.fullName || "Client",
+      item: prodName,
+      itemsCount: itemsSummary.length,
+      itemsSummary,
+      reason: r.reason,
+      requestedAction: r.requestedAction || "REFUND",
+      refundAmount: r.metadata?.approvedRefundAmount || r.refundAmount || maxReturnValue || r.order?.totalAmount || null,
+      maxReturnValue,
+      trackingNumber: r.metadata?.pickup?.trackingNumber || r.trackingNumber || `UAE-RET-${r.returnNumber?.slice(-6) || "PENDING"}`,
+      condition,
+      disposition,
+      status: r.status,
+      rawOrder: r.order,
+      metadata: r.metadata || {},
+      date: new Date(r.createdAt).toLocaleDateString("en-GB", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }),
+    };
+  }, []);
+
+  const refreshReturnsList = useCallback(async () => {
+    if (!authSession?.token) return;
+    const res = await fetch("/api/v1/admin/returns", {
+      headers: { Authorization: `Bearer ${authSession.token}` },
+    }).catch(() => null);
+    if (res && res.ok) {
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        setReturns(json.data.map(mapReturnRow));
+      }
+    }
+  }, [authSession?.token, mapReturnRow, setReturns]);
+
+  useEffect(() => {
+    if (activeTab === "returns" && authSession?.token) {
+      void refreshReturnsList();
+    }
+  }, [activeTab, authSession?.token, refreshReturnsList]);
 
   // 5. REVIEWS
   const [reviews, setReviews] = usePersistentState<any[]>("reviews", []);
@@ -1441,25 +1496,25 @@ export function App() {
 
   // 8. SOCIAL & STOREFRONT SETTINGS
   const [storeSettings, setStoreSettings] = usePersistentState<StoreSettings>("settings", {
-    instagramUrl: "https://www.instagram.com/muschio.parfums",
-    instagramHandle: "@muschio.parfums",
+    instagramUrl: "https://www.instagram.com/muschio_ae",
+    instagramHandle: "@muschio_ae",
     whatsappPhone: "+971 54 373 1674",
     whatsappNumber: "971543731674",
     whatsappDefaultMsg: "Hello Muschio Concierge, I would like assistance with a fragrance recommendation.",
-    tiktokUrl: "https://www.tiktok.com/@muschio.haute",
-    tiktokHandle: "@muschio.haute",
-    twitterUrl: "https://twitter.com/muschio_haute",
-    twitterHandle: "@muschio_haute",
-    youtubeUrl: "https://www.youtube.com/@muschiohaute",
-    conciergeEmail: "concierge@muschio.luxury",
-    conciergePhone: "+971 4 800 MUSCHIO",
-    announcementBarEn: "COMPLIMENTARY WHITE-GLOVE GCC DELIVERY ON ORDERS OVER 500 AED · 100% AUTHENTIC LUXURY FRAGRANCES",
-    announcementBarAr: "توصيل فاخر مجاني لكافة دول الخليج للطلبات فوق 500 درهم · عطور أصلية ومضمونة 100%",
+    tiktokUrl: "https://www.tiktok.com/@muschio.ae",
+    tiktokHandle: "@muschio.ae",
+    twitterUrl: "",
+    twitterHandle: "",
+    youtubeUrl: "",
+    conciergeEmail: "farzeen@muschio.ae",
+    conciergePhone: "+971 54 373 1674",
+    announcementBarEn: "COMPLIMENTARY WHITE-GLOVE UAE DELIVERY ON ORDERS OVER 500 AED · 100% AUTHENTIC LUXURY FRAGRANCES",
+    announcementBarAr: "توصيل فاخر مجاني داخل الإمارات للطلبات فوق 500 درهم · عطور أصلية ومضمونة 100%",
     freeShippingThreshold: 500,
-    footerTaglineEn: "Haute Parfumerie & Niche Fragrance Platform dedicated to the connoisseurs of the Arabian Gulf. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.",
-    footerTaglineAr: "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في الخليج العربي. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.",
-    footerRegionsEn: "Dubai · Abu Dhabi · Riyadh · Doha · Kuwait · Muscat",
-    footerRegionsAr: "دبي · أبوظبي · الرياض · الدوحة · الكويت · مسقط",
+    footerTaglineEn: "Haute Parfumerie & Niche Fragrance Platform dedicated to connoisseurs across the United Arab Emirates. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.",
+    footerTaglineAr: "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في دولة الإمارات العربية المتحدة. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.",
+    footerRegionsEn: "Dubai · Abu Dhabi · Sharjah · All UAE Emirates",
+    footerRegionsAr: "دبي · أبوظبي · الشارقة · كافة إمارات الدولة",
     footerSocialTitleEn: "Social Media",
     footerSocialTitleAr: "الحسابات الرسمية",
     footerCollectionTitleEn: "Shop",
@@ -1497,8 +1552,8 @@ export function App() {
   const [bannerSlotFilter, setBannerSlotFilter] = useState<string>("ALL");
   const [showBannerForm, setShowBannerForm] = useState(false);
   const [editingBanner, setEditingBanner] = useState<BannerItem | null>(null);
-  const [bannerForm, setBannerForm] = useState({
-    slot: "HERO_SLIDER" as BannerSlot,
+  const [bannerForm, setBannerForm] = useState<BannerFormState>({
+    slot: "HERO_SLIDER",
     eyebrowEn: "",
     eyebrowAr: "",
     titleEn: "",
@@ -1517,6 +1572,10 @@ export function App() {
     overlayLabelAr: "",
     startsAt: "",
     endsAt: "",
+    mobileImagePosition: "BOTTOM",
+    desktopImagePosition: "RIGHT",
+    showOnMobile: true,
+    showOnDesktop: true,
   });
 
   const resetBannerForm = () => {
@@ -1526,6 +1585,10 @@ export function App() {
       secondaryCtaTextEn: "", secondaryCtaTextAr: "", secondaryCtaUrl: "",
       imageUrl: "", mobileImageUrl: "", overlayLabelEn: "", overlayLabelAr: "",
       startsAt: "", endsAt: "",
+      mobileImagePosition: "BOTTOM",
+      desktopImagePosition: "RIGHT",
+      showOnMobile: true,
+      showOnDesktop: true,
     });
     setEditingBanner(null);
     setShowBannerForm(false);
@@ -1559,6 +1622,10 @@ export function App() {
       overlayLabelAr: b.overlayLabelAr || "",
       startsAt: b.startsAt || "",
       endsAt: b.endsAt || "",
+      mobileImagePosition: b.mobileImagePosition || "BOTTOM",
+      desktopImagePosition: b.desktopImagePosition || (b.slot === "CAMPAIGN_MID" ? "LEFT" : "RIGHT"),
+      showOnMobile: b.showOnMobile !== false,
+      showOnDesktop: b.showOnDesktop !== false,
     });
     setShowBannerForm(true);
   };
@@ -1628,7 +1695,7 @@ export function App() {
       ctaTextAr: bannerForm.ctaTextAr?.trim() || "استكشف الآن",
       ctaUrl: bannerForm.ctaUrl?.trim() || "/shop",
       imageUrl: bannerForm.imageUrl.trim(),
-      mobileImageUrl: bannerForm.mobileImageUrl?.trim() || bannerForm.imageUrl.trim(),
+      mobileImageUrl: bannerForm.mobileImageUrl?.trim() || "",
     };
 
     try {
@@ -2655,16 +2722,20 @@ export function App() {
       const saved = json.data;
       if (saved) {
         const orderedProducts = (collectionData.productIds || []).map((pId) => {
+          const savedProd = Array.isArray(saved.products)
+            ? saved.products.find((sp: any) => sp.id === pId || sp.slug === pId)
+            : undefined;
           const prod = products.find((p) => p.id === pId || p.slug === pId);
           return {
             id: pId,
-            slug: prod?.slug || pId,
-            nameEn: prod?.name || pId,
-            nameAr: prod?.nameAr,
-            brand: prod?.brand || "",
-            price: prod?.price || 0,
-            image: prod?.imageUrl || prod?.images?.[0] || "/product-placeholder.svg",
-            concentration: prod?.concentration,
+            slug: savedProd?.slug || prod?.slug || pId,
+            nameEn: savedProd?.nameEn || prod?.name || pId,
+            nameAr: savedProd?.nameAr || prod?.nameAr,
+            brand: savedProd?.brand || prod?.brand || "",
+            price: savedProd?.price ?? prod?.price ?? 0,
+            image: savedProd?.image || prod?.imageUrl || prod?.images?.[0] || "/product-placeholder.svg",
+            concentration: savedProd?.concentration || prod?.concentration,
+            isPublished: savedProd?.isPublished ?? (prod ? prod.status === "PUBLISHED" : true),
           };
         });
 
@@ -3264,90 +3335,6 @@ export function App() {
     }
   };
 
-  // Return Actions
-  const handleInspectReturn = async (returnId: string, disposition: string) => {
-    setReturns((prev) =>
-      prev.map((r) =>
-        r.id === returnId ? { ...r, disposition, status: "COMPLETED" } : r
-      )
-    );
-    addAuditLog("RETURN_INSPECTION_COMPLETED", `${returnId} disposition=${disposition}`);
-    try {
-      const token = authSession?.token;
-      await fetch("/api/v1/admin/returns/inspect", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ returnRequestId: returnId, disposition }),
-      });
-      addToast("return", "Return Inspection Completed", `Disposition set to ${disposition}`);
-    } catch (err) {
-      console.warn("Could not save return inspection to server:", err);
-    }
-  };
-
-  const handleIssueReturnRefund = async (returnId: string, action: "REFUND" | "STORE_CREDIT") => {
-    try {
-      const token = authSession?.token;
-      const res = await fetch("/api/v1/admin/returns/refund", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          returnRequestId: returnId,
-          action,
-          reason: `Admin approved ${action === "STORE_CREDIT" ? "store credit voucher" : "payment refund"} for RMA`,
-        }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        setReturns((prev) =>
-          prev.map((r) =>
-            r.id === returnId ? { ...r, status: "COMPLETED", disposition: "RESTOCK_SELLABLE" } : r
-          )
-        );
-        addAuditLog("RETURN_REFUND_ISSUED", `${returnId} action=${action} voucher=${json.data?.voucherCode || "N/A"}`);
-        addToast("return", "Refund Resolution Completed", action === "STORE_CREDIT" ? `Store credit voucher issued: ${json.data?.voucherCode || ""}` : "Payment refund processed via gateway");
-      } else {
-        throw new Error(json.error?.message || "Failed to process refund");
-      }
-    } catch (err: any) {
-      console.error("Failed to issue refund:", err);
-      addToast("return", "Refund Failed", err?.message || "Could not process refund");
-    }
-  };
-
-  const handleAdvanceReturnStatus = async (returnId: string, newStatus: string) => {
-    try {
-      const token = authSession?.token;
-      const res = await fetch(`/api/v1/admin/returns/${returnId}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ status: newStatus }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        setReturns((prev) =>
-          prev.map((r) => (r.id === returnId ? { ...r, status: newStatus } : r))
-        );
-        addAuditLog("RETURN_STATUS_UPDATED", `${returnId} status=${newStatus}`);
-        addToast("return", "Return Status Updated", `Workflow advanced to ${newStatus}`);
-      } else {
-        throw new Error(json.error?.message || "Failed to update return status");
-      }
-    } catch (err: any) {
-      console.error("Failed to advance return status:", err);
-      addToast("return", "Status Update Failed", err?.message || "Could not update status");
-    }
-  };
-
   // Review Actions
   const handleReviewAction = async (reviewId: string, status: string) => {
     setReviews((prev) =>
@@ -3638,6 +3625,7 @@ export function App() {
               { id: "scent-profiles", label: "Scent Profiles", icon: Compass, count: scentProfiles.length },
               { id: "purchasing", label: "Purchasing", icon: FileText },
               { id: "returns", label: "Returns", icon: RotateCcw, count: returns.length },
+              { id: "support", label: "Support Chat", icon: MessageCircle, count: supportUnreadCount > 0 ? supportUnreadCount : undefined },
               { id: "enquiries", label: "Messages & Inquiries", icon: MessageSquare, count: enquiries.filter(e => e.status === "NEW").length || undefined },
               { id: "reviews", label: "Reviews", icon: Star, count: pendingReviewsCount > 0 ? pendingReviewsCount : undefined },
               { id: "marketing", label: "Promotions & Rewards", icon: Gift },
@@ -3938,7 +3926,7 @@ export function App() {
             </button>
 
             <div className="hidden sm:block px-3 py-1.5 bg-neutral-100 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs font-mono font-medium text-neutral-700 dark:text-neutral-300 rounded-md">
-              UAE: 5.0% • KSA: 15.0%
+              UAE: 5.0% VAT
             </div>
 
             {/* Quick Add Banner Button (Desktop Navigation Header) */}
@@ -5535,9 +5523,15 @@ export function App() {
                 />
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs text-neutral-500">
-                  {collections.filter((c) => c.isFeatured).length} of {collections.length} featured on slider
+                  {collections.filter((c) => {
+                    const count = c.products
+                      ? c.products.filter((p) => p.isPublished !== false).length
+                      : (c.productIds?.length || 0);
+                    return c.isFeatured && count > 0;
+                  }).length}{" "}
+                  of {collections.length} visible on storefront slider (Featured + &ge;1 published fragrance)
                 </span>
                 <button
                   onClick={() => {
@@ -5590,6 +5584,7 @@ export function App() {
                     const colProductIds = col.productIds || col.products?.map((p) => p.id) || [];
                     const resolvedProducts = colProductIds
                       .map((pId) => {
+                        const fromCatalog = products.find((p) => p.id === pId || p.slug === pId);
                         const direct = col.products?.find((p) => p.id === pId || p.slug === pId);
                         if (direct) {
                           return {
@@ -5601,9 +5596,10 @@ export function App() {
                             price: direct.price || 0,
                             image: direct.image || "/product-placeholder.svg",
                             concentration: direct.concentration,
+                            isPublished:
+                              fromCatalog ? fromCatalog.status === "PUBLISHED" : direct.isPublished !== false,
                           };
                         }
-                        const fromCatalog = products.find((p) => p.id === pId || p.slug === pId);
                         if (fromCatalog) {
                           return {
                             id: fromCatalog.id,
@@ -5614,6 +5610,7 @@ export function App() {
                             price: fromCatalog.price,
                             image: fromCatalog.imageUrl || fromCatalog.images?.[0] || "/product-placeholder.svg",
                             concentration: fromCatalog.concentration,
+                            isPublished: fromCatalog.status === "PUBLISHED",
                           };
                         }
                         return null;
@@ -5627,7 +5624,14 @@ export function App() {
                         price: number | string;
                         image: string;
                         concentration?: string;
+                        isPublished?: boolean;
                       }>;
+                    const publishedCount = resolvedProducts.filter((p) => p.isPublished !== false).length;
+                    const storefrontExclusion = !col.isFeatured
+                      ? "Hidden on Storefront: Not Featured"
+                      : publishedCount === 0
+                        ? "Hidden on Storefront: Add >= 1 Published Fragrance"
+                        : null;
 
                     return (
                       <div
@@ -5668,7 +5672,7 @@ export function App() {
                               </button>
 
                               <span className="px-2 py-0.5 rounded text-xs font-mono font-medium bg-black/60 text-white backdrop-blur-md border border-white/10">
-                                {resolvedProducts.length} Fragrances
+                                {publishedCount}/{resolvedProducts.length} Live
                               </span>
                             </div>
 
@@ -5684,6 +5688,12 @@ export function App() {
                               )}
                             </div>
                           </div>
+
+                          {storefrontExclusion && (
+                            <div className="px-4 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900/50 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                              {storefrontExclusion}
+                            </div>
+                          )}
 
                           {/* Body: Details & Preferred Product Order */}
                           <div className="p-4 space-y-3">
@@ -6633,6 +6643,20 @@ export function App() {
           );
         })()}
 
+        {/* 2c. HUMAN SUPPORT CHAT */}
+        {activeTab === "support" && authSession?.token && (
+          <SupportInboxTab
+            token={authSession.token}
+            onUnreadCountChange={setSupportUnreadCount}
+            onToast={(type, title, message) => addToast(type, title, message)}
+            onOpenOrder={(orderNumber) => {
+              const match = orders.find((o) => o.number === orderNumber || o.orderNumber === orderNumber);
+              setSelectedOrderForDetail(match || { id: orderNumber, orderNumber });
+              setShowOrderDetailModal(true);
+            }}
+          />
+        )}
+
         {/* 3. NOTES */}
         {activeTab === "notes" && (
           <div className="space-y-6">
@@ -6889,216 +6913,18 @@ export function App() {
         )}
 
         {/* 6. RETURNS */}
-        {activeTab === "returns" && (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between pb-2 border-b border-neutral-200 dark:border-neutral-800">
-              <h2 className="font-serif text-lg text-neutral-900 dark:text-white font-light">Returns & Reverse Logistics</h2>
-              <span className="px-2.5 py-1 bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs font-mono text-neutral-600 dark:text-neutral-400 rounded">
-                {returns.length} Return Cases
-              </span>
-            </div>
-
-            {/* MOBILE RETURNS CARDS (hidden on md+, visible on mobile) */}
-            <div className="block md:hidden space-y-3">
-              {returns.length === 0 ? (
-                <div className="p-8 text-center border border-dashed border-neutral-300 dark:border-neutral-800 rounded-lg text-xs text-neutral-500">
-                  No return requests in queue.
-                </div>
-              ) : (
-                returns.map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-4 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-lg shadow-sm space-y-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="font-mono font-semibold text-xs text-neutral-900 dark:text-white block">
-                          {r.number}
-                        </span>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          <span className="text-xs text-neutral-500 dark:text-neutral-400">{r.customer}</span>
-                          <span className="text-neutral-400">•</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const match = orders.find((o) => o.id === r.orderId || o.number === r.orderNumber);
-                              setSelectedOrderForDetail(match || r.rawOrder || { id: r.orderId, orderNumber: r.orderNumber });
-                              setShowOrderDetailModal(true);
-                            }}
-                            className="font-mono text-xs text-accent hover:underline font-semibold"
-                          >
-                            {r.orderNumber}
-                          </button>
-                        </div>
-                      </div>
-                      <span
-                        className={`px-2.5 py-0.5 text-xs font-bold rounded ${r.status === "COMPLETED"
-                          ? "bg-black text-white dark:bg-white dark:text-black"
-                          : "bg-neutral-100 text-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 border border-neutral-300 dark:border-neutral-700"
-                          }`}
-                      >
-                        {r.status}
-                      </span>
-                    </div>
-
-                    <div className="bg-neutral-50 dark:bg-neutral-900/60 p-2.5 rounded border border-neutral-200 dark:border-neutral-800 text-xs space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-neutral-500 dark:text-neutral-400 text-xs">Returned Item:</span>
-                        <span className="font-medium text-neutral-900 dark:text-white">{r.item}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-neutral-500 dark:text-neutral-400 text-xs">Requested Action:</span>
-                        <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
-                          {r.requestedAction === "STORE_CREDIT" ? "STORE CREDIT VOUCHER" : "ORIGINAL PAYMENT REFUND"}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-neutral-500 dark:text-neutral-400 text-xs">Reverse Tracking:</span>
-                        <span className="font-mono text-neutral-700 dark:text-neutral-300">{r.trackingNumber}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-neutral-500 dark:text-neutral-400 text-xs">Condition / Disposition:</span>
-                        <span className="font-mono text-purple-600 dark:text-purple-400 font-medium">
-                          {r.condition} → {r.disposition}
-                        </span>
-                      </div>
-                      {r.reason && (
-                        <div className="pt-1 text-xs text-neutral-500 dark:text-neutral-400 italic border-t border-neutral-200 dark:border-neutral-800">
-                          "{r.reason}"
-                        </div>
-                      )}
-                    </div>
-
-                    {r.status !== "COMPLETED" && (
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => handleInspectReturn(r.id, "RESTOCK_SELLABLE")}
-                          className="py-1.5 px-2 bg-neutral-900 hover:bg-neutral-800 dark:bg-white dark:text-black text-white text-xs font-semibold rounded shadow-sm text-center"
-                        >
-                          Approve Restock
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleIssueReturnRefund(r.id, r.requestedAction === "STORE_CREDIT" ? "STORE_CREDIT" : "REFUND")}
-                          className="py-1.5 px-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded shadow-sm text-center"
-                        >
-                          Issue {r.requestedAction === "STORE_CREDIT" ? "Store Credit" : "Card Refund"}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* DESKTOP & LAPTOP RETURNS TABLE (hidden on mobile, visible md+) */}
-            <div className="hidden md:block border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 overflow-x-auto rounded-lg shadow-sm">
-              <table className="w-full text-start text-xs font-sans min-w-[950px]">
-                <thead className="bg-neutral-50 dark:bg-neutral-900/80 text-neutral-700 dark:text-neutral-200 font-semibold uppercase tracking-wider text-xs border-b border-neutral-200 dark:border-neutral-800">
-                  <tr>
-                    <th className="py-3.5 px-4 text-start min-w-[200px]">Return # / Order</th>
-                    <th className="py-3.5 px-4 text-start min-w-[180px]">Customer & Reason</th>
-                    <th className="py-3.5 px-4 text-start min-w-[180px]">Item & Tracking</th>
-                    <th className="py-3.5 px-4 text-start min-w-[160px]">Condition / Restock</th>
-                    <th className="py-3.5 px-4 text-start min-w-[130px]">Status</th>
-                    <th className="py-3.5 px-4 text-end min-w-[200px]">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {returns.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-12 text-center text-neutral-500 font-sans">
-                        No return requests in queue. 7-day guarantee returns submitted by customers will be logged here for physical inspection.
-                      </td>
-                    </tr>
-                  ) : (
-                    returns.map((r) => (
-                      <tr key={r.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/50 transition-colors">
-                        <td className="py-3.5 px-4">
-                          <span className="font-semibold text-neutral-900 dark:text-white block font-mono">{r.number}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const match = orders.find((o) => o.id === r.orderId || o.number === r.orderNumber);
-                              setSelectedOrderForDetail(match || r.rawOrder || { id: r.orderId, orderNumber: r.orderNumber });
-                              setShowOrderDetailModal(true);
-                            }}
-                            className="text-xs font-mono text-accent hover:underline font-semibold flex items-center gap-1 mt-0.5"
-                          >
-                            <span>{r.orderNumber}</span>
-                            <ExternalLink size={12} />
-                          </button>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="font-medium text-neutral-900 dark:text-white block">{r.customer}</span>
-                          <span className="text-neutral-600 dark:text-neutral-400 text-xs line-clamp-1" title={r.reason}>
-                            {r.reason || "7-day guarantee return"}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="text-neutral-800 dark:text-neutral-200 font-medium block">{r.item}</span>
-                          <span className="font-mono text-xs text-amber-600 dark:text-amber-400 block mt-0.5">
-                            {r.trackingNumber}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="font-mono text-neutral-600 dark:text-neutral-400 block text-xs">{r.condition}</span>
-                          <span className="font-mono text-purple-600 dark:text-purple-400 font-semibold text-xs block">{r.disposition}</span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="space-y-1">
-                            <span className={`px-2 py-0.5 text-xs font-bold rounded ${r.status === "COMPLETED" ? "bg-black text-white dark:bg-white dark:text-black" : "bg-neutral-100 text-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 border border-neutral-300 dark:border-neutral-700"}`}>
-                              {r.status}
-                            </span>
-                            <span className="text-xs font-mono text-neutral-400 block">
-                              {r.requestedAction === "STORE_CREDIT" ? "Credit Voucher" : "Card Refund"}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 text-end">
-                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                            {r.status !== "COMPLETED" && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleInspectReturn(r.id, "RESTOCK_SELLABLE")}
-                                  title="Inspect & Restock Bottle"
-                                  className="px-2.5 py-1 bg-black hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-white text-xs font-medium rounded shadow-sm"
-                                >
-                                  Restock
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleIssueReturnRefund(r.id, r.requestedAction === "STORE_CREDIT" ? "STORE_CREDIT" : "REFUND")}
-                                  title={`Issue ${r.requestedAction === "STORE_CREDIT" ? "Store Credit Voucher" : "Original Card Refund"}`}
-                                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded shadow-sm"
-                                >
-                                  {r.requestedAction === "STORE_CREDIT" ? "Credit" : "Refund"}
-                                </button>
-                              </>
-                            )}
-                            <select
-                              value={r.status}
-                              onChange={(e) => handleAdvanceReturnStatus(r.id, e.target.value)}
-                              className="bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-2 py-1 rounded font-mono"
-                            >
-                              <option value="REQUESTED">REQUESTED</option>
-                              <option value="AUTHORIZED">AUTHORIZED</option>
-                              <option value="IN_TRANSIT">IN_TRANSIT</option>
-                              <option value="RECEIVED_AT_WAREHOUSE">RECEIVED</option>
-                              <option value="COMPLETED">COMPLETED</option>
-                              <option value="REJECTED">REJECTED</option>
-                            </select>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+        {activeTab === "returns" && authSession?.token && (
+          <ReturnsWorkflowTab
+            token={authSession.token}
+            returns={returns}
+            onRefresh={refreshReturnsList}
+            onToast={(type, title, message) => addToast(type, title, message)}
+            onInspectOrder={(r) => {
+              const match = orders.find((o) => o.id === r.orderId || o.number === r.orderNumber);
+              setSelectedOrderForDetail(match || r.rawOrder || { id: r.orderId, orderNumber: r.orderNumber });
+              setShowOrderDetailModal(true);
+            }}
+          />
         )}
 
         {/* 7. ORDERS */}
@@ -7766,8 +7592,14 @@ export function App() {
                           <span className="font-serif text-sm text-neutral-900 dark:text-white font-medium">{b.titleEn}</span>
                         </div>
                         <p className="text-xs text-neutral-600 dark:text-neutral-400 line-clamp-1">{b.subtitleEn}</p>
-                        <div className="flex items-center gap-3">
-                          <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400 block">Link: {b.ctaUrl || "/shop"}</span>
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400">Link: {b.ctaUrl || "/shop"}</span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded border border-neutral-200 dark:border-neutral-700">
+                            Web: {b.showOnDesktop === false ? "Hidden" : `Img ${b.desktopImagePosition || (b.slot === "CAMPAIGN_MID" ? "LEFT" : "RIGHT")}`}
+                          </span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded border border-neutral-200 dark:border-neutral-700">
+                            Mobile: {b.showOnMobile === false ? "Hidden" : `Img ${b.mobileImagePosition || "BOTTOM"}`}
+                          </span>
                           {b.overlayLabelEn && (
                             <span className="text-xs font-mono px-2 py-0.5 bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded border border-neutral-200 dark:border-neutral-700">
                               {b.overlayLabelEn}
@@ -7803,211 +7635,16 @@ export function App() {
               )}
             </div>
 
-            {/* Add / Edit Banner Modal */}
-            {showBannerForm && (
-              <div
-                className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto"
-                onClick={resetBannerForm}
-              >
-                <div
-                  className="bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 w-full max-w-lg p-6 space-y-4 rounded-lg shadow-2xl max-h-[90vh] overflow-y-auto my-auto"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="flex items-center justify-between pb-3 border-b border-neutral-200 dark:border-neutral-800">
-                    <h3 className="font-serif text-lg text-neutral-900 dark:text-white font-medium">
-                      {editingBanner ? "Edit Campaign Banner" : "Create Campaign Banner"}
-                    </h3>
-                    <button onClick={resetBannerForm} className="text-neutral-500 hover:text-black dark:hover:text-white p-1 rounded transition-colors">
-                      <X size={18} />
-                    </button>
-                  </div>
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Banner Placement Slot</label>
-                      <select
-                        value={bannerForm.slot}
-                        onChange={(e) => setBannerForm({ ...bannerForm, slot: e.target.value as BannerSlot })}
-                        className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded focus:outline-none focus:border-black dark:focus:border-white font-medium"
-                      >
-                        <option value="HERO_SLIDER">Hero Slider (Top Masthead Campaign)</option>
-                        <option value="CAMPAIGN_MID">Campaign Mid-Page (Special Offer & Deal Banner)</option>
-                        <option value="PROMO_STRIP">Promo Strip (Promotional Offer Strip)</option>
-                        <option value="ANNOUNCEMENT_BAR">Announcement Bar (Top Site Header)</option>
-                      </select>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Offer Tag / Eyebrow (EN)</label>
-                        <input
-                          type="text"
-                          placeholder="LIMITED PROMOTIONAL OFFER · EXCLUSIVE DEALS"
-                          value={bannerForm.eyebrowEn}
-                          onChange={(e) => setBannerForm({ ...bannerForm, eyebrowEn: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Offer Tag / Eyebrow (AR)</label>
-                        <input
-                          type="text"
-                          dir="rtl"
-                          placeholder="عرض ترويجي حصري · صفقات خاصة"
-                          value={bannerForm.eyebrowAr}
-                          onChange={(e) => setBannerForm({ ...bannerForm, eyebrowAr: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Headline / Deal Title (English)</label>
-                      <input
-                        type="text"
-                        placeholder="Private Client Reserve | Up to 20% Off"
-                        value={bannerForm.titleEn}
-                        onChange={(e) => setBannerForm({ ...bannerForm, titleEn: e.target.value })}
-                        className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded focus:outline-none focus:border-black dark:focus:border-white font-medium"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Headline / Deal Title (Arabic)</label>
-                      <input
-                        type="text"
-                        dir="rtl"
-                        placeholder="مختارات كبار الشخصيات | خصم حتى ٢٠٪"
-                        value={bannerForm.titleAr}
-                        onChange={(e) => setBannerForm({ ...bannerForm, titleAr: e.target.value })}
-                        className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded focus:outline-none focus:border-black dark:focus:border-white font-medium"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Subtitle / Deal Terms (EN)</label>
-                        <textarea
-                          rows={2}
-                          placeholder="Acquire rare artisanal extraits and pure parfums with complimentary delivery..."
-                          value={bannerForm.subtitleEn}
-                          onChange={(e) => setBannerForm({ ...bannerForm, subtitleEn: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2 rounded focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Subtitle / Deal Terms (AR)</label>
-                        <textarea
-                          rows={2}
-                          dir="rtl"
-                          placeholder="اقتنِ أنقى خلاصات العطور النيش النادرة مع توصيل مبرد مجاني..."
-                          value={bannerForm.subtitleAr}
-                          onChange={(e) => setBannerForm({ ...bannerForm, subtitleAr: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2 rounded focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Promo Code / Deal Badge (EN)</label>
-                        <input
-                          type="text"
-                          placeholder="VIP DEAL CODE: MUSCHIO20"
-                          value={bannerForm.overlayLabelEn}
-                          onChange={(e) => setBannerForm({ ...bannerForm, overlayLabelEn: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded font-mono focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Promo Code / Deal Badge (AR)</label>
-                        <input
-                          type="text"
-                          dir="rtl"
-                          placeholder="رمز العرض: MUSCHIO20"
-                          value={bannerForm.overlayLabelAr}
-                          onChange={(e) => setBannerForm({ ...bannerForm, overlayLabelAr: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded font-mono focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                    </div>
-
-                    <MediaUploadField
-                      label="Desktop Campaign Banner Artwork (1920x800)"
-                      value={bannerForm.imageUrl}
-                      onChange={(url) => setBannerForm({ ...bannerForm, imageUrl: url })}
-                      folder="muschio/banners/desktop"
-                      hint="Upload wide luxury campaign creative or promotional offer visual"
-                    />
-
-                    <MediaUploadField
-                      label="Mobile Portrait Artwork (Optional - 800x1000)"
-                      value={bannerForm.mobileImageUrl}
-                      onChange={(url) => setBannerForm({ ...bannerForm, mobileImageUrl: url })}
-                      folder="muschio/banners/mobile"
-                      hint="Mobile-optimized portrait crop for smartphones"
-                    />
-
-                    <div className="grid grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">CTA Button (EN)</label>
-                        <input
-                          type="text"
-                          placeholder="Explore Privé Deals"
-                          value={bannerForm.ctaTextEn}
-                          onChange={(e) => setBannerForm({ ...bannerForm, ctaTextEn: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">CTA Button (AR)</label>
-                        <input
-                          type="text"
-                          dir="rtl"
-                          placeholder="استكشف العروض الحصرية"
-                          value={bannerForm.ctaTextAr}
-                          onChange={(e) => setBannerForm({ ...bannerForm, ctaTextAr: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Target URL</label>
-                        <input
-                          type="text"
-                          placeholder="/shop?deal=true"
-                          value={bannerForm.ctaUrl}
-                          onChange={(e) => setBannerForm({ ...bannerForm, ctaUrl: e.target.value })}
-                          className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 text-neutral-900 dark:text-white p-2.5 rounded font-mono focus:outline-none focus:border-black dark:focus:border-white"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-3 border-t border-neutral-200 dark:border-neutral-800">
-                    <button
-                      type="button"
-                      onClick={resetBannerForm}
-                      disabled={isSavingBanner}
-                      className="px-4 py-2 border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded transition-colors disabled:opacity-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSaveBanner}
-                      disabled={isSavingBanner}
-                      className="px-4 py-2 bg-black hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-white font-medium rounded transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-md shadow-black/10"
-                    >
-                      {isSavingBanner ? (
-                        <>
-                          <Loader2 size={14} className="animate-spin" />
-                          <span>{editingBanner ? "Updating Banner..." : "Saving Banner..."}</span>
-                        </>
-                      ) : (
-                        <span>{editingBanner ? "Update Banner" : "Save Banner"}</span>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* Add / Edit Banner Modal with Live Mobile & Web Preview */}
+            <BannerModal
+              isOpen={showBannerForm}
+              isEditing={Boolean(editingBanner)}
+              isSaving={isSavingBanner}
+              bannerForm={bannerForm}
+              setBannerForm={setBannerForm}
+              onClose={resetBannerForm}
+              onSave={handleSaveBanner}
+            />
 
             {/* Homepage Section Order */}
             <div className="border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 rounded space-y-4">
@@ -8596,20 +8233,21 @@ export function App() {
         onUpdateStatus={updateOrderStatus}
         onResendNotification={handleResendNotification}
         onOrderRefunded={(orderId, refundData) => {
-          setOrders((prev) =>
-            prev.map((ord) => (ord.id === orderId ? { ...ord, status: "REFUNDED" } : ord))
-          );
-          setReturns((prev) =>
-            prev.map((ret) =>
-              ret.orderId === orderId ? { ...ret, status: "COMPLETED", disposition: "RESTOCK_SELLABLE" } : ret
-            )
-          );
+          const nextOrderStatus = refundData?.status === "REFUND_PENDING" ? undefined : refundData?.newOrderStatus;
+          if (nextOrderStatus) {
+            setOrders((prev) =>
+              prev.map((ord) => (ord.id === orderId ? { ...ord, status: nextOrderStatus } : ord))
+            );
+          }
+          refreshReturnsList();
           addToast(
             "order",
-            "Order Refunded",
+            "Refund Resolution Updated",
             refundData?.action === "STORE_CREDIT"
               ? `Store credit voucher issued: ${refundData?.voucherCode || ""}`
-              : "Payment refund recorded in ledger"
+              : refundData?.status === "REFUND_PENDING"
+                ? "Refund initiated; awaiting gateway webhook confirmation"
+                : "Payment refund recorded in ledger"
           );
         }}
       />

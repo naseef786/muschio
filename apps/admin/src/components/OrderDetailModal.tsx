@@ -84,8 +84,19 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   const [refundAction, setRefundAction] = useState<"REFUND" | "STORE_CREDIT">("REFUND");
   const [refundAmountInput, setRefundAmountInput] = useState<string>(String(activeOrder.totalAmount || activeOrder.amount || 0));
   const [refundReason, setRefundReason] = useState<string>("7-day guarantee return resolution");
+  const [manualConfirmationReference, setManualConfirmationReference] = useState<string>("");
   const [isRefunding, setIsRefunding] = useState(false);
   const [refundFeedback, setRefundFeedback] = useState<string | null>(null);
+
+  // Lifecycle Review, Delivery Attempts & Notes State
+  const [cancelReviewReason, setCancelReviewReason] = useState<string>("");
+  const [deliveryOutcome, setDeliveryOutcome] = useState<"FAILED_ATTEMPT" | "RETURNED_TO_SENDER" | "RESCHEDULED">("FAILED_ATTEMPT");
+  const [deliveryReason, setDeliveryReason] = useState<string>("");
+  const [rescheduledNote, setRescheduledNote] = useState<string>("");
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [noteInput, setNoteInput] = useState<string>("");
+  const [noteIsInternal, setNoteIsInternal] = useState<boolean>(true);
+  const [noteBusy, setNoteBusy] = useState(false);
 
   const orderNum = activeOrder.orderNumber || activeOrder.number || activeOrder.id;
   const clientName =
@@ -149,37 +160,150 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
     setTimeout(() => setCopiedId(false), 2000);
   };
 
+  const getAuthHeaders = (): Record<string, string> => {
+    const token = localStorage.getItem("muschio_admin_auth")
+      ? JSON.parse(localStorage.getItem("muschio_admin_auth") || "{}")?.token
+      : undefined;
+    return {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  };
+
+  const refreshDetailedOrder = async () => {
+    if (!activeOrder?.id) return;
+    const token = localStorage.getItem("muschio_admin_auth")
+      ? JSON.parse(localStorage.getItem("muschio_admin_auth") || "{}")?.token
+      : undefined;
+    const res = await fetch(`/api/v1/admin/orders/${activeOrder.id}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }).catch(() => null);
+    if (res && res.ok) {
+      const json = await res.json();
+      if (json.success && json.data) {
+        setDetailedOrder(json.data);
+      }
+    }
+  };
+
+  const handleReviewCancellation = async (decision: "APPROVE" | "REJECT") => {
+    if (lifecycleBusy || !activeOrder?.id) return;
+    setLifecycleBusy(true);
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${activeOrder.id}/cancellation-review`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          decision,
+          reason: cancelReviewReason.trim() || (decision === "APPROVE" ? "Cancellation approved by admin" : "Cancellation request declined"),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Failed to review cancellation request");
+      }
+      setActionSuccess(
+        decision === "APPROVE"
+          ? "Cancellation request approved and unshipped inventory restored."
+          : "Cancellation request rejected; order remains active."
+      );
+      setCancelReviewReason("");
+      await refreshDetailedOrder();
+    } catch (err: any) {
+      setRefundFeedback(`Refund error: ${err?.message || "Cancellation review failed"}`);
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
+
+  const handleRecordDeliveryAttempt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (lifecycleBusy || !activeOrder?.id || !deliveryReason.trim()) return;
+    setLifecycleBusy(true);
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${activeOrder.id}/delivery-attempt`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          outcome: deliveryOutcome,
+          reason: deliveryReason.trim(),
+          rescheduledNote: rescheduledNote.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Failed to record delivery attempt");
+      }
+      setActionSuccess(`Delivery attempt (${deliveryOutcome}) recorded.`);
+      setDeliveryReason("");
+      setRescheduledNote("");
+      await refreshDetailedOrder();
+    } catch (err: any) {
+      setRefundFeedback(`Refund error: ${err?.message || "Delivery update failed"}`);
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
+
+  const handleAddOrderNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (noteBusy || !activeOrder?.id || !noteInput.trim()) return;
+    setNoteBusy(true);
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${activeOrder.id}/notes`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          note: noteInput.trim(),
+          isInternal: noteIsInternal,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Failed to save note");
+      }
+      setNoteInput("");
+      setActionSuccess(noteIsInternal ? "Internal staff note saved." : "Customer-visible update added to order timeline.");
+      await refreshDetailedOrder();
+    } catch (err: any) {
+      setRefundFeedback(`Refund error: ${err?.message || "Note failed"}`);
+    } finally {
+      setNoteBusy(false);
+    }
+  };
+
   const handleExecuteRefund = async () => {
     if (isRefunding || !activeOrder?.id) return;
     setIsRefunding(true);
     setRefundFeedback(null);
     try {
-      const token = localStorage.getItem("muschio_admin_auth")
-        ? JSON.parse(localStorage.getItem("muschio_admin_auth") || "{}")?.token
-        : undefined;
-
       const res = await fetch(`/api/v1/admin/orders/${activeOrder.id}/refund`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           action: refundAction,
           refundAmount: Number(refundAmountInput) || totalAmount,
           reason: refundReason,
+          ...(manualConfirmationReference.trim()
+            ? { manualConfirmationReference: manualConfirmationReference.trim() }
+            : {}),
         }),
       });
 
       const json = await res.json();
       if (json.success) {
+        const issuedAmount = Number(refundAmountInput || totalAmount);
         setRefundFeedback(
           refundAction === "STORE_CREDIT"
-            ? `Store credit voucher ${json.data?.voucherCode || ""} successfully issued for ${currency} ${Number(refundAmountInput || totalAmount).toLocaleString()}!`
-            : `Order successfully refunded via original payment method! Ledger updated.`
+            ? `Store credit voucher ${json.data?.voucherCode || ""} issued for ${currency} ${issuedAmount.toLocaleString()}!`
+            : json.data?.status === "REFUND_PENDING"
+              ? `Refund initiated cleanly (PENDING settlement confirmation).`
+              : `Refund recorded in ledger for ${currency} ${issuedAmount.toLocaleString()}.`
         );
-        setSelectedStatus("REFUNDED");
-        setDetailedOrder((prev: any) => ({ ...prev, status: "REFUNDED" }));
+        setManualConfirmationReference("");
+        await refreshDetailedOrder();
         if (onOrderRefunded) {
           onOrderRefunded(activeOrder.id, json.data);
         }
@@ -443,7 +567,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   Courier & Climate Tracking
                 </span>
                 <span className="text-xs font-mono font-medium text-emerald-600 dark:text-emerald-400">
-                  White-Glove GCC
+                  White-Glove UAE
                 </span>
               </div>
 
@@ -457,7 +581,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     onChange={(e) => setCarrier(e.target.value)}
                     className="w-full bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded focus:outline-none font-sans"
                   >
-                    <option value="DHL_EXPRESS">DHL Express (GCC Priority Air)</option>
+                    <option value="DHL_EXPRESS">DHL Express (UAE Courier)</option>
                     <option value="ARAMEX">Aramex Climate Courier</option>
                     <option value="FEDEX">FedEx International Priority</option>
                     <option value="LOCAL_COURIER">Muschio VIP White-Glove Fleet (DXB/AUH)</option>
@@ -746,97 +870,230 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             </div>
           </div>
 
-          {/* 4b. Order Refund & Store Credit Issuance Panel */}
-          {activeOrder.status !== "CANCELLED" && (
-            <div className="p-4 border border-neutral-200 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/40 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-white flex items-center gap-1.5">
-                  <CreditCard size={14} className="text-neutral-700 dark:text-neutral-300" />
-                  Financial Refund & Store Credit Issuance
-                </span>
-                {activeOrder.status === "REFUNDED" ? (
-                  <span className="px-2.5 py-0.5 text-xs font-mono font-bold uppercase rounded bg-rose-500/10 text-rose-600 border border-rose-500/30">
-                    Order Refunded
+          {/* 4a. Pending Customer Cancellation Request Review */}
+          {(() => {
+            const evs = Array.isArray(activeOrder.events) ? activeOrder.events : [];
+            const lastReq = [...evs].reverse().find((e: any) => e.eventName === "CANCELLATION_REQUESTED");
+            const lastDecision = [...evs].reverse().find(
+              (e: any) => e.eventName === "CANCELLATION_APPROVED" || e.eventName === "CANCELLATION_REJECTED"
+            );
+            const isPendingCancel =
+              lastReq &&
+              activeOrder.status !== "CANCELLED" &&
+              (!lastDecision || new Date(lastDecision.createdAt).getTime() < new Date(lastReq.createdAt).getTime());
+
+            if (!isPendingCancel) return null;
+            return (
+              <div
+                data-testid="admin-pending-cancel-review"
+                className="p-4 border border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/20 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                    <AlertCircle size={14} />
+                    Customer Cancellation Request Pending Review
                   </span>
-                ) : (
+                  <span className="text-[11px] font-mono text-amber-700 dark:text-amber-400">
+                    {new Date(lastReq.createdAt).toLocaleString("en-GB")}
+                  </span>
+                </div>
+                <p className="text-xs text-neutral-800 dark:text-neutral-200">
+                  <strong>Reason:</strong> {lastReq.payload?.reason || "Requested by customer"}
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={cancelReviewReason}
+                    onChange={(e) => setCancelReviewReason(e.target.value)}
+                    placeholder="Decision reason (required audit note)..."
+                    className="flex-1 px-3 py-1.5 text-xs border border-neutral-300 dark:border-neutral-700 rounded bg-white dark:bg-neutral-900"
+                  />
                   <button
                     type="button"
-                    onClick={() => setShowRefundSection(!showRefundSection)}
-                    className="text-xs font-semibold text-accent hover:underline flex items-center gap-1"
+                    disabled={lifecycleBusy}
+                    onClick={() => handleReviewCancellation("APPROVE")}
+                    data-testid="approve-cancel-request-btn"
+                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded disabled:opacity-50"
                   >
-                    {showRefundSection ? "Hide Refund Controls" : "Open Refund Controls"}
+                    Approve Cancel &amp; Restock
                   </button>
-                )}
-              </div>
-
-              {refundFeedback && (
-                <div className={`p-3 text-xs border rounded ${refundFeedback.startsWith("Refund error")
-                  ? "bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400"
-                  : "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-                  }`}>
-                  {refundFeedback}
+                  <button
+                    type="button"
+                    disabled={lifecycleBusy}
+                    onClick={() => handleReviewCancellation("REJECT")}
+                    data-testid="reject-cancel-request-btn"
+                    className="px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-medium rounded disabled:opacity-50"
+                  >
+                    Decline Request
+                  </button>
                 </div>
-              )}
+              </div>
+            );
+          })()}
 
-              {showRefundSection && activeOrder.status !== "REFUNDED" && (
-                <div className="p-3 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 space-y-3 pt-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1">
-                        Refund Resolution Method
-                      </label>
-                      <select
-                        value={refundAction}
-                        onChange={(e) => setRefundAction(e.target.value as any)}
-                        className="w-full bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none font-medium"
-                      >
-                        <option value="REFUND">Refund Original Payment (Stripe / Gateway)</option>
-                        <option value="STORE_CREDIT">Issue Store Credit Voucher (12M Validity)</option>
-                      </select>
-                    </div>
+          {/* 4b. Order Refund & Store Credit Issuance Panel */}
+          {(() => {
+            const paidAmount = payments.reduce(
+              (acc: number, p: any) =>
+                p.status === "CAPTURED" || p.status === "REFUNDED" ? acc + Number(p.amount || 0) : acc,
+              0
+            );
+            const alreadyRefunded = payments.reduce(
+              (acc: number, p: any) => acc + Number(p.refundedAmount || 0),
+              0
+            );
+            const remainingRefundable = Math.max(0, Number((paidAmount - alreadyRefunded).toFixed(2)));
+            const isManualProvider =
+              !primaryPayment || primaryPayment.provider === "COD" || primaryPayment.provider === "BANK_TRANSFER" || primaryPayment.provider === "CASH";
+            const paymentEvents = payments.flatMap((p: any) =>
+              Array.isArray(p.events) ? p.events : []
+            );
+            const refundHistory = paymentEvents.filter((ev: any) =>
+              String(ev.eventType || "").includes("REFUND") || String(ev.eventType || "").includes("STORE_CREDIT")
+            );
+            const showPanel = activeOrder.status !== "CANCELLED" || paidAmount > 0;
+            if (!showPanel) return null;
 
-                    <div>
-                      <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1">
-                        Refund Amount ({currency})
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={refundAmountInput}
-                        onChange={(e) => setRefundAmountInput(e.target.value)}
-                        className="w-full bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none font-mono"
-                      />
-                    </div>
-                  </div>
-
+            return (
+              <div className="p-4 border border-neutral-200 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/40 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1">
-                      Administrative Refund Reason & Audit Note
-                    </label>
-                    <input
-                      type="text"
-                      value={refundReason}
-                      onChange={(e) => setRefundReason(e.target.value)}
-                      placeholder="e.g. 7-Day Guarantee Sealed Return / Client Service Concession"
-                      className="w-full bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none"
-                    />
+                    <span className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-white flex items-center gap-1.5">
+                      <CreditCard size={14} className="text-neutral-700 dark:text-neutral-300" />
+                      Financial Refund & Store Credit Issuance
+                    </span>
+                    <p className="text-[11px] font-mono text-neutral-500 mt-0.5">
+                      Paid: {paidAmount.toFixed(2)} {currency} • Refunded: {alreadyRefunded.toFixed(2)} {currency} • Remaining Refundable: <strong>{remainingRefundable.toFixed(2)} {currency}</strong>
+                    </p>
                   </div>
-
-                  <div className="flex justify-end pt-1">
+                  {activeOrder.status === "REFUNDED" && remainingRefundable <= 0 ? (
+                    <span className="px-2.5 py-0.5 text-xs font-mono font-bold uppercase rounded bg-rose-500/10 text-rose-600 border border-rose-500/30">
+                      Fully Refunded
+                    </span>
+                  ) : (
                     <button
                       type="button"
-                      disabled={isRefunding}
-                      onClick={handleExecuteRefund}
-                      className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs rounded transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                      onClick={() => setShowRefundSection(!showRefundSection)}
+                      data-testid="toggle-refund-controls-btn"
+                      className="text-xs font-semibold text-accent hover:underline flex items-center gap-1"
                     >
-                      <RotateCcw size={13} />
-                      <span>{isRefunding ? "Processing Refund…" : refundAction === "STORE_CREDIT" ? "Issue Store Credit Voucher" : "Process Original Payment Refund"}</span>
+                      {showRefundSection ? "Hide Refund Controls" : "Open Refund Controls"}
                     </button>
-                  </div>
+                  )}
                 </div>
-              )}
-            </div>
-          )}
+
+                {refundFeedback && (
+                  <div className={`p-3 text-xs border rounded ${refundFeedback.startsWith("Refund error")
+                    ? "bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400"
+                    : "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                    }`}>
+                    {refundFeedback}
+                  </div>
+                )}
+
+                {refundHistory.length > 0 && (
+                  <div className="space-y-1.5 border-t border-neutral-200 dark:border-neutral-800 pt-2">
+                    <span className="text-[11px] font-mono uppercase text-neutral-500 block">
+                      Refund &amp; Credit History
+                    </span>
+                    {refundHistory.map((ev: any) => (
+                      <div
+                        key={ev.id}
+                        className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono bg-white dark:bg-neutral-950 p-2 border border-neutral-200 dark:border-neutral-800 rounded"
+                      >
+                        <span>
+                          <strong>{ev.eventType}</strong>
+                          {ev.payload?.amount ? ` • ${Number(ev.payload.amount).toFixed(2)} ${currency}` : ""}
+                          {ev.payload?.confirmationReference ? ` • Ref: ${ev.payload.confirmationReference}` : ""}
+                          {ev.payload?.voucherCode ? ` • Code: ${ev.payload.voucherCode}` : ""}
+                          {ev.payload?.failureReason ? ` • Error: ${ev.payload.failureReason}` : ""}
+                        </span>
+                        <span className="text-neutral-500">
+                          {ev.createdAt ? new Date(ev.createdAt).toLocaleString("en-GB") : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {showRefundSection && (
+                  <div className="p-3 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 space-y-3 pt-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1">
+                          Refund Resolution Method
+                        </label>
+                        <select
+                          value={refundAction}
+                          onChange={(e) => setRefundAction(e.target.value as any)}
+                          className="w-full bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none font-medium"
+                        >
+                          <option value="REFUND">Refund Original Payment (Stripe / Manual COD)</option>
+                          <option value="STORE_CREDIT">Issue Store Credit Voucher (12M Validity)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1">
+                          Refund Amount ({currency})
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={refundAmountInput}
+                          onChange={(e) => setRefundAmountInput(e.target.value)}
+                          className="w-full bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    {refundAction === "REFUND" && (
+                      <div>
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1">
+                          {isManualProvider
+                            ? "Manual Payout Confirmation Reference (Required for COD / Bank Transfer)"
+                            : "Gateway Refund Reference Override (Optional)"}
+                        </label>
+                        <input
+                          type="text"
+                          value={manualConfirmationReference}
+                          onChange={(e) => setManualConfirmationReference(e.target.value)}
+                          placeholder="e.g. BANK-REF-2026-8812 or COD-CASH-RECEIPT-42"
+                          className="w-full bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none font-mono"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1">
+                        Administrative Refund Reason & Audit Note
+                      </label>
+                      <input
+                        type="text"
+                        value={refundReason}
+                        onChange={(e) => setRefundReason(e.target.value)}
+                        placeholder="e.g. 7-Day Guarantee Sealed Return / Client Service Concession"
+                        className="w-full bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        disabled={isRefunding}
+                        onClick={handleExecuteRefund}
+                        data-testid="execute-order-refund-btn"
+                        className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs rounded transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                      >
+                        <RotateCcw size={13} />
+                        <span>{isRefunding ? "Processing Refund…" : refundAction === "STORE_CREDIT" ? "Issue Store Credit Voucher" : isManualProvider ? "Record Manual COD / Bank Refund" : "Process Gateway Refund"}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 5. Update Status & Dispatch Form */}
           <form onSubmit={handleStatusSubmit} className="p-4 border border-neutral-200 dark:border-neutral-800 bg-neutral-100/50 dark:bg-neutral-900/70 space-y-3">
@@ -857,7 +1114,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   <option value="PENDING">PENDING (Awaiting clearance)</option>
                   <option value="PAID">PAID (Payment settled)</option>
                   <option value="FULFILLING">FULFILLING (Packaging in cleanroom)</option>
-                  <option value="SHIPPED">SHIPPED (Handed to GCC courier)</option>
+                  <option value="SHIPPED">SHIPPED (Handed to courier)</option>
                   <option value="DELIVERED">DELIVERED (Client received)</option>
                   <option value="REFUNDED">REFUNDED (Order refunded & closed)</option>
                   <option value="CANCELLED">CANCELLED (Void & restock)</option>
@@ -907,6 +1164,115 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               </button>
             </div>
           </form>
+
+          {/* 6. Delivery Attempt & Returned-to-Sender Outcome */}
+          {(activeOrder.status === "SHIPPED" || activeOrder.status === "PARTIALLY_SHIPPED" || activeOrder.status === "FULFILLING") && (
+            <form onSubmit={handleRecordDeliveryAttempt} className="p-4 border border-neutral-200 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/40 space-y-3">
+              <span className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-white block">
+                Courier Delivery Attempt / Exception Log
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={deliveryOutcome}
+                  onChange={(e) => setDeliveryOutcome(e.target.value as any)}
+                  className="bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded"
+                >
+                  <option value="FAILED_ATTEMPT">Failed Delivery Attempt</option>
+                  <option value="RESCHEDULED">Rescheduled Delivery Window</option>
+                  <option value="RETURNED_TO_SENDER">Returned to Sender</option>
+                </select>
+                <input
+                  type="text"
+                  value={deliveryReason}
+                  onChange={(e) => setDeliveryReason(e.target.value)}
+                  placeholder="Reason (e.g. Recipient unavailable at villa)..."
+                  className="bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded"
+                />
+                <input
+                  type="text"
+                  value={rescheduledNote}
+                  onChange={(e) => setRescheduledNote(e.target.value)}
+                  placeholder="Next window / courier note (optional)"
+                  className="bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={lifecycleBusy || !deliveryReason.trim()}
+                  className="px-3.5 py-1.5 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 text-xs font-medium rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50"
+                >
+                  Record Delivery Attempt
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* 7. Activity Timeline & Notes (Internal Staff Notes vs Customer-Visible Updates) */}
+          <div className="p-4 border border-neutral-200 dark:border-neutral-800 bg-neutral-50/40 dark:bg-neutral-900/30 space-y-3">
+            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-white block">
+              Order Activity Timeline &amp; Notes
+            </span>
+            <form onSubmit={handleAddOrderNote} className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNoteIsInternal(true)}
+                  className={`px-2.5 py-1 text-[11px] rounded font-mono ${noteIsInternal ? "bg-amber-600 text-white" : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300"}`}
+                >
+                  Internal Staff Note (Hidden from Customer)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNoteIsInternal(false)}
+                  className={`px-2.5 py-1 text-[11px] rounded font-mono ${!noteIsInternal ? "bg-black text-white dark:bg-white dark:text-black" : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300"}`}
+                >
+                  Customer-Visible Update
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  placeholder={noteIsInternal ? "Add private staff note..." : "Add timeline update visible on customer Order Track page..."}
+                  className="flex-1 bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-1.5 rounded"
+                />
+                <button
+                  type="submit"
+                  disabled={noteBusy || !noteInput.trim()}
+                  className="px-3.5 py-1.5 bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-medium rounded disabled:opacity-50"
+                >
+                  {noteBusy ? "Saving..." : "Add Note"}
+                </button>
+              </div>
+            </form>
+
+            {Array.isArray(activeOrder.events) && activeOrder.events.length > 0 && (
+              <div className="max-h-48 overflow-y-auto divide-y divide-neutral-200 dark:divide-neutral-800 border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 rounded">
+                {activeOrder.events.map((ev: any) => (
+                  <div key={ev.id} className="p-2.5 text-[11px] flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5 font-mono">
+                        <span className="font-semibold text-neutral-900 dark:text-white">{ev.eventName}</span>
+                        {(ev.eventName === "ORDER_INTERNAL_NOTE" || ev.payload?.isInternal) && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 text-[10px] font-bold">
+                            INTERNAL ONLY
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-neutral-600 dark:text-neutral-400">
+                        {ev.payload?.note || ev.payload?.reason || (ev.payload?.to ? `Status -> ${ev.payload.to}` : "")}
+                      </p>
+                    </div>
+                    <span className="font-mono text-[10px] text-neutral-500">
+                      {ev.createdAt ? new Date(ev.createdAt).toLocaleString("en-GB") : ""}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

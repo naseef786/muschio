@@ -107,7 +107,7 @@ export default function CartPage(
                 <PriceDisplay price={subtotal} locale={locale} size="sm" />
               </div>
               <div className="flex justify-between">
-                <span className="text-luxury-muted">{isAr ? "الشحن الفاخر المبرد" : "Express GCC Shipping"}</span>
+                <span className="text-luxury-muted">{isAr ? "الشحن الفاخر المبرد" : "Express UAE Shipping"}</span>
                 <span className="text-emerald-600 font-medium">
                   {shipping === 0 ? (isAr ? "مجاني" : "Complimentary") : `${shipping} AED`}
                 </span>

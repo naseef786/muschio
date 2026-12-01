@@ -7,13 +7,16 @@ import { ThemeProvider } from "next-themes";
 import { Header } from "../../components/header";
 import { Footer } from "../../components/footer";
 import { FloatingWhatsApp } from "../../components/floating-whatsapp";
+import { SupportChatWidget } from "../../components/support-chat-widget";
 import { AuthProvider } from "../../context/auth-context";
 import { CartProvider } from "../../context/cart-context";
 import { WishlistProvider } from "../../context/wishlist-context";
 import { CompareProvider } from "../../context/compare-context";
+import { SupportProvider } from "../../context/support-context";
 import { CurrencyProvider } from "../../context/currency-context";
 import { CompareBar } from "../../components/compare-bar";
 import { FloatingCartBar } from "../../components/floating-cart-bar";
+import { AuthModal } from "../../components/auth-modal";
 import { generateOrganizationJsonLd, generateWebSiteJsonLd, safeJsonLd } from "../../lib/seo";
 import { CatalogService, NotesService, SettingsService } from "@muschio/api";
 import { muschioApi } from "../../lib/api";
@@ -54,8 +57,8 @@ export async function generateMetadata(
     },
     title: {
       default: isAr
-        ? "موسكيو — دار العطور النيش النادرة والفاخرة | دبي والخليج العربي"
-        : "MUSCHIO — Haute Parfumerie & Rare Niche Fragrances | Dubai & GCC",
+        ? "موسكيو — عطور النيش النادرة والفاخرة | الإمارات العربية المتحدة"
+        : "MUSCHIO — Luxury Niche & Designer Fragrances | United Arab Emirates",
       template: isAr ? "%s | موسكيو" : "%s | MUSCHIO",
     },
     description: isAr
@@ -65,8 +68,8 @@ export async function generateMetadata(
       ? [
           "عطور نيش دبي",
           "عطور أصلية الإمارات",
-          "عطور نادرة الخليج",
-          "عطور فاخرة الرياض",
+          "عطور نادرة الإمارات",
+          "عطور فاخرة أبوظبي",
           "دهن عود معتق",
           "خلاصات عطور نقية",
           "مجموعات عينات عطور",
@@ -79,8 +82,8 @@ export async function generateMetadata(
           "luxury perfumes UAE",
           "rare fragrances Dubai",
           "designer perfumes UAE",
-          "perfume delivery UAE",
-          "GCC fragrance delivery",
+          "UAE perfume delivery",
+          "fragrance delivery UAE",
           "fragrance discovery sets",
           "oud perfumes Dubai",
           "fragrance notes guide",
@@ -93,41 +96,37 @@ export async function generateMetadata(
         ar: "https://www.muschio.ae/ar",
         "en-AE": "https://www.muschio.ae/en",
         "ar-AE": "https://www.muschio.ae/ar",
-        "en-SA": "https://www.muschio.ae/en",
-        "ar-SA": "https://www.muschio.ae/ar",
-        "en-KW": "https://www.muschio.ae/en",
-        "ar-KW": "https://www.muschio.ae/ar",
         "x-default": "https://www.muschio.ae/en",
       },
     },
     openGraph: {
       title: isAr
-        ? "موسكيو — دار العطور النيش النادرة والفاخرة"
-        : "MUSCHIO — Haute Parfumerie & Luxury Niche Fragrances",
+        ? "موسكيو — عطور النيش النادرة والفاخرة"
+        : "MUSCHIO — Luxury Niche & Designer Fragrances",
       description: isAr
-        ? "مقتنيات عطرية فاخرة وخلاصات نادرة منتقاة لصفوة عشاق العطور في الخليج العربي."
+        ? "مقتنيات عطرية فاخرة وخلاصات نادرة منتقاة لصفوة عشاق العطور في الإمارات العربية المتحدة."
         : "A considered collection. A personal discovery. Explore fragrance, notes, and the rituals that make a scent your own.",
       url: `https://www.muschio.ae/${locale}`,
-      siteName: isAr ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
+      siteName: isAr ? "موسكيو للعطور الفاخرة" : "Muschio",
       images: [
         {
           url: "https://www.muschio.ae/product-placeholder.svg",
           width: 1200,
           height: 630,
-          alt: isAr ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
+          alt: isAr ? "موسكيو للعطور الفاخرة" : "Muschio",
         },
       ],
       locale: isAr ? "ar_AE" : "en_AE",
-      alternateLocale: isAr ? ["en_AE"] : ["ar_AE", "ar_SA"],
+      alternateLocale: isAr ? ["en_AE"] : ["ar_AE"],
       type: "website",
     },
     twitter: {
       card: "summary_large_image",
       title: isAr
-        ? "موسكيو — دار العطور النيش النادرة والفاخرة"
-        : "MUSCHIO — Haute Parfumerie & Luxury Niche Fragrances",
+        ? "موسكيو — عطور النيش النادرة والفاخرة"
+        : "MUSCHIO — Luxury Niche & Designer Fragrances",
       description: isAr
-        ? "مقتنيات عطرية فاخرة وخلاصات نادرة منتقاة لصفوة عشاق العطور في الخليج العربي."
+        ? "مقتنيات عطرية فاخرة وخلاصات نادرة منتقاة لصفوة عشاق العطور في الإمارات العربية المتحدة."
         : "A considered collection. A personal discovery. Explore fragrance, notes, and the rituals that make a scent your own.",
       images: ["https://www.muschio.ae/product-placeholder.svg"],
     },
@@ -195,13 +194,17 @@ export default async function RootLayout(
                 <CartProvider freeShippingThreshold={liveSettings?.freeShippingThreshold || 500}>
                   <WishlistProvider>
                     <CompareProvider>
-                      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:bg-luxury-surface focus:p-4">{locale === "ar" ? "انتقل إلى المحتوى" : "Skip to content"}</a>
-                      <Header locale={locale as Locale} initialBrands={liveBrands} initialNotes={liveNotes} initialSettings={liveSettings} />
-                      <main id="main-content" className="flex-1 w-full max-w-full overflow-x-hidden">{children}</main>
-                      <Footer locale={locale as Locale} brands={liveBrands} settings={liveSettings} />
-                      <FloatingWhatsApp locale={locale as Locale} settings={liveSettings} />
-                      <CompareBar locale={locale as Locale} />
-                      <FloatingCartBar locale={locale as Locale} />
+                      <SupportProvider>
+                        <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:bg-luxury-surface focus:p-4">{locale === "ar" ? "انتقل إلى المحتوى" : "Skip to content"}</a>
+                        <Header locale={locale as Locale} initialBrands={liveBrands} initialNotes={liveNotes} initialSettings={liveSettings} />
+                        <main id="main-content" className="flex-1 w-full max-w-full overflow-x-hidden">{children}</main>
+                        <Footer locale={locale as Locale} brands={liveBrands} settings={liveSettings} />
+                        <FloatingWhatsApp locale={locale as Locale} settings={liveSettings} />
+                        <SupportChatWidget locale={locale as Locale} />
+                        <CompareBar locale={locale as Locale} />
+                        <FloatingCartBar locale={locale as Locale} />
+                        <AuthModal locale={locale as Locale} />
+                      </SupportProvider>
                     </CompareProvider>
                   </WishlistProvider>
                 </CartProvider>

@@ -6,7 +6,7 @@ const EDITOR_ROLES: AdminRole[] = ["EDITOR"];
 const SUPER_ADMIN_ONLY: AdminRole[] = ["SUPER_ADMIN"];
 
 const CATALOG_RESOURCES = new Set(["products", "tags", "brands", "notes", "collections", "scent-profiles"]);
-const ORDER_RESOURCES = new Set(["orders", "enquiries", "messages", "returns"]);
+const ORDER_RESOURCES = new Set(["orders", "enquiries", "messages", "returns", "support"]);
 const CUSTOMER_RESOURCES = new Set(["customers", "customer-guests"]);
 const EDITOR_RESOURCES = new Set(["banners", "sections"]);
 const SUPER_ADMIN_RESOURCES = new Set([

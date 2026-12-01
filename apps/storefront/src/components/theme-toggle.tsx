@@ -45,7 +45,7 @@ export function ThemeToggle({
       onClick={toggleTheme}
       aria-label={ariaLabel}
       title={ariaLabel}
-      className={`inline-flex items-center justify-center p-2 rounded-sm text-luxury-muted hover:text-luxury-text transition-colors duration-200 ${className}`}
+      className={`inline-flex items-center justify-center p-2 rounded-sm cursor-pointer text-luxury-muted hover:text-luxury-text transition-colors duration-200 ${className}`}
     >
       <span className={`relative ${containerSize} flex items-center justify-center flex-shrink-0 self-center`}>
         {!mounted ? (

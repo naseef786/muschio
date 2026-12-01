@@ -153,6 +153,7 @@ export interface CollectionItem {
     price: number | string;
     image: string;
     concentration?: string;
+    isPublished?: boolean;
     displayOrder?: number;
   }>;
   createdAt?: string;
@@ -229,7 +230,7 @@ export function slugify(text: string): string {
 }
 
 export function generateProductMetaTitle(nameEn: string, brand: string): string {
-  return `${nameEn} by ${brand} | Authentic Luxury Fragrance UAE & GCC`;
+  return `${nameEn} by ${brand} | Authentic Luxury Fragrance UAE`;
 }
 
 export function generateProductMetaDescription(
@@ -239,7 +240,7 @@ export function generateProductMetaDescription(
   topNotes: string[] = []
 ): string {
   const notesStr = topNotes.length > 0 ? ` with opening notes of ${topNotes.join(", ")}` : "";
-  return `Shop authentic ${nameEn} by ${brand} (${concentration})${notesStr} at Muschio. 100% genuine guaranteed with complimentary white-glove GCC express delivery.`;
+  return `Shop authentic ${nameEn} by ${brand} (${concentration})${notesStr} at Muschio. 100% genuine guaranteed with complimentary white-glove UAE express delivery.`;
 }
 
 export function generateBrandMetaTitle(name: string): string {

@@ -5,6 +5,7 @@ export interface CloudinaryUploadOptions {
   file: string; // Base64 data URI, HTTP/HTTPS URL, or local file buffer as data URI
   folder?: string;
   publicId?: string;
+  fileName?: string;
   tags?: string[];
   overwrite?: boolean;
 }
@@ -30,7 +31,20 @@ export interface CloudinaryAsset {
   createdAt: string;
 }
 
+const ARABIC_TRANSLIT: Record<string, string> = {
+  "\u0621": "", "\u0622": "a", "\u0623": "a", "\u0624": "w", "\u0625": "i", "\u0626": "y",
+  "\u0627": "a", "\u0628": "b", "\u0629": "h", "\u062a": "t", "\u062b": "th", "\u062c": "j",
+  "\u062d": "h", "\u062e": "kh", "\u062f": "d", "\u0630": "dh", "\u0631": "r", "\u0632": "z",
+  "\u0633": "s", "\u0634": "sh", "\u0635": "s", "\u0636": "d", "\u0637": "t", "\u0638": "z",
+  "\u0639": "a", "\u063a": "gh", "\u0641": "f", "\u0642": "q", "\u0643": "k", "\u0644": "l",
+  "\u0645": "m", "\u0646": "n", "\u0647": "h", "\u0648": "w", "\u0649": "a", "\u064a": "y",
+  "\u0660": "0", "\u0661": "1", "\u0662": "2", "\u0663": "3", "\u0664": "4",
+  "\u0665": "5", "\u0666": "6", "\u0667": "7", "\u0668": "8", "\u0669": "9",
+};
+
 export class CloudinaryService {
+  private static uploadLocks = new Map<string, Promise<unknown>>();
+
   private static getCredentials() {
     const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
     const apiKey = process.env.CLOUDINARY_API_KEY;
@@ -48,37 +62,117 @@ export class CloudinaryService {
   /**
    * Uploads an image to Cloudinary (from a URL or base64 data URI)
    */
+  private static sanitizePublicId(rawName: string): string {
+    const withoutExt = rawName.replace(/\.[^.]+$/, "").trim();
+    const transliterated = Array.from(withoutExt.normalize("NFKD"))
+      .map((ch) => ARABIC_TRANSLIT[ch] ?? ch)
+      .join("")
+      .replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, "");
+    const cleaned = transliterated
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    const bounded = cleaned.slice(0, 100).replace(/-+$/g, "");
+    if (bounded) return bounded;
+    const hash = crypto.createHash("sha1").update(rawName || "image").digest("hex").slice(0, 8);
+    return `image-${hash}`;
+  }
+
+  private static withUploadLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.uploadLocks.get(key) || Promise.resolve();
+    const current = previous.catch(() => undefined).then(task);
+    const cleanup = current.then(
+      () => {
+        if (this.uploadLocks.get(key) === cleanup) {
+          this.uploadLocks.delete(key);
+        }
+      },
+      () => {
+        if (this.uploadLocks.get(key) === cleanup) {
+          this.uploadLocks.delete(key);
+        }
+      },
+    );
+    this.uploadLocks.set(key, cleanup);
+    return current;
+  }
+
   static async uploadImage(options: CloudinaryUploadOptions): Promise<CloudinaryUploadResult> {
+    const folder = options.folder || "muschio/general";
+    const derivedPublicId =
+      options.publicId || (options.fileName ? this.sanitizePublicId(options.fileName) : undefined);
+    const shouldSerialize = Boolean(derivedPublicId && !options.publicId && options.overwrite !== true);
+
+    if (shouldSerialize) {
+      return this.withUploadLock(`${folder}/${derivedPublicId}`, () =>
+        this.performUpload(options, folder, derivedPublicId),
+      );
+    }
+
+    return this.performUpload(options, folder, derivedPublicId);
+  }
+
+  private static async performUpload(
+    options: CloudinaryUploadOptions,
+    folder: string,
+    derivedPublicId?: string,
+  ): Promise<CloudinaryUploadResult> {
     const { cloudName, apiKey, apiSecret } = this.getCredentials();
     const auth = Buffer.from(`${apiKey}:${apiSecret}`).toString("base64");
 
-    const folder = options.folder || "muschio/general";
-    const body: Record<string, any> = {
-      file: options.file,
-      folder,
-      overwrite: options.overwrite ?? true,
+    const buildBody = (publicId?: string, overwriteOverride?: boolean): Record<string, any> => {
+      const b: Record<string, any> = {
+        file: options.file,
+        folder,
+        overwrite: overwriteOverride ?? options.overwrite ?? (options.publicId ? true : false),
+      };
+      if (publicId) {
+        b.public_id = publicId;
+        b.unique_filename = false;
+      }
+      if (options.tags && options.tags.length > 0) {
+        b.tags = options.tags.join(",");
+      }
+      return b;
     };
 
-    if (options.publicId) {
-      body.public_id = options.publicId;
-    }
-
-    if (options.tags && options.tags.length > 0) {
-      body.tags = options.tags.join(",");
-    }
-
     const endpoint = `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`;
+    const postUpload = async (body: Record<string, any>) => {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${auth}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json();
+      return { response, data };
+    };
 
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${auth}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
+    let { response, data } = await postUpload(buildBody(derivedPublicId));
 
-    const data = await response.json();
+    // Retry with a readable collision suffix whenever Cloudinary rejects as existing OR returns existing: true
+    if (derivedPublicId && !options.publicId && options.overwrite !== true) {
+      const collisionCandidates = [
+        `${derivedPublicId}-2`,
+        `${derivedPublicId}-3`,
+        `${derivedPublicId}-${crypto.randomBytes(2).toString("hex")}`,
+        `${derivedPublicId}-${crypto.randomBytes(3).toString("hex")}`,
+      ];
+      for (const candidateId of collisionCandidates) {
+        const isAlreadyExistsError =
+          (!response.ok || data.error) &&
+          /already exists/i.test(String(data.error?.message || ""));
+        const returnedExistingAsset = response.ok && !data.error && data.existing === true;
+        if (!isAlreadyExistsError && !returnedExistingAsset) {
+          break;
+        }
+        ({ response, data } = await postUpload(buildBody(candidateId, false)));
+      }
+    }
 
     if (!response.ok || data.error) {
       throw new ApiError(

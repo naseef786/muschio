@@ -1,0 +1,759 @@
+import { OrderStatus, Prisma, ShipmentCarrier, ShipmentStatus } from "@prisma/client";
+import { prisma } from "../prisma";
+import { ApiError } from "../middleware/error-handler";
+import { InventoryService } from "./inventory.service";
+import { LoyaltyService } from "./loyalty.service";
+
+const ALLOWED_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  PENDING: ["PAYMENT_PENDING", "AUTHORIZED", "PAID", "FULFILLING", "PAYMENT_FAILED", "CANCELLED"],
+  PAYMENT_PENDING: ["AUTHORIZED", "PAID", "PAYMENT_FAILED", "CANCELLED"],
+  AUTHORIZED: ["PAID", "CANCELLED", "PAYMENT_FAILED"],
+  PAID: ["FULFILLING", "SHIPPED", "CANCELLED", "REFUNDED"],
+  FULFILLING: ["SHIPPED", "CANCELLED", "REFUNDED"],
+  PARTIALLY_SHIPPED: ["SHIPPED", "DELIVERED", "REFUNDED"],
+  SHIPPED: ["DELIVERED", "REFUNDED"],
+  DELIVERED: ["REFUNDED"],
+  PAYMENT_FAILED: ["PENDING", "PAYMENT_PENDING", "CANCELLED"],
+  CANCELLED: [],
+  REFUNDED: [],
+};
+
+export interface LifecycleActor {
+  type: "ADMIN" | "CUSTOMER" | "SYSTEM";
+  id?: string | null;
+  label: string;
+}
+
+export class OrderLifecycleService {
+  static canTransition(from: OrderStatus, to: OrderStatus): boolean {
+    if (from === to) return true;
+    return (ALLOWED_ORDER_TRANSITIONS[from] || []).includes(to);
+  }
+
+  /**
+   * Releases active reservations OR restores sealed stock for an order cancelled BEFORE physical dispatch.
+   * Guarded by StockLedger reference check so repeating cancellation never double-restores inventory.
+   */
+  private static async restoreUnshippedStockInTx(
+    tx: Prisma.TransactionClient,
+    order: { id: string; orderNumber: string; items: Array<{ variantId: string; quantity: number }> },
+    reason: string,
+  ) {
+    // 1. Release any still-uncommitted holds
+    await InventoryService.releaseOrderReservations(order.id, tx);
+
+    // 2. Check if inventory was previously committed via FULFILLMENT_DISPATCH
+    const dispatchedEntries = await tx.stockLedger.findMany({
+      where: {
+        referenceId: order.id,
+        referenceType: "ORDER_FULFILLMENT",
+        movementType: "FULFILLMENT_DISPATCH",
+      },
+    });
+    if (dispatchedEntries.length === 0) return { restoredCount: 0 };
+
+    // 3. Guard idempotency: never restore twice for the same order cancellation
+    const alreadyRestored = await tx.stockLedger.findFirst({
+      where: {
+        referenceId: order.id,
+        referenceType: "ORDER_CANCELLATION_RESTORE",
+      },
+    });
+    if (alreadyRestored) return { restoredCount: 0 };
+
+    const warehouse = await tx.warehouse.findFirst();
+    let restoredCount = 0;
+    for (const item of order.items) {
+      await tx.$queryRaw`SELECT id FROM "Inventory" WHERE "variantId" = ${item.variantId} FOR UPDATE`;
+      await tx.inventory.update({
+        where: { variantId: item.variantId },
+        data: { sealedQuantity: { increment: item.quantity } },
+      }).catch(() => null);
+      if (warehouse) {
+        await tx.stockLedger.create({
+          data: {
+            warehouseId: warehouse.id,
+            variantId: item.variantId,
+            movementType: "RESERVATION_RELEASED",
+            quantity: item.quantity,
+            referenceType: "ORDER_CANCELLATION_RESTORE",
+            referenceId: order.id,
+            notes: `Pre-dispatch cancellation stock restored for ${order.orderNumber}: ${reason}`,
+          },
+        });
+      }
+      restoredCount += item.quantity;
+    }
+    return { restoredCount };
+  }
+
+  /**
+   * Server-authoritative Admin status transition (fulfil, pack, ship, deliver, pre-dispatch cancel).
+   * Enforces transition graph, row locking, payment capture guards, and honest manual tracking.
+   */
+  static async adminTransitionOrderStatus(params: {
+    orderId?: string;
+    orderNumber?: string;
+    status: string;
+    reason?: string;
+    trackingNumber?: string;
+    carrier?: string;
+    actor: LifecycleActor;
+  }) {
+    const targetStatus = String(params.status || "").toUpperCase().trim() as OrderStatus;
+    if (!Object.keys(ALLOWED_ORDER_TRANSITIONS).includes(targetStatus)) {
+      throw new ApiError(400, "INVALID_STATUS", `Unsupported order status: ${params.status}`);
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const lookup = await tx.order.findFirst({
+        where: {
+          OR: [
+            ...(params.orderId ? [{ id: params.orderId }] : []),
+            ...(params.orderNumber ? [{ orderNumber: params.orderNumber }] : []),
+          ],
+        },
+        select: { id: true },
+      });
+      if (!lookup) {
+        throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      }
+
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${lookup.id} FOR UPDATE`;
+
+      const order = await tx.order.findUnique({
+        where: { id: lookup.id },
+        include: {
+          items: true,
+          shippingAddress: true,
+          customer: true,
+          payments: { orderBy: { createdAt: "desc" } },
+          fulfillments: { include: { shipments: true, items: true } },
+        },
+      });
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+
+      const previousStatus = order.status;
+      if (!this.canTransition(previousStatus, targetStatus)) {
+        throw new ApiError(
+          409,
+          "INVALID_STATE_TRANSITION",
+          `Cannot transition order from ${previousStatus} to ${targetStatus}.`,
+        );
+      }
+
+      const isCodOrder =
+        order.payments.some((p) => p.provider === "CASH_ON_DELIVERY") ||
+        order.payments.length === 0;
+      const hasCaptured = order.payments.some((p) => p.status === "CAPTURED");
+
+      // Payment gate for fulfilment & delivery
+      if (["PAID", "FULFILLING", "SHIPPED", "DELIVERED"].includes(targetStatus)) {
+        if (!hasCaptured && !isCodOrder) {
+          throw new ApiError(
+            409,
+            "PAYMENT_REQUIRED",
+            "This order cannot advance until the payment provider confirms payment capture.",
+          );
+        }
+        if (isCodOrder && (targetStatus === "PAID" || targetStatus === "DELIVERED")) {
+          const pendingCod = order.payments.find((p) => p.status !== "CAPTURED");
+          if (pendingCod) {
+            await tx.payment.update({
+              where: { id: pendingCod.id },
+              data: { status: "CAPTURED" },
+            });
+            await tx.paymentEvent.create({
+              data: {
+                paymentId: pendingCod.id,
+                eventType: "COD_PAYMENT_CONFIRMED",
+                payload: { confirmedBy: params.actor.label, status: targetStatus },
+              },
+            });
+          }
+        }
+        // Ensure inventory is committed safely (no-op if already committed)
+        const activeRes = await tx.inventoryReservation.count({
+          where: { orderId: order.id, isReleased: false },
+        });
+        if (activeRes > 0) {
+          await InventoryService.commitOrderInventory(order.id, tx);
+        }
+      }
+
+      // Fulfilling: create or update Fulfillment to PACKED / PROCESSING
+      if (targetStatus === "FULFILLING") {
+        let fulfillment = order.fulfillments[0];
+        if (!fulfillment) {
+          const warehouse = await tx.warehouse.findFirst();
+          if (!warehouse) {
+            throw new ApiError(409, "WAREHOUSE_MISSING", "No warehouse configured for fulfilment");
+          }
+          await tx.fulfillment.create({
+            data: {
+              orderId: order.id,
+              warehouseId: warehouse.id,
+              fulfillmentNumber: `FUL-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+              status: "PACKED",
+              items: {
+                create: order.items.map((it) => ({ orderItemId: it.id, quantity: it.quantity })),
+              },
+            },
+          });
+        } else if (fulfillment.status === "PENDING" || fulfillment.status === "PROCESSING") {
+          await tx.fulfillment.update({
+            where: { id: fulfillment.id },
+            data: { status: "PACKED" },
+          });
+        }
+      }
+
+      // Dispatched: require non-empty manual tracking or generate internal dispatch ref explicitly marked manual
+      if (targetStatus === "SHIPPED") {
+        const cleanTracking = (params.trackingNumber || "").trim();
+        let fulfillment = order.fulfillments[0];
+        if (!fulfillment) {
+          const warehouse = await tx.warehouse.findFirst();
+          if (!warehouse) {
+            throw new ApiError(409, "WAREHOUSE_MISSING", "No warehouse configured for dispatch");
+          }
+          fulfillment = await tx.fulfillment.create({
+            data: {
+              orderId: order.id,
+              warehouseId: warehouse.id,
+              fulfillmentNumber: `FUL-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+              status: "DISPATCHED",
+              items: {
+                create: order.items.map((it) => ({ orderItemId: it.id, quantity: it.quantity })),
+              },
+            },
+            include: { shipments: true, items: true },
+          });
+        } else {
+          await tx.fulfillment.update({
+            where: { id: fulfillment.id },
+            data: { status: "DISPATCHED" },
+          });
+        }
+
+        const existingShipment = fulfillment.shipments?.[0];
+        const finalCarrier = ((params.carrier || existingShipment?.carrier || "LOCAL_COURIER") as ShipmentCarrier);
+        const finalTracking =
+          cleanTracking ||
+          existingShipment?.trackingNumber ||
+          `MAN-UAE-${order.orderNumber.replace(/[^0-9]/g, "").slice(-6) || Date.now().toString().slice(-6)}`;
+
+        if (existingShipment) {
+          await tx.shipment.update({
+            where: { id: existingShipment.id },
+            data: {
+              carrier: finalCarrier,
+              trackingNumber: finalTracking,
+              status: "IN_TRANSIT",
+              shippedAt: existingShipment.shippedAt || new Date(),
+            },
+          });
+        } else {
+          await tx.shipment.create({
+            data: {
+              fulfillmentId: fulfillment.id,
+              carrier: finalCarrier,
+              trackingNumber: finalTracking,
+              status: "IN_TRANSIT",
+              shippedAt: new Date(),
+              estimatedDelivery: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+            },
+          });
+        }
+      }
+
+      // Delivered: sync fulfillment & shipment completion timestamps
+      if (targetStatus === "DELIVERED") {
+        for (const ful of order.fulfillments) {
+          await tx.fulfillment.update({
+            where: { id: ful.id },
+            data: { status: "DELIVERED" },
+          });
+          for (const shp of ful.shipments || []) {
+            await tx.shipment.update({
+              where: { id: shp.id },
+              data: { status: "DELIVERED", deliveredAt: shp.deliveredAt || new Date() },
+            });
+          }
+        }
+      }
+
+      // Admin Cancellation (only permitted before dispatch!)
+      let refundState: string | undefined;
+      if (targetStatus === "CANCELLED") {
+        const hasDispatched =
+          previousStatus === "SHIPPED" ||
+          previousStatus === "DELIVERED" ||
+          order.fulfillments.some((f) => f.status === "DISPATCHED" || f.status === "DELIVERED");
+        if (hasDispatched) {
+          throw new ApiError(
+            409,
+            "ALREADY_DISPATCHED",
+            "Order has already been dispatched and cannot be cancelled. Use delivery failure or return workflow.",
+          );
+        }
+        await this.restoreUnshippedStockInTx(tx, order, params.reason || "Admin cancellation");
+        for (const ful of order.fulfillments) {
+          await tx.fulfillment.update({
+            where: { id: ful.id },
+            data: { status: "CANCELLED" },
+          });
+        }
+        const primaryPayment = order.payments[0];
+        if (primaryPayment?.status === "CAPTURED") {
+          refundState = "PENDING_REFUND";
+        } else if (primaryPayment && ["INITIATED", "REQUIRES_ACTION", "AUTHORIZED"].includes(primaryPayment.status)) {
+          await tx.payment.update({
+            where: { id: primaryPayment.id },
+            data: { status: "CANCELLED" },
+          });
+          await LoyaltyService.refundOrderRedemption(order.id, tx);
+          refundState = "NOT_APPLICABLE";
+        } else {
+          await LoyaltyService.refundOrderRedemption(order.id, tx);
+          refundState = "NOT_APPLICABLE";
+        }
+      }
+
+      const updatedOrder = await tx.order.update({
+        where: { id: order.id },
+        data: { status: targetStatus },
+        include: {
+          items: true,
+          shippingAddress: true,
+          customer: true,
+          payments: { orderBy: { createdAt: "desc" }, include: { events: { orderBy: { createdAt: "desc" } } } },
+          fulfillments: { include: { shipments: true, items: true } },
+          returnRequests: { include: { items: true } },
+        },
+      });
+
+      const eventName = targetStatus === "CANCELLED" ? "ORDER_CANCELLED" : `ORDER_${targetStatus}`;
+      await tx.businessEvent.create({
+        data: {
+          eventName,
+          aggregateType: "ORDER",
+          aggregateId: order.id,
+          payload: {
+            orderNumber: order.orderNumber,
+            previousStatus,
+            newStatus: targetStatus,
+            reason: params.reason || `Status updated to ${targetStatus}`,
+            carrier: params.carrier,
+            trackingNumber: params.trackingNumber,
+            refundState,
+            cancellationState: targetStatus === "CANCELLED" ? "COMPLETED" : undefined,
+            actorType: params.actor.type,
+            actorId: params.actor.id || null,
+            actorLabel: params.actor.label,
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      if (params.actor.type === "ADMIN" && params.actor.id) {
+        await tx.auditLog.create({
+          data: {
+            adminUserId: params.actor.id,
+            action: eventName,
+            resourceType: "ORDER",
+            resourceId: order.id,
+            diff: {
+              previousStatus,
+              newStatus: targetStatus,
+              reason: params.reason,
+              trackingNumber: params.trackingNumber,
+              carrier: params.carrier,
+            },
+          },
+        }).catch(() => null);
+      }
+
+      if (targetStatus === "DELIVERED") {
+        await LoyaltyService.awardOrderPoints(updatedOrder.id, tx).catch(() => null);
+      }
+
+      return updatedOrder;
+    }, { maxWait: 10000, timeout: 25000 });
+  }
+
+  /**
+   * Records failed delivery attempt or Returned-to-Sender on a shipped parcel without corrupting order state.
+   */
+  static async markDeliveryAttempt(params: {
+    orderId: string;
+    outcome: "FAILED_ATTEMPT" | "RETURNED_TO_SENDER" | "RESCHEDULED";
+    reason: string;
+    rescheduledNote?: string;
+    actor: LifecycleActor;
+  }) {
+    if (!params.reason?.trim()) {
+      throw new ApiError(400, "REASON_REQUIRED", "Delivery attempt reason is required");
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${params.orderId} FOR UPDATE`;
+      const order = await tx.order.findUnique({
+        where: { id: params.orderId },
+        include: {
+          items: true,
+          fulfillments: { include: { shipments: true } },
+        },
+      });
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      if (order.status !== "SHIPPED" && order.status !== "PARTIALLY_SHIPPED") {
+        throw new ApiError(
+          409,
+          "INVALID_STATE",
+          `Delivery attempt updates are only valid while order is in transit (current: ${order.status}).`,
+        );
+      }
+
+      const shipmentStatus: ShipmentStatus =
+        params.outcome === "RESCHEDULED" ? "OUT_FOR_DELIVERY" : params.outcome === "RETURNED_TO_SENDER" ? "EXCEPTION" : "FAILED";
+
+      for (const ful of order.fulfillments) {
+        for (const shp of ful.shipments || []) {
+          await tx.shipment.update({
+            where: { id: shp.id },
+            data: { status: shipmentStatus },
+          });
+        }
+      }
+
+      const event = await tx.businessEvent.create({
+        data: {
+          eventName: "DELIVERY_ATTEMPT_RECORDED",
+          aggregateType: "ORDER",
+          aggregateId: order.id,
+          payload: {
+            orderNumber: order.orderNumber,
+            outcome: params.outcome,
+            shipmentStatus,
+            reason: params.reason.trim(),
+            rescheduledNote: params.rescheduledNote?.trim() || null,
+            actorType: params.actor.type,
+            actorLabel: params.actor.label,
+            recordedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      if (params.actor.type === "ADMIN" && params.actor.id) {
+        await tx.auditLog.create({
+          data: {
+            adminUserId: params.actor.id,
+            action: "DELIVERY_ATTEMPT_RECORDED",
+            resourceType: "ORDER",
+            resourceId: order.id,
+            diff: { outcome: params.outcome, reason: params.reason },
+          },
+        }).catch(() => null);
+      }
+
+      return event;
+    }, { maxWait: 10000, timeout: 25000 });
+  }
+
+  /**
+   * Customer-initiated cancellation or pre-dispatch cancellation request.
+   * Row-locked against concurrent dispatch.
+   */
+  static async customerCancelOrRequest(params: {
+    orderNumber: string;
+    reason?: string;
+    customerId?: string | null;
+    email?: string;
+    phone?: string;
+  }) {
+    const cleanReason = String(params.reason || "Customer Cancellation Request").trim().slice(0, 500);
+
+    return prisma.$transaction(async (tx) => {
+      const lookup = await tx.order.findUnique({
+        where: { orderNumber: params.orderNumber },
+        select: { id: true },
+      });
+      if (!lookup) throw new ApiError(404, "NOT_FOUND", "Order not found");
+
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${lookup.id} FOR UPDATE`;
+
+      const order = await tx.order.findUnique({
+        where: { id: lookup.id },
+        include: {
+          items: true,
+          shippingAddress: true,
+          customer: true,
+          payments: { orderBy: { createdAt: "desc" } },
+          fulfillments: { include: { shipments: true } },
+        },
+      });
+      if (!order) throw new ApiError(404, "NOT_FOUND", "Order not found");
+
+      // Ownership check
+      const normalizedEmail = String(params.email || "").trim().toLowerCase();
+      const normalizedPhone = String(params.phone || "").replace(/[^0-9]/g, "");
+      const orderEmail = String(order.guestEmail || order.customer?.email || "").trim().toLowerCase();
+      const orderPhone = String(order.shippingAddress?.phone || order.customer?.phone || "").replace(/[^0-9]/g, "");
+      const ownsOrder =
+        Boolean(params.customerId && order.customerId === params.customerId) ||
+        Boolean(
+          !order.customerId &&
+            ((normalizedEmail && normalizedEmail === orderEmail) ||
+              (normalizedPhone && normalizedPhone.length >= 6 && (orderPhone.endsWith(normalizedPhone) || normalizedPhone.endsWith(orderPhone)))),
+        );
+      if (!ownsOrder) {
+        throw new ApiError(404, "NOT_FOUND", "Order not found");
+      }
+
+      // Idempotent retry when already cancelled
+      if (order.status === "CANCELLED") {
+        return { mode: "ALREADY_CANCELLED" as const, order };
+      }
+
+      const isDispatched =
+        ["SHIPPED", "PARTIALLY_SHIPPED", "DELIVERED", "REFUNDED"].includes(order.status) ||
+        order.fulfillments.some((f) => f.status === "DISPATCHED" || f.status === "DELIVERED");
+      if (isDispatched) {
+        throw new ApiError(
+          409,
+          "ALREADY_DISPATCHED",
+          `Order has already been ${order.status.toLowerCase()} and cannot be cancelled directly. Please contact support or request a return after delivery.`,
+        );
+      }
+
+      const hasCapturedPayment = order.payments.some((p) => p.status === "CAPTURED");
+
+      // Paid or Fulfilling pre-dispatch -> create structured CANCELLATION_REQUESTED for admin review
+      if (hasCapturedPayment || order.status === "PAID" || order.status === "FULFILLING") {
+        const existingPending = await tx.businessEvent.findFirst({
+          where: {
+            aggregateType: "ORDER",
+            aggregateId: order.id,
+            eventName: "CANCELLATION_REQUESTED",
+          },
+          orderBy: { createdAt: "desc" },
+        });
+        const existingDecision = await tx.businessEvent.findFirst({
+          where: {
+            aggregateType: "ORDER",
+            aggregateId: order.id,
+            eventName: { in: ["CANCELLATION_APPROVED", "CANCELLATION_REJECTED"] },
+            createdAt: existingPending ? { gte: existingPending.createdAt } : undefined,
+          },
+        });
+        if (existingPending && !existingDecision) {
+          return { mode: "ALREADY_REQUESTED" as const, order };
+        }
+
+        await tx.businessEvent.create({
+          data: {
+            eventName: "CANCELLATION_REQUESTED",
+            aggregateType: "ORDER",
+            aggregateId: order.id,
+            payload: {
+              orderNumber: order.orderNumber,
+              reason: cleanReason,
+              cancellationState: "REQUESTED",
+              refundState: hasCapturedPayment ? "PENDING_APPROVAL" : "NOT_APPLICABLE",
+              actorType: "CUSTOMER",
+              actorId: params.customerId || null,
+              actorLabel: order.shippingAddress?.fullName || orderEmail || "Customer",
+              requestedAt: new Date().toISOString(),
+            },
+          },
+        });
+
+        return { mode: "REQUESTED" as const, order };
+      }
+
+      // Unpaid pre-dispatch -> immediate deterministic cancellation
+      await this.restoreUnshippedStockInTx(tx, order, cleanReason);
+      await LoyaltyService.refundOrderRedemption(order.id, tx);
+      for (const p of order.payments) {
+        if (p.status !== "CAPTURED" && p.status !== "REFUNDED") {
+          await tx.payment.update({ where: { id: p.id }, data: { status: "CANCELLED" } });
+        }
+      }
+
+      const updated = await tx.order.update({
+        where: { id: order.id },
+        data: { status: "CANCELLED" },
+        include: {
+          items: true,
+          shippingAddress: true,
+          customer: true,
+          payments: { orderBy: { createdAt: "desc" } },
+          fulfillments: { include: { shipments: true } },
+        },
+      });
+
+      await tx.businessEvent.create({
+        data: {
+          eventName: "ORDER_CANCELLED",
+          aggregateType: "ORDER",
+          aggregateId: order.id,
+          payload: {
+            orderNumber: order.orderNumber,
+            reason: cleanReason,
+            cancellationState: "COMPLETED",
+            refundState: "NOT_APPLICABLE",
+            actorType: "CUSTOMER",
+            actorId: params.customerId || null,
+            actorLabel: order.shippingAddress?.fullName || orderEmail || "Customer",
+            cancelledAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      return { mode: "CANCELLED" as const, order: updated };
+    }, { maxWait: 10000, timeout: 25000 });
+  }
+
+  /**
+   * Admin approves or rejects a pending customer cancellation request.
+   */
+  static async reviewCancellationRequest(params: {
+    orderId: string;
+    decision: "APPROVE" | "REJECT";
+    reason: string;
+    actor: LifecycleActor;
+  }) {
+    if (params.decision === "REJECT") {
+      return prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${params.orderId} FOR UPDATE`;
+        const order = await tx.order.findUnique({ where: { id: params.orderId } });
+        if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+
+        const event = await tx.businessEvent.create({
+          data: {
+            eventName: "CANCELLATION_REJECTED",
+            aggregateType: "ORDER",
+            aggregateId: order.id,
+            payload: {
+              orderNumber: order.orderNumber,
+              cancellationState: "REJECTED",
+              reason: params.reason || "Cancellation declined",
+              actorType: params.actor.type,
+              actorId: params.actor.id || null,
+              actorLabel: params.actor.label,
+              decidedAt: new Date().toISOString(),
+            },
+          },
+        });
+        if (params.actor.id) {
+          await tx.auditLog.create({
+            data: {
+              adminUserId: params.actor.id,
+              action: "CANCELLATION_REJECTED",
+              resourceType: "ORDER",
+              resourceId: order.id,
+              diff: { reason: params.reason },
+            },
+          }).catch(() => null);
+        }
+        return { decision: "REJECTED", order, event };
+      }, { maxWait: 10000, timeout: 25000 });
+    }
+
+    // Approve: atomically transition to CANCELLED (will guard against concurrent dispatch!)
+    const cancelled = await this.adminTransitionOrderStatus({
+      orderId: params.orderId,
+      status: "CANCELLED",
+      reason: params.reason || "Cancellation request approved",
+      actor: params.actor,
+    });
+    await prisma.businessEvent.create({
+      data: {
+        eventName: "CANCELLATION_APPROVED",
+        aggregateType: "ORDER",
+        aggregateId: cancelled.id,
+        payload: {
+          orderNumber: cancelled.orderNumber,
+          cancellationState: "APPROVED",
+          reason: params.reason || "Cancellation request approved",
+          actorType: params.actor.type,
+          actorId: params.actor.id || null,
+          actorLabel: params.actor.label,
+          decidedAt: new Date().toISOString(),
+        },
+      },
+    });
+    return { decision: "APPROVED", order: cancelled };
+  }
+
+  /**
+   * Appends either an internal staff note (never exposed to customers) or a customer-visible order update.
+   */
+  static async addOrderNote(params: {
+    orderId: string;
+    note: string;
+    isInternal: boolean;
+    actor: LifecycleActor;
+  }) {
+    const clean = params.note?.trim();
+    if (!clean) throw new ApiError(400, "EMPTY_NOTE", "Note cannot be empty");
+
+    const order = await prisma.order.findUnique({ where: { id: params.orderId }, select: { id: true, orderNumber: true } });
+    if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+
+    const event = await prisma.businessEvent.create({
+      data: {
+        eventName: params.isInternal ? "ORDER_INTERNAL_NOTE" : "ORDER_CUSTOMER_NOTE",
+        aggregateType: "ORDER",
+        aggregateId: order.id,
+        payload: {
+          orderNumber: order.orderNumber,
+          note: clean.slice(0, 1500),
+          isInternal: params.isInternal,
+          actorType: params.actor.type,
+          actorId: params.actor.id || null,
+          actorLabel: params.actor.label,
+          createdAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    if (params.actor.id) {
+      await prisma.auditLog.create({
+        data: {
+          adminUserId: params.actor.id,
+          action: params.isInternal ? "ORDER_INTERNAL_NOTE" : "ORDER_CUSTOMER_NOTE",
+          resourceType: "ORDER",
+          resourceId: order.id,
+          diff: { isInternal: params.isInternal, preview: clean.slice(0, 120) },
+        },
+      }).catch(() => null);
+    }
+
+    return event;
+  }
+
+  /**
+   * Returns complete activity history and derived cancellation/refund status summaries.
+   */
+  static async getOrderTimeline(orderId: string, includeInternal = false) {
+    const events = await prisma.businessEvent.findMany({
+      where: {
+        aggregateId: orderId,
+        aggregateType: { in: ["ORDER", "ReturnRequest"] },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const filtered = includeInternal
+      ? events
+      : events.filter((e) => e.eventName !== "ORDER_INTERNAL_NOTE" && !(e.payload as any)?.isInternal);
+
+    return filtered.map((e) => ({
+      id: e.id,
+      eventName: e.eventName,
+      payload: e.payload,
+      createdAt: e.createdAt.toISOString(),
+    }));
+  }
+}

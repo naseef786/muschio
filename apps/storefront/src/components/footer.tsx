@@ -37,6 +37,7 @@ export function Footer({
         "Track Order & Dispatch": "Track Order",
         "The Fragrance Compendium": "Fragrance Guide",
         "GCC Delivery Timelines": "Delivery Times",
+        "UAE Delivery Times": "Delivery Times",
         "My Orders & Receipts": "My Orders",
         "Client Vault & Account": "My Account",
         "The Muschio Journal": "Journal",
@@ -48,21 +49,37 @@ export function Footer({
   };
   const displayBrands = initialBrands && initialBrands.length > 0 ? initialBrands.slice(0, 5) : [];
 
-  const instagramUrl = settings?.instagramUrl || "https://www.instagram.com/muschio.parfums";
-  const instagramHandle = settings?.instagramHandle || "@muschio.parfums";
-  const tiktokUrl = settings?.tiktokUrl || "https://www.tiktok.com/@muschio.haute";
-  const tiktokHandle = settings?.tiktokHandle || "@muschio.haute";
-  const twitterUrl = settings?.twitterUrl || "https://twitter.com/muschio_haute";
-  const twitterHandle = settings?.twitterHandle || "@muschio_haute";
-  const youtubeUrl = settings?.youtubeUrl || "https://www.youtube.com/@muschiohaute";
-  const conciergePhone = settings?.conciergePhone || "+971 4 800 MUSCHIO";
-  const conciergeEmail = settings?.conciergeEmail || "concierge@muschio.luxury";
+  const instagramUrl = settings?.instagramUrl || "https://www.instagram.com/muschio_ae";
+  const instagramHandle = settings?.instagramHandle || "@muschio_ae";
+  const tiktokUrl = settings?.tiktokUrl || "https://www.tiktok.com/@muschio.ae";
+  const tiktokHandle = settings?.tiktokHandle || "@muschio.ae";
+  const conciergePhone = settings?.conciergePhone || "+971 54 373 1674";
+  const conciergeEmail = settings?.conciergeEmail || "farzeen@muschio.ae";
   const whatsappNumber = settings?.whatsappNumber || "971543731674";
   const whatsappMsg = encodeURIComponent(settings?.whatsappDefaultMsg || "Hello Muschio Concierge, I would like assistance with a fragrance recommendation.");
-  const footerTaglineEn = settings?.footerTaglineEn || "Haute Parfumerie & Niche Fragrance Platform dedicated to the connoisseurs of the Arabian Gulf. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.";
-  const footerTaglineAr = settings?.footerTaglineAr || "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في الخليج العربي. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.";
-  const footerRegionsEn = settings?.footerRegionsEn || "Dubai · Abu Dhabi · Riyadh · Doha · Kuwait · Muscat";
-  const footerRegionsAr = settings?.footerRegionsAr || "دبي · أبوظبي · الرياض · الدوحة · الكويت · مسقط";
+  const normalizeUaeEn = (value: string) =>
+    value
+      .replace(/of the Arabian Gulf/gi, "across the United Arab Emirates")
+      .replace(/across the Arabian Gulf/gi, "across the United Arab Emirates")
+      .replace(/\bArabian Gulf\b/gi, "United Arab Emirates")
+      .replace(/\bGCC DELIVERY\b/gi, "UAE DELIVERY")
+      .replace(/\bGCC\b/g, "UAE");
+  const normalizeUaeAr = (value: string) =>
+    value
+      .replace(/لكافة دول الخليج/g, "داخل الإمارات")
+      .replace(/في الخليج العربي/g, "في دولة الإمارات العربية المتحدة")
+      .replace(/دول الخليج/g, "الإمارات");
+
+  const footerTaglineEn = normalizeUaeEn(
+    settings?.footerTaglineEn ||
+      "Haute Parfumerie & Niche Fragrance Platform dedicated to connoisseurs across the United Arab Emirates. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.",
+  );
+  const footerTaglineAr = normalizeUaeAr(
+    settings?.footerTaglineAr ||
+      "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في دولة الإمارات العربية المتحدة. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.",
+  );
+  const footerRegionsEn = settings?.footerRegionsEn || "Dubai · Abu Dhabi · Sharjah · All UAE Emirates";
+  const footerRegionsAr = settings?.footerRegionsAr || "دبي · أبوظبي · الشارقة · كافة إمارات الدولة";
   const footerSocialTitleEn = settings?.footerSocialTitleEn || "Social Media";
   const footerSocialTitleAr = settings?.footerSocialTitleAr || "الحسابات الرسمية";
   const footerCollectionTitleEn = settings?.footerCollectionTitleEn || "Shop";
@@ -95,26 +112,6 @@ export function Footer({
         </svg>
       ),
     },
-    {
-      name: "X (Twitter)",
-      handle: twitterHandle,
-      href: twitterUrl,
-      icon: (
-        <svg className="w-4 h-4 fill-current block m-auto" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-        </svg>
-      ),
-    },
-    {
-      name: "YouTube",
-      handle: "Muschio Haute Parfumerie",
-      href: youtubeUrl,
-      icon: (
-        <svg className="w-4 h-4 fill-current block m-auto" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-        </svg>
-      ),
-    },
   ];
 
   return (
@@ -123,7 +120,7 @@ export function Footer({
         {/* Col 1: Muschio Identity & Regional Presence */}
         <div className="flex flex-col justify-start">
           <div className="h-10 flex flex-col justify-end">
-            <span className="text-[11px] font-sans font-semibold uppercase tracking-[0.2em] text-accent block">
+            <span className="text-[11px] font-sans font-semibold uppercase tracking-[0.2em] text-[#B5C4A7] block">
               {c("Haute Parfumerie", "دار العطور النادرة")}
             </span>
           </div>
@@ -137,20 +134,20 @@ export function Footer({
             </Link>
           </div>
 
-          <p className="text-xs sm:text-[13px] leading-relaxed text-[#A3A39C] mt-3">
+          <p className="text-xs sm:text-[13px] leading-relaxed text-[#D4D1C8] mt-3">
             {c(
               footerTaglineEn,
-              "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في الخليج العربي. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية المعتمدة.",
+              footerTaglineAr,
             )}
           </p>
 
-          <div className="text-[11px] text-[#8E8E87] tracking-wide pt-2">
-            <span>{c("Dubai · Abu Dhabi · Riyadh · Doha · Kuwait · Muscat", "دبي · أبوظبي · الرياض · الدوحة · الكويت · مسقط")}</span>
+          <div className="text-xs font-medium text-[#E5E3DC] tracking-wide pt-2.5">
+            <span>{c(footerRegionsEn, footerRegionsAr)}</span>
           </div>
 
           {/* Social Media Channels Row */}
           <div className="pt-4">
-            <span className="text-[10px] uppercase tracking-[0.18em] text-[#8E8E87] block mb-2 font-sans font-semibold">
+            <span className="text-[10px] uppercase tracking-[0.18em] text-[#B8B6AF] block mb-2 font-sans font-semibold">
               {c("Official Maisons", "الحسابات الرسمية")}
             </span>
             <div className="flex items-center gap-2">
@@ -207,7 +204,7 @@ export function Footer({
               </Link>
             </li>
             <li>
-              <Link href="/discover/ai" className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block text-accent font-medium">
+              <Link href="/discover/ai" className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block text-[#C5D1B8] font-medium">
                 {c("AI Scent Sommelier", "مستشار العطور الذكي")}
               </Link>
             </li>
@@ -236,7 +233,7 @@ export function Footer({
               );
             })}
             <li>
-              <Link href="/brands" className="text-accent hover:underline inline-block font-medium">
+              <Link href="/brands" className="text-[#C5D1B8] hover:underline inline-block font-medium">
                 {c("View All Houses (A–Z) →", "عرض جميع الدور (أ–ي) ←")}
               </Link>
             </li>
@@ -257,7 +254,7 @@ export function Footer({
               </Link>
             </li>
             <li>
-              <Link href="/contact" className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block text-accent font-medium">
+              <Link href="/contact" className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block text-[#C5D1B8] font-medium">
                 {c("Contact & VIP Concierge", "تواصل معنا والكونسيرج")}
               </Link>
             </li>
@@ -273,7 +270,7 @@ export function Footer({
             </li>
             <li>
               <Link href="/delivery" className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block">
-                {c("GCC Delivery Timelines", "مواعيد الشحن والتوصيل")}
+                {c("UAE Delivery Times", "مواعيد الشحن والتوصيل")}
               </Link>
             </li>
             <li>
@@ -304,13 +301,13 @@ export function Footer({
           </ul>
 
           {/* Integrated Direct Contact Block */}
-          <div className="mt-4 pt-4 border-t border-white/10 flex flex-col space-y-3 text-xs text-[#A3A39C]">
+          <div className="mt-4 pt-4 border-t border-white/15 flex flex-col space-y-3 text-xs text-[#E5E3DC]">
             <div className="flex items-center">
               <a
                 href={`tel:${conciergePhone.replace(/[^0-9+]/g, "")}`}
-                className="footer-contact-link inline-flex items-center gap-2.5 hover:text-white transition-colors group"
+                className="footer-contact-link inline-flex items-center gap-2.5 text-[#E5E3DC] hover:text-white transition-colors group"
               >
-                <span className="w-4 h-4 flex items-center justify-center flex-shrink-0 text-accent group-hover:scale-110 transition-transform">
+                <span className="w-4 h-4 flex items-center justify-center flex-shrink-0 text-[#B5C4A7] group-hover:scale-110 transition-transform">
                   <Phone size={13} className="block" />
                 </span>
                 <span className="font-mono text-[#E5E3DC] inline-block">{conciergePhone}</span>
@@ -319,12 +316,12 @@ export function Footer({
             <div className="flex items-center">
               <a
                 href={`mailto:${conciergeEmail}`}
-                className="footer-contact-link inline-flex items-center gap-2.5 hover:text-white transition-colors group"
+                className="footer-contact-link inline-flex items-center gap-2.5 text-[#E5E3DC] hover:text-white transition-colors group"
               >
-                <span className="w-4 h-4 flex items-center justify-center flex-shrink-0 text-accent group-hover:scale-110 transition-transform">
+                <span className="w-4 h-4 flex items-center justify-center flex-shrink-0 text-[#B5C4A7] group-hover:scale-110 transition-transform">
                   <Mail size={13} className="block" />
                 </span>
-                <span className="inline-block">{conciergeEmail}</span>
+                <span className="text-[#E5E3DC] inline-block">{conciergeEmail}</span>
               </a>
             </div>
             <div className="flex items-center pt-0.5">
@@ -349,11 +346,11 @@ export function Footer({
 
       {/* Bottom Bar: Copyright, Theme Switcher & Regional Indicators */}
       <div className="footer-bottom">
-        <div className="text-[#8E8E87] text-xs leading-relaxed self-center">
+        <div className="text-[#B8B6AF] text-xs leading-relaxed self-center">
           © {new Date().getFullYear()} MUSCHIO HAUTE PARFUMERIE. {c("All Rights Reserved.", "جميع الحقوق محفوظة.")}
         </div>
-        <div className="flex items-center gap-3 sm:gap-5 flex-wrap text-xs text-[#A3A39C] pe-16 lg:pe-24">
-          <ThemeToggle locale={locale} showLabel={false} className="!p-0 text-[#A3A39C] hover:text-white self-center" />
+        <div className="flex items-center gap-3 sm:gap-5 flex-wrap text-xs text-[#D4D1C8] pe-16 lg:pe-24">
+          <ThemeToggle locale={locale} showLabel={false} className="!p-1.5 text-[#D4D1C8] hover:text-white self-center relative z-10" />
           <span className="text-white/20 select-none self-center">|</span>
           <span className="self-center">{c("United Arab Emirates (AED)", "الإمارات العربية المتحدة (AED)")}</span>
           <span className="text-white/20 select-none self-center">|</span>

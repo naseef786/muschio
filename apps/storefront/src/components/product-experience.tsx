@@ -837,7 +837,7 @@ export function ProductExperience({
               <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2 border-x border-neutral-100 dark:border-neutral-800">
                 <Truck size={18} className="text-neutral-900 dark:text-neutral-100" />
                 <span className="text-[10px] sm:text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight">
-                  {c("GCC Express", "توصيل سريع")}
+                  {c("UAE Express", "توصيل سريع داخل الإمارات")}
                 </span>
                 <span className="text-[9px] sm:text-[10px] text-neutral-400 leading-tight">
                   {c("Complimentary >500 AED", "مجاني فوق ٥٠٠ د.إ")}
@@ -1085,7 +1085,7 @@ export function ProductExperience({
                   className="pdp-accordion-header"
                   aria-expanded={openAccordion === "ritual"}
                 >
-                  <span>{c("Rituals & Gulf Climate Wear", "طقوس الاستخدام وطقس الخليج")}</span>
+                  <span>{c("Rituals & Warm-Climate Wear", "طقوس الاستخدام والأجواء الدافئة")}</span>
                   <ChevronDown
                     size={16}
                     className={`transition-transform duration-200 ${
@@ -1097,8 +1097,8 @@ export function ProductExperience({
                   <div className="pdp-accordion-content text-xs space-y-2 font-sans">
                     <p>
                       {c(
-                        "Extrait de Parfum concentrations are uniquely resilient in high-heat and air-conditioned GCC environments. Apply directly to pulse points (wrist, collarbones, nape of neck).",
-                        "تتميز تراكيز إكستري دي بارفان بثبات استثنائي في أجواء الخليج الصيفية والبيئات المكيفة. يُنصح برشها مباشرة على نقاط النبض.",
+                        "Extrait de Parfum concentrations are uniquely resilient in warm UAE weather and air-conditioned interiors. Apply directly to pulse points (wrist, collarbones, nape of neck).",
+                        "تتميز تراكيز إكستري دي بارفان بثبات استثنائي في أجواء الإمارات والبيئات المكيفة. يُنصح برشها مباشرة على نقاط النبض.",
                       )}
                     </p>
                     <p>
@@ -1131,8 +1131,8 @@ export function ProductExperience({
                   <div className="pdp-accordion-content text-xs space-y-2 font-sans">
                     <p>
                       {c(
-                        "• Express courier dispatch across the United Arab Emirates (1–2 business days) and Kingdom of Saudi Arabia (2–4 business days). Complimentary on all orders above AED 500.",
-                        "• شحن سريع داخل الإمارات (١-٢ يوم عمل) والمملكة العربية السعودية (٢-٤ أيام عمل). مجاني لجميع الطلبات فوق ٥٠٠ د.إ.",
+                        "• Express courier dispatch across the United Arab Emirates (1–2 business days). Complimentary on all orders above AED 500.",
+                        "• شحن سريع داخل الإمارات (١-٢ يوم عمل). مجاني لجميع الطلبات فوق ٥٠٠ د.إ.",
                       )}
                     </p>
                     <p>

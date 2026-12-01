@@ -64,7 +64,7 @@ export function DeliveryPanel({
         </div>
         <span className="text-[10px] uppercase font-mono tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
           <ShieldCheck size={12} />
-          <span>{c("Guaranteed GCC Delivery", "توصيل مضمون لدول الخليج")}</span>
+          <span>{c("UAE Delivery", "توصيل داخل الإمارات")}</span>
         </span>
       </div>
 

@@ -77,6 +77,7 @@ export function MultiImageUploadField({
           body: JSON.stringify({
             file: base64,
             folder,
+            fileName: file.name,
           }),
         });
 

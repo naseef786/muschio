@@ -86,6 +86,13 @@ export class CheckoutService {
       );
     }
 
+    const [storeSettings, loyaltyConfig] = await Promise.all([
+      SettingsService.getSettings().catch(() => null),
+      loyaltyCreditsRedeemed > 0
+        ? LoyaltyService.getProgramConfig().catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
     return prisma.$transaction(async (tx) => {
       await LoyaltyService.releaseExpiredReservations(tx);
       // 0. Verify and sanitize customer ID (never accept guest-* session as a database foreign key)
@@ -158,7 +165,6 @@ export class CheckoutService {
         });
       }
 
-      const storeSettings = await SettingsService.getSettings().catch(() => null);
       const freeThreshold = storeSettings?.freeShippingThreshold ?? 500;
       let shippingAmount = subtotal.greaterThanOrEqualTo(freeThreshold) ? 0 : 35;
       if (payload.deliveryServiceId) {
@@ -206,7 +212,7 @@ export class CheckoutService {
           throw new ApiError(404, "CUSTOMER_NOT_FOUND", "Customer not found");
         }
 
-        const config = await LoyaltyService.getProgramConfig();
+        const config = loyaltyConfig || await LoyaltyService.getProgramConfig();
         if (!config.isEnabled) {
           throw new ApiError(409, "LOYALTY_DISABLED", "Loyalty redemption is currently unavailable");
         }

@@ -5,26 +5,44 @@
 @layer base {
   :root {
     --bg-canvas: #FFFFFF;
+    --bg-canvas-rgb: 255 255 255;
     --bg-surface: #FFFFFF;
+    --bg-surface-rgb: 255 255 255;
     --bg-surface-2: #F8F8F8;
+    --bg-surface-2-rgb: 248 248 248;
     --text-primary: #0A0A0A;
+    --text-primary-rgb: 10 10 10;
     --text-muted: #737373;
+    --text-muted-rgb: 115 115 115;
     --border-subtle: #F0F0F0;
+    --border-subtle-rgb: 240 240 240;
     --border-bold: #E0E0E0;
+    --border-bold-rgb: 224 224 224;
     --accent-olive: #46513B;
+    --accent-olive-rgb: 70 81 59;
     --accent-olive-hover: #353E2D;
+    --accent-olive-hover-rgb: 53 62 45;
   }
 
   .dark {
     --bg-canvas: #0D0F0D;
+    --bg-canvas-rgb: 13 15 13;
     --bg-surface: #141714;
+    --bg-surface-rgb: 20 23 20;
     --bg-surface-2: #1A1E1A;
+    --bg-surface-2-rgb: 26 30 26;
     --text-primary: #FFFFFF;
+    --text-primary-rgb: 255 255 255;
     --text-muted: #A3A39C;
+    --text-muted-rgb: 163 163 156;
     --border-subtle: #242824;
+    --border-subtle-rgb: 36 40 36;
     --border-bold: #343A34;
+    --border-bold-rgb: 52 58 52;
     --accent-olive: #5C6A4F;
+    --accent-olive-rgb: 92 106 79;
     --accent-olive-hover: #6E7E5F;
+    --accent-olive-hover-rgb: 110 126 95;
   }
 
   html {
@@ -790,7 +808,7 @@
 }
 
 .footer-grid p {
-  color: #A3A39C;
+  color: #D4D1C8;
   font-size: 14px;
   line-height: 1.85;
 }
@@ -820,7 +838,7 @@
   align-items: center !important;
   gap: 10px;
   font-size: 14px;
-  color: #A3A39C;
+  color: #E5E3DC;
   line-height: 1.6;
   white-space: nowrap;
   transition: color 0.15s;
@@ -873,7 +891,7 @@
   flex-wrap: wrap;
   gap: 16px;
   font-size: 12px;
-  color: #A3A39C;
+  color: #C8C5BC;
 }
 
 /* Mobile Responsiveness */

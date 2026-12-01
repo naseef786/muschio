@@ -33,25 +33,25 @@ export interface StoreSettingsData {
 }
 
 export const DEFAULT_STORE_SETTINGS: StoreSettingsData = {
-  instagramUrl: "https://www.instagram.com/muschio.parfums",
-  instagramHandle: "@muschio.parfums",
+  instagramUrl: "https://www.instagram.com/muschio_ae",
+  instagramHandle: "@muschio_ae",
   whatsappPhone: "+971 54 373 1674",
   whatsappNumber: "971543731674",
   whatsappDefaultMsg: "Hello Muschio Concierge, I would like assistance with a fragrance recommendation.",
-  tiktokUrl: "https://www.tiktok.com/@muschio.haute",
-  tiktokHandle: "@muschio.haute",
-  twitterUrl: "https://twitter.com/muschio_haute",
-  twitterHandle: "@muschio_haute",
-  youtubeUrl: "https://www.youtube.com/@muschiohaute",
-  conciergeEmail: "concierge@muschio.luxury",
-  conciergePhone: "+971 4 800 MUSCHIO",
-  announcementBarEn: "COMPLIMENTARY WHITE-GLOVE GCC DELIVERY ON ORDERS OVER 500 AED · 100% AUTHENTIC MAISON FLACONS",
-  announcementBarAr: "توصيل فاخر مجاني لكافة دول الخليج للطلبات فوق 500 درهم · عطور أصلية ومضمونة 100%",
+  tiktokUrl: "https://www.tiktok.com/@muschio.ae",
+  tiktokHandle: "@muschio.ae",
+  twitterUrl: "",
+  twitterHandle: "",
+  youtubeUrl: "",
+  conciergeEmail: "farzeen@muschio.ae",
+  conciergePhone: "+971 54 373 1674",
+  announcementBarEn: "COMPLIMENTARY WHITE-GLOVE UAE DELIVERY ON ORDERS OVER 500 AED · 100% AUTHENTIC LUXURY FRAGRANCES",
+  announcementBarAr: "توصيل فاخر مجاني داخل الإمارات للطلبات فوق 500 درهم · عطور أصلية ومضمونة 100%",
   freeShippingThreshold: 500,
-  footerTaglineEn: "Haute Parfumerie & Niche Fragrance Platform dedicated to the connoisseurs of the Arabian Gulf. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.",
-  footerTaglineAr: "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في الخليج العربي. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.",
-  footerRegionsEn: "Dubai · Abu Dhabi · Riyadh · Doha · Kuwait · Muscat",
-  footerRegionsAr: "دبي · أبوظبي · الرياض · الدوحة · الكويت · مسقط",
+  footerTaglineEn: "Haute Parfumerie & Niche Fragrance Platform dedicated to connoisseurs across the United Arab Emirates. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.",
+  footerTaglineAr: "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في دولة الإمارات العربية المتحدة. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.",
+  footerRegionsEn: "Dubai · Abu Dhabi · Sharjah · All UAE Emirates",
+  footerRegionsAr: "دبي · أبوظبي · الشارقة · كافة إمارات الدولة",
   footerSocialTitleEn: "Social Media",
   footerSocialTitleAr: "الحسابات الرسمية",
   footerCollectionTitleEn: "Shop",
@@ -83,9 +83,31 @@ export class SettingsService {
         return DEFAULT_STORE_SETTINGS;
       }
 
-      return {
+      const merged: StoreSettingsData = {
         ...DEFAULT_STORE_SETTINGS,
         ...(event.payload as any),
+      };
+
+      // Normalize legacy regional copy so UAE-only launch messaging stays consistent even with older DB settings rows
+      const normalizeUaeEn = (value: string) =>
+        value
+          .replace(/of the Arabian Gulf/gi, "across the United Arab Emirates")
+          .replace(/across the Arabian Gulf/gi, "across the United Arab Emirates")
+          .replace(/\bArabian Gulf\b/gi, "United Arab Emirates")
+          .replace(/\bGCC DELIVERY\b/gi, "UAE DELIVERY")
+          .replace(/\bGCC\b/g, "UAE");
+      const normalizeUaeAr = (value: string) =>
+        value
+          .replace(/لكافة دول الخليج/g, "داخل الإمارات")
+          .replace(/في الخليج العربي/g, "في دولة الإمارات العربية المتحدة")
+          .replace(/دول الخليج/g, "الإمارات");
+
+      return {
+        ...merged,
+        announcementBarEn: normalizeUaeEn(merged.announcementBarEn),
+        announcementBarAr: normalizeUaeAr(merged.announcementBarAr),
+        footerTaglineEn: normalizeUaeEn(merged.footerTaglineEn),
+        footerTaglineAr: normalizeUaeAr(merged.footerTaglineAr),
       };
     } catch (err) {
       console.warn("[SettingsService] Falling back to default settings:", err);
