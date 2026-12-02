@@ -34,5 +34,12 @@ export { PromotionService } from "./services/promotion.service";
 export { GiftCardService } from "./services/gift-card.service";
 export { EmailService } from "./services/email.service";
 export type { SendEmailParams, EmailServiceStatus } from "./services/email.service";
-export { createGuestSession, verifyStorefrontToken, signingSecret } from "./middleware/storefront-auth";
+export { NotificationService, NOTIFICATION_MATRIX } from "./services/notification.service";
+export type { NotificationEventType, NotificationTemplateContext } from "./services/notification.service";
+export {
+  assertOrderOwner,
+  createGuestSession,
+  verifyStorefrontToken,
+  signingSecret,
+} from "./middleware/storefront-auth";
 export { ApiError } from "./middleware/error-handler";

@@ -8,10 +8,10 @@ export default function GlobalLoading() {
 
       {/* Row Skeleton */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6 pt-4">
-        <Skeleton className="aspect-[3/4] w-full" />
-        <Skeleton className="aspect-[3/4] w-full" />
-        <Skeleton className="aspect-[3/4] w-full hidden md:block" />
-        <Skeleton className="aspect-[3/4] w-full hidden md:block" />
+        <Skeleton className="aspect-[4/5] w-full" />
+        <Skeleton className="aspect-[4/5] w-full" />
+        <Skeleton className="aspect-[4/5] w-full hidden md:block" />
+        <Skeleton className="aspect-[4/5] w-full hidden md:block" />
       </div>
     </div>
   );

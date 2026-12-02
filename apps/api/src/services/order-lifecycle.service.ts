@@ -379,7 +379,7 @@ export class OrderLifecycleService {
       }
 
       return updatedOrder;
-    }, { maxWait: 10000, timeout: 25000 });
+    }, { maxWait: 15000, timeout: 45000 });
   }
 
   /**
@@ -457,7 +457,7 @@ export class OrderLifecycleService {
       }
 
       return event;
-    }, { maxWait: 10000, timeout: 25000 });
+    }, { maxWait: 15000, timeout: 45000 });
   }
 
   /**
@@ -468,8 +468,7 @@ export class OrderLifecycleService {
     orderNumber: string;
     reason?: string;
     customerId?: string | null;
-    email?: string;
-    phone?: string;
+    guestSessionId?: string | null;
   }) {
     const cleanReason = String(params.reason || "Customer Cancellation Request").trim().slice(0, 500);
 
@@ -493,19 +492,19 @@ export class OrderLifecycleService {
         },
       });
       if (!order) throw new ApiError(404, "NOT_FOUND", "Order not found");
-
-      // Ownership check
-      const normalizedEmail = String(params.email || "").trim().toLowerCase();
-      const normalizedPhone = String(params.phone || "").replace(/[^0-9]/g, "");
       const orderEmail = String(order.guestEmail || order.customer?.email || "").trim().toLowerCase();
-      const orderPhone = String(order.shippingAddress?.phone || order.customer?.phone || "").replace(/[^0-9]/g, "");
+
+      // Email and phone are identifiers, not proof of ownership. A guest mutation is
+      // permitted only from the signed checkout session retained by its reservation.
+      const guestReservation = params.guestSessionId
+        ? await tx.inventoryReservation.findFirst({
+            where: { orderId: order.id, sessionId: params.guestSessionId },
+            select: { id: true },
+          })
+        : null;
       const ownsOrder =
         Boolean(params.customerId && order.customerId === params.customerId) ||
-        Boolean(
-          !order.customerId &&
-            ((normalizedEmail && normalizedEmail === orderEmail) ||
-              (normalizedPhone && normalizedPhone.length >= 6 && (orderPhone.endsWith(normalizedPhone) || normalizedPhone.endsWith(orderPhone)))),
-        );
+        Boolean(!order.customerId && guestReservation);
       if (!ownsOrder) {
         throw new ApiError(404, "NOT_FOUND", "Order not found");
       }
@@ -611,7 +610,7 @@ export class OrderLifecycleService {
       });
 
       return { mode: "CANCELLED" as const, order: updated };
-    }, { maxWait: 10000, timeout: 25000 });
+    }, { maxWait: 15000, timeout: 45000 });
   }
 
   /**
@@ -657,7 +656,7 @@ export class OrderLifecycleService {
           }).catch(() => null);
         }
         return { decision: "REJECTED", order, event };
-      }, { maxWait: 10000, timeout: 25000 });
+      }, { maxWait: 15000, timeout: 45000 });
     }
 
     // Approve: atomically transition to CANCELLED (will guard against concurrent dispatch!)

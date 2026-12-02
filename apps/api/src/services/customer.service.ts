@@ -592,6 +592,14 @@ export class CustomerService {
       replaceWishlist?: boolean;
     },
   ) {
+    const customerExists = await prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true },
+    });
+    if (!customerExists) {
+      throw new ApiError(401, "CUSTOMER_NOT_FOUND", "Customer session expired; please sign in again");
+    }
+
     let cart = await prisma.cart.findFirst({ where: { customerId } });
     if (!cart) {
       cart = await prisma.cart.create({ data: { customerId } });

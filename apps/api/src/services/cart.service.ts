@@ -14,8 +14,18 @@ const include = {
 
 export class CartService {
   static async getOrCreateCart(guestSessionId?: string, customerId?: string) {
-    const validCustomerId = customerId && !customerId.startsWith("guest-") ? customerId : undefined;
+    let validCustomerId = customerId && !customerId.startsWith("guest-") ? customerId : undefined;
     const validGuestId = guestSessionId || (customerId && customerId.startsWith("guest-") ? customerId : undefined);
+
+    if (validCustomerId) {
+      const customerExists = await prisma.customer.findUnique({
+        where: { id: validCustomerId },
+        select: { id: true },
+      });
+      if (!customerExists) {
+        validCustomerId = undefined;
+      }
+    }
 
     if (!validGuestId && !validCustomerId) {
       throw new ApiError(401, "SESSION_REQUIRED", "Session or customer ID required");

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { CollectionOverrideEntry } from "@muschio/types";
 import { X, Sparkles, Search, ChevronUp, ChevronDown, Check, Trash2, Plus, Image as ImageIcon, Loader2 } from "lucide-react";
 import { CollectionItem, ProductItem, slugify } from "../seo-utils";
 import { MediaUploadField } from "./MediaUploadField";
@@ -7,7 +8,8 @@ interface CollectionModalProps {
   isOpen: boolean;
   onClose: () => void;
   collectionToEdit: CollectionItem | null;
-  onSave: (collection: Partial<CollectionItem>) => Promise<void> | void;
+  currentOverride?: CollectionOverrideEntry | null;
+  onSave: (collection: Partial<CollectionItem> & { designOverride?: Partial<CollectionOverrideEntry> | null }) => Promise<void> | void;
   allProducts: ProductItem[];
 }
 
@@ -15,6 +17,7 @@ export function CollectionModal({
   isOpen,
   onClose,
   collectionToEdit,
+  currentOverride,
   onSave,
   allProducts,
 }: CollectionModalProps) {
@@ -26,6 +29,14 @@ export function CollectionModal({
   const [heroImageUrl, setHeroImageUrl] = useState("");
   const [isFeatured, setIsFeatured] = useState(true);
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [overrideEnabled, setOverrideEnabled] = useState(false);
+  const [overrideLayout, setOverrideLayout] = useState<"carousel" | "grid">("carousel");
+  const [overrideCardSize, setOverrideCardSize] = useState<"compact" | "standard" | "spacious">("compact");
+  const [overrideImageRatio, setOverrideImageRatio] = useState<"1/1" | "4/5" | "3/4">("1/1");
+  const [overrideDesktopCards, setOverrideDesktopCards] = useState<number>(5);
+  const [overrideProductLimit, setOverrideProductLimit] = useState<number>(12);
+  const [overrideSort, setOverrideSort] = useState<"manual" | "newest" | "price_asc" | "price_desc" | "title_az">("manual");
+  const [overrideViewAllHref, setOverrideViewAllHref] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -50,9 +61,17 @@ export function CollectionModal({
       setIsFeatured(true);
       setSelectedProductIds([]);
     }
+    setOverrideEnabled(Boolean(currentOverride?.overrideEnabled));
+    setOverrideLayout(currentOverride?.layout || "carousel");
+    setOverrideCardSize(currentOverride?.cardSize || "compact");
+    setOverrideImageRatio(currentOverride?.imageRatio || "1/1");
+    setOverrideDesktopCards(currentOverride?.desktopCards || 5);
+    setOverrideProductLimit(currentOverride?.productLimit || 12);
+    setOverrideSort(currentOverride?.productSort || "manual");
+    setOverrideViewAllHref(currentOverride?.viewAllHref || "");
     setErrorMsg("");
     setSearchQuery("");
-  }, [collectionToEdit, isOpen]);
+  }, [collectionToEdit, currentOverride, isOpen]);
 
   const handleNameEnChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
@@ -103,6 +122,18 @@ export function CollectionModal({
         heroImageUrl: heroImageUrl.trim(),
         isFeatured,
         productIds: selectedProductIds,
+        designOverride: overrideEnabled
+          ? {
+              overrideEnabled: true,
+              layout: overrideLayout,
+              cardSize: overrideCardSize,
+              imageRatio: overrideImageRatio,
+              desktopCards: overrideDesktopCards,
+              productLimit: overrideProductLimit,
+              productSort: overrideSort,
+              ...(overrideViewAllHref.trim() ? { viewAllHref: overrideViewAllHref.trim() } : {}),
+            }
+          : { overrideEnabled: false },
       });
       onClose();
     } catch (err: any) {
@@ -419,6 +450,129 @@ export function CollectionModal({
                 })}
               </div>
             </div>
+          </div>
+
+          {/* Template Inheritance & Optional Override */}
+          <div className="p-4 border border-neutral-200 dark:border-neutral-800 rounded bg-neutral-50/70 dark:bg-neutral-900/40 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-semibold text-neutral-900 dark:text-white">
+                  Design Template Inheritance
+                </h4>
+                <p className="text-[11px] text-neutral-500">
+                  {overrideEnabled
+                    ? "Custom Collection Design Override active"
+                    : "Using Global Collection Template (updates automatically when global template changes)"}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOverrideEnabled((prev) => !prev)}
+                  className={`px-3 py-1.5 rounded border text-xs font-medium ${
+                    overrideEnabled
+                      ? "bg-black text-white dark:bg-white dark:text-black border-transparent"
+                      : "border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200"
+                  }`}
+                >
+                  {overrideEnabled ? "Customizing Collection Design" : "Customize Collection Design"}
+                </button>
+                {overrideEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setOverrideEnabled(false)}
+                    className="px-2.5 py-1.5 rounded border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white text-xs"
+                  >
+                    Reset to Global Template
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {overrideEnabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-neutral-200 dark:border-neutral-800">
+                <div>
+                  <label className="block text-neutral-500 mb-1">Layout</label>
+                  <select
+                    value={overrideLayout}
+                    onChange={(e) => setOverrideLayout(e.target.value as any)}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  >
+                    <option value="carousel">Carousel</option>
+                    <option value="grid">Grid</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Card Size</label>
+                  <select
+                    value={overrideCardSize}
+                    onChange={(e) => setOverrideCardSize(e.target.value as any)}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  >
+                    <option value="compact">Compact</option>
+                    <option value="standard">Standard</option>
+                    <option value="spacious">Spacious</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Image Ratio</label>
+                  <select
+                    value={overrideImageRatio}
+                    onChange={(e) => setOverrideImageRatio(e.target.value as any)}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  >
+                    <option value="1/1">1:1</option>
+                    <option value="4/5">4:5</option>
+                    <option value="3/4">3:4</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Desktop Cards</label>
+                  <input
+                    type="number"
+                    min={3}
+                    max={6}
+                    value={overrideDesktopCards}
+                    onChange={(e) => setOverrideDesktopCards(Number(e.target.value) || 5)}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Product Limit</label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={40}
+                    value={overrideProductLimit}
+                    onChange={(e) => setOverrideProductLimit(Number(e.target.value) || 12)}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Sort Order</label>
+                  <select
+                    value={overrideSort}
+                    onChange={(e) => setOverrideSort(e.target.value as any)}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  >
+                    <option value="manual">Manual Display Order</option>
+                    <option value="price_asc">Price: Low to High</option>
+                    <option value="price_desc">Price: High to Low</option>
+                    <option value="title_az">Alphabetical A–Z</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-neutral-500 mb-1">Custom View All Destination (optional)</label>
+                  <input
+                    type="text"
+                    placeholder="/shop?collection=summer-oud"
+                    value={overrideViewAllHref}
+                    onChange={(e) => setOverrideViewAllHref(e.target.value)}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black font-mono"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Footer Actions */}

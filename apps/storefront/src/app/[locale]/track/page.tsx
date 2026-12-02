@@ -47,10 +47,8 @@ export default function OrderTrackingPage(
 
   const searchParams = useSearchParams();
   const initialRef = searchParams.get("ref") || searchParams.get("order") || "";
-  const initialContact = searchParams.get("email") || searchParams.get("phone") || "";
-
+  const initialToken = searchParams.get("token") || "";
   const [orderQuery, setOrderQuery] = useState(initialRef);
-  const [emailOrPhone, setEmailOrPhone] = useState(initialContact);
   const [loading, setLoading] = useState(false);
   const [orderData, setOrderData] = useState<any | null>(null);
   const [searchError, setSearchError] = useState("");
@@ -60,10 +58,10 @@ export default function OrderTrackingPage(
   const [isSyncing, setIsSyncing] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [recentOrderRef, setRecentOrderRef] = useState<string | null>(null);
-  const lookupContactRef = useRef<string | undefined>(undefined);
   const inFlightLookupRef = useRef<boolean>(false);
+  const lookupTokenRef = useRef<string | undefined>(initialToken || undefined);
 
-  // 7-Day Guarantee RMA Return Modal State
+  // Return request modal state
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [returnReason, setReturnReason] = useState("Pristine Sealed Bottle (Changed Mind)");
   const [returnAction, setReturnAction] = useState<"REFUND" | "STORE_CREDIT" | "REPLACEMENT">("REFUND");
@@ -91,15 +89,13 @@ export default function OrderTrackingPage(
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       const jwt = localStorage.getItem("muschio_session_token");
       if (jwt) headers["Authorization"] = `Bearer ${jwt}`;
-      const contact = lookupContactRef.current || emailOrPhone.trim();
       const res = await fetch("/api/v1/orders/cancel", {
         method: "POST",
         headers,
         body: JSON.stringify({
           orderNumber: orderData.orderNumber,
           reason: cancelReason.trim() || "Customer cancellation request",
-          email: contact.includes("@") ? contact : undefined,
-          phone: !contact.includes("@") && contact ? contact : undefined,
+          token: lookupTokenRef.current,
         }),
       });
       const json = await res.json();
@@ -114,7 +110,7 @@ export default function OrderTrackingPage(
       );
       setShowCancelBox(false);
       setCancelReason("");
-      await performLookup(orderData.orderNumber, contact, true);
+      await performLookup(orderData.orderNumber, true);
     } catch (err: any) {
       setCancelError(err?.message || c("Could not cancel order.", "تعذر إلغاء الطلب."));
     } finally {
@@ -145,15 +141,12 @@ export default function OrderTrackingPage(
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       const jwt = localStorage.getItem("muschio_session_token");
       if (jwt) headers["Authorization"] = `Bearer ${jwt}`;
-      const contact = lookupContactRef.current || emailOrPhone.trim();
-
       const res = await fetch("/api/v1/returns", {
         method: "POST",
         headers,
         body: JSON.stringify({
           orderId: orderData.id,
-          email: contact.includes("@") ? contact : undefined,
-          phone: !contact.includes("@") && contact ? contact : undefined,
+          token: lookupTokenRef.current,
           reason: returnReason,
           requestedAction: returnAction,
           items: itemsPayload,
@@ -169,7 +162,7 @@ export default function OrderTrackingPage(
         setReturnEvidenceInput("");
         setReturnNotes("");
         if (orderData?.orderNumber) {
-          void performLookup(orderData.orderNumber, undefined, true);
+          void performLookup(orderData.orderNumber, true);
         }
       } else {
         throw new Error(json.error?.message || "Failed to register return request");
@@ -207,17 +200,11 @@ export default function OrderTrackingPage(
   }, []);
 
   const performLookup = useCallback(
-    async (ref: string, contact?: string, isSilent = false) => {
+    async (ref: string, isSilent = false) => {
       const cleanRef = ref.trim();
       if (!cleanRef) return;
       if (isSilent && inFlightLookupRef.current) return;
       inFlightLookupRef.current = true;
-      if (!isSilent) {
-        lookupContactRef.current = contact?.trim() || undefined;
-      } else if (contact?.trim()) {
-        lookupContactRef.current = contact.trim();
-      }
-      const verifiedContact = contact?.trim() || lookupContactRef.current;
       if (!isSilent) {
         setLoading(true);
         setSearchError("");
@@ -227,20 +214,33 @@ export default function OrderTrackingPage(
 
       try {
         const result = await muschioApi.getOrderTracking(cleanRef, {
-          email: verifiedContact?.includes("@") ? verifiedContact : undefined,
-          phone: !verifiedContact?.includes("@") && verifiedContact ? verifiedContact : undefined,
+          token: lookupTokenRef.current,
         });
 
         if (result && result.orderNumber) {
           setOrderData((prev: any) => {
-            if (prev && prev.status !== result.status) {
-              setStatusToast(
-                c(
-                  `Real-Time Update: Order status updated to "${result.status}"!`,
-                  `تحديث فوري: تم تحديث حالة الشحنة إلى "${result.status}"!`,
-                ),
-              );
-              setTimeout(() => setStatusToast(null), 6000);
+            if (prev) {
+              const prevRets = (prev.returnRequests || []).map((r: any) => `${r.returnNumber}:${r.status}`).join(",");
+              const nextRets = (result.returnRequests || []).map((r: any) => `${r.returnNumber}:${r.status}`).join(",");
+              const prevRefund = Number(prev.refundSummary?.totalRefunded || 0);
+              const nextRefund = Number(result.refundSummary?.totalRefunded || 0);
+              if (prev.status !== result.status) {
+                setStatusToast(
+                  c(
+                    `Real-Time Update: Order status updated to "${result.status}"!`,
+                    `تحديث فوري: تم تحديث حالة الطلب إلى "${result.status}"!`,
+                  ),
+                );
+                setTimeout(() => setStatusToast(null), 6000);
+              } else if (prevRets !== nextRets || nextRefund !== prevRefund || (result.events?.length || 0) > (prev.events?.length || 0)) {
+                setStatusToast(
+                  c(
+                    "Real-Time Update: New order, return, or refund milestone recorded.",
+                    "تحديث فوري: تم تسجيل تحديث جديد على الطلب أو الاسترجاع أو الاسترداد.",
+                  ),
+                );
+                setTimeout(() => setStatusToast(null), 6000);
+              }
             }
             return result;
           });
@@ -278,22 +278,34 @@ export default function OrderTrackingPage(
 
   // Initial lookup on mount or param change
   useEffect(() => {
-    if (initialRef) {
-      void performLookup(initialRef, initialContact || undefined);
+    if (initialToken) {
+      lookupTokenRef.current = initialToken;
     }
-  }, [initialRef, initialContact, performLookup]);
+    if (initialRef) {
+      void performLookup(initialRef);
+    }
+  }, [initialRef, initialToken, performLookup]);
 
-  // Real-Time Background Synchronization every 4 seconds
+  // Real-Time Visibility-Aware Background Synchronization (<= 4s target + focus/online recovery)
   useEffect(() => {
     if (!orderData?.orderNumber) return;
     const currentRef = orderData.orderNumber;
-    const isTerminal = ["DELIVERED", "CANCELLED"].includes(orderData.status);
 
     const syncTimer = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible" && !isTerminal) {
-        void performLookup(currentRef, lookupContactRef.current, true);
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void performLookup(currentRef, true);
       }
-    }, 8000);
+    }, 4000);
+
+    const handleResume = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void performLookup(currentRef, true);
+      }
+    };
+
+    window.addEventListener("focus", handleResume);
+    window.addEventListener("online", handleResume);
+    document.addEventListener("visibilitychange", handleResume);
 
     const secondsTimer = setInterval(() => {
       setSecondsAgo((s) => s + 1);
@@ -302,13 +314,16 @@ export default function OrderTrackingPage(
     return () => {
       clearInterval(syncTimer);
       clearInterval(secondsTimer);
+      window.removeEventListener("focus", handleResume);
+      window.removeEventListener("online", handleResume);
+      document.removeEventListener("visibilitychange", handleResume);
     };
-  }, [orderData?.orderNumber, orderData?.status, performLookup]);
+  }, [orderData?.orderNumber, performLookup]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!orderQuery.trim()) return;
-    void performLookup(orderQuery, emailOrPhone);
+    void performLookup(orderQuery);
   };
 
   const copyText = (text: string, type: "ref" | "tracking") => {
@@ -412,8 +427,8 @@ export default function OrderTrackingPage(
       {/* 3. Luxury Order Lookup Search Form */}
       <div className="bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8 rounded-sm shadow-sm space-y-5">
         <form onSubmit={handleSearchSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-            <div className="md:col-span-7">
+          <div className="grid grid-cols-1 gap-4">
+            <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-neutral-100 mb-1.5">
                 {c("Order Reference Number", "الرقم المرجعي للطلب")} <span className="text-rose-500">*</span>
               </label>
@@ -430,18 +445,6 @@ export default function OrderTrackingPage(
               </div>
             </div>
 
-            <div className="md:col-span-5">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-neutral-100 mb-1.5">
-                {c("Email or Phone (Optional)", "البريد الإلكتروني أو الهاتف (اختياري)")}
-              </label>
-              <input
-                type="text"
-                value={emailOrPhone}
-                onChange={(e) => setEmailOrPhone(e.target.value)}
-                placeholder={c("client@example.com or +971...", "name@example.com أو +971...")}
-                className="w-full bg-[#FAFAFA] dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 p-3.5 text-xs text-neutral-900 dark:text-white focus:outline-none focus:border-neutral-900 dark:focus:border-white transition-colors rounded-sm"
-              />
-            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
@@ -771,7 +774,7 @@ export default function OrderTrackingPage(
                 </span>
                 <button
                   type="button"
-                  onClick={() => void performLookup(orderData.orderNumber, undefined, false)}
+                  onClick={() => void performLookup(orderData.orderNumber, false)}
                   disabled={isSyncing || loading}
                   className="p-2 text-neutral-400 hover:text-neutral-900 dark:hover:text-white border border-neutral-200 dark:border-neutral-800 rounded-sm transition-colors"
                   title={c("Refresh live status", "تحديث مباشر")}
@@ -996,14 +999,14 @@ export default function OrderTrackingPage(
                 })}
               </div>
 
-              {/* Guarantees & Total Row */}
+              {/* Support & Total Row */}
               <div className="pt-4 border-t border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-4 text-xs">
                 <div className="flex items-center gap-2 text-neutral-500">
                   <ShieldCheck size={16} className="text-neutral-900 dark:text-white shrink-0" />
                   <span>
                     {c(
-                      "100% Authentic Maison Allocation · Free return up to 7 days",
-                      "أصلي ١٠٠٪ مباشرة من دور العطور · إرجاع مجاني حتى 7 أيام",
+                      "Order support and return requests are reviewed by our team",
+                      "تتم مراجعة دعم الطلبات وطلبات الإرجاع من قبل فريقنا",
                     )}
                   </span>
                 </div>
@@ -1215,7 +1218,6 @@ export default function OrderTrackingPage(
                     openSupportChat({
                       orderNumber: orderData.orderNumber,
                       guestEmail: orderData.customerEmail || undefined,
-                      guestContactVerify: lookupContactRef.current || emailOrPhone.trim() || undefined,
                     })
                   }
                   className="py-2.5 px-4 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-neutral-100 text-xs font-medium rounded-sm flex items-center gap-2 transition-colors shadow-sm"
@@ -1254,7 +1256,7 @@ export default function OrderTrackingPage(
         </div>
       )}
 
-      {/* 8. 7-Day Guarantee Return Request Modal */}
+      {/* 8. Return Request Modal */}
       {showReturnModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
           <div
@@ -1264,7 +1266,7 @@ export default function OrderTrackingPage(
             <div className="flex items-start justify-between border-b border-neutral-100 dark:border-neutral-800 pb-4">
               <div className="space-y-1">
                 <span className="text-[10px] uppercase font-mono tracking-widest text-neutral-400">
-                  {c("WHITE-GLOVE GUARANTEE POLICY", "سياسة الاسترجاع الفاخرة")}
+                  {c("RETURN REQUEST REVIEW", "مراجعة طلب الإرجاع")}
                 </span>
                 <h3 className="font-serif text-xl text-neutral-900 dark:text-white">
                   {c("Request Order Return (RMA)", "طلب استرجاع عطر")}

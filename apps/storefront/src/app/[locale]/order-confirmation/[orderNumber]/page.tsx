@@ -634,8 +634,8 @@ export default function OrderStatusPage(
                 <ShieldCheck size={16} className="text-emerald-500 shrink-0" />
                 <span>
                   {c(
-                    "Includes Free return up to 7 days & official Certificate of Authenticity.",
-                    "يتضمن إرجاع مجاني حتى 7 أيام وشهادة أصالة رسمية معتمدة من دار العطور.",
+                    "Need help after delivery? Submit a return request for review by our team.",
+                    "هل تحتاج إلى مساعدة بعد التوصيل؟ قدّم طلب إرجاع ليراجعه فريقنا.",
                   )}
                 </span>
               </div>

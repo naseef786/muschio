@@ -11,6 +11,8 @@ const CUSTOMER_RESOURCES = new Set(["customers", "customer-guests"]);
 const EDITOR_RESOURCES = new Set(["banners", "sections"]);
 const SUPER_ADMIN_RESOURCES = new Set([
   "settings",
+  "design-config",
+  "payments",
   "promotions",
   "coupons",
   "vouchers",

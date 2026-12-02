@@ -1,117 +1,23 @@
-# MUSCHIO UI/UX AND CONVERSION AUDIT
+# MUSCHIO — UI/UX System Audit
 
-**Date:** 2026-11-14
-**Rating:** 6.8/10
-**Scope:** live English storefront, Arabic route structure, responsive code, checkout/account/admin flows, accessibility semantics, and conversion trust.
+**Branch / Commit Base:** `main` (`ab6f150` + local verified changes)  
+**Target Standard:** Compact minimalist luxury e-commerce usability (mobile-first thumb ergonomics, clean product presentation, clean bilingual EN/AR RTL parity)
 
-## Executive assessment
+## 1. Existing System & Gap Audit Summary
 
-Muschio looks premium and distinctive. Typography, spacing, restrained color, product imagery, house/note discovery, bilingual routing, and the revised About/Contact pages create a credible luxury surface. Conversion is weakened by too many unverified claims, stale product URLs, missing legal/trust infrastructure, limited genuine reviews, invalid product-card interaction nesting, and a crowded header/footer. The visual system is ahead of the operational proof.
+Before implementation, browser inspection and code review across `apps/storefront`, `apps/admin`, `apps/api`, and `packages/types` identified the following UI/UX and architectural gaps:
 
-## Page-by-page findings
+| Surface | Pre-Change Defect / Gap | Root Cause & Location | Resolution Status |
+| :--- | :--- | :--- | :--- |
+| **Product Detail Page (PDP)** | Promotional/filler sections (`Maison & Perfumer Details`, `Rituals & Warm-Climate Wear`, `White-Glove Delivery Details`) cluttered PDP content below main purchase flow. | `apps/storefront/src/components/product-experience.tsx`, `delivery-panel.tsx` rendered hardcoded luxury/maison editorial panels instead of 3 crisp accordions. | **Fixed** — Removed extraneous sections; exact 3 accordions preserved (`Description`, `Olfactory Notes & Architecture`, `Complimentary Delivery & Returns`). |
+| **Mobile Product Gallery** | Mobile PDP lacked touch horizontal swipe + CSS scroll-snap carousel, thumbnail active synchronization, RTL scroll direction polish, single-image dot hiding, and resilient missing/broken-image fallback. | `ProductExperience` rendered a single static frame / non-snap gallery without unified `ProductImageGallery` control. | **Fixed** — Built `apps/storefront/src/components/ProductImageGallery.tsx` with horizontal `snap-x snap-mandatory`, `IntersectionObserver` active slide tracking, RTL support, optional dots (auto-hidden when `images.length <= 1`), modal zoom, and `/product-placeholder.svg` `onError` fallback. |
+| **Footer Brand Links** | Footer "Brands" column appended `(COUNTRY)` suffixes when `countryOfOrigin` existed on brands. | `apps/storefront/src/components/footer.tsx` unconditionally concatenated `b.countryOfOrigin`. | **Fixed** — Clean official brand name only by default; controllable via optional `footer.showBrandCountry` flag in Storefront Design Studio. |
+| **Brands Directory (`/brands`)** | Previous Brand Directory coupled logo/image/classification/country layout without centralized Admin configuration or compact name-first default list mode. | `apps/storefront/src/app/[locale]/brands/page.tsx` rendered a single rigid grid without Admin display-mode controls or graceful broken-logo text fallback. | **Fixed** — Extracted `BrandDirectory.tsx` + `StorefrontDesignProvider` defaulting to `list` + `name_only` with A–Z search/filters and 5 configurable display modes (`name_only`, `logo_and_name`, `image_and_name`, `logo_only`, `image_only`). |
+| **Collection Sections & Product Cards** | Collection sections showed heavy header blocks (`eyebrow` + `subtitle` + decorative `Sparkles` icon), wide/tall cards (~1.3–1.6 cards per mobile screen), and inconsistent card chrome across homepage, shop listing, house pages, and wishlist. | `collection-slider.tsx`, `product-card.tsx`, and `wishlist/page.tsx` used hardcoded aspect ratios/paddings rather than a centralized template config. | **Fixed** — Compact `1:1` `object-contain` card baseline, clean single-row `title` + `View All` header (`Curated Picks`), `2.5` mobile carousel cards (`2.87` measured at 390 px due to gap/peeking next card), `2`-column mobile grids across Shop and Wishlist. |
+| **Admin Storefront Control** | No centralized Admin workspace existed to tune collection templates, product cards, brand directory layout, PDP gallery, or footer behavior with draft isolation, preview, and rollback. | `apps/admin` Settings page managed store metadata only; no `StorefrontDesignConfig` domain existed in `@muschio/types` or `SettingsService`. | **Fixed** — Added `packages/types/src/design.ts`, `SettingsService` design persistence & versioning, `StorefrontDesignStudio.tsx` in Admin `Settings`, and per-collection override controls inside `CollectionModal.tsx`. |
+| **Checkout & Payment Availability Integrity** | Storefront checkout needed fail-closed alignment with `PAYMENTS_ENABLED=false` (pending Stripe key provisioning) and environment-safe API routing across local production builds. | `api.ts` `resolveApiBase()` and `checkout/page.tsx` needed explicit unavailable banner + disabled card radio when `PAYMENTS_ENABLED=false`, plus matching `CREDIT_CARD` `503` rejection on API. | **Fixed** — Verified in browser + Vitest; real-key Stripe charge/webhook remain gated until production keys are supplied. |
 
-### Homepage
+## 2. Database & API Readiness Findings
 
-**Strengths**
-
-- Strong luxury hierarchy and recognizable brand voice.
-- Clear entry points to shop, houses, notes, discovery sets, AI recommendations, and journal.
-- Product cards expose price, variant range, badges, imagery, wishlist, and carousel controls.
-- House section is now structured as a horizontal editorial list with consistent card heights.
-
-**Conversion blockers**
-
-- Live product names and URLs disagree, including `/product/test` and stale renamed-product slugs.
-- Product card wraps wishlist/image navigation buttons inside the product link (`product-card.tsx:326-405`), creating invalid nested interaction semantics and accidental navigation risk.
-- “Official,” “authorized,” “100% authentic,” climate-controlled, free return, customs-cleared, and same-day claims lack visible proof/terms.
-- Homepage has many successive sections and repeated high-luxury language; the primary purchase path loses emphasis.
-- Promotion language competes with exclusive positioning and may feel perpetual.
-
-### Header/navigation/search
-
-**Strengths:** keyboard-labeled icon controls, skip link, bilingual switch, account/orders/tracking access, structured mega navigation.
-**Issues:** high action density; several concepts compete above the fold; desktop mega-menu copy is verbose; header contains a raw `<img>` flagged by Next lint; mobile cognitive load should be validated in moderated testing.
-
-### Shop/catalog
-
-**Strengths:** server-loaded catalog, search, filters, sorting, tags, variants, prices, stock-aware cards.
-**Issues:** metadata/canonical is wrong; filters lack clean shareable/indexable category routes; server query caps at 100 without pagination strategy; no visible result rationale or filter summary was verified; discount-field anomalies need normalization.
-
-### Product detail
-
-**Strengths:** size variants, scent notes, concentration, price comparison, related products, stock and purchase controls.
-**Issues:** no unique metadata; schema can invent ratings/availability/shipping; product provenance is asserted rather than demonstrated; verified review volume is minimal; returns eligibility and delivery estimate should be contextual to selected variant/destination.
-
-### Brand and note pages
-
-**Strengths:** useful education and internal discovery.
-**Issues:** brand page labels every brand “Authorized Stockist” without a documented condition; no unique metadata; brand imagery is incomplete (six of 14 brands lack hero images); origin/heritage copy needs editorial sourcing.
-
-### Cart and checkout
-
-**Strengths:** server totals, promotion evaluation, inventory reservation, idempotency, Stripe hosted checkout, COD, and error states.
-**Issues:** no frontend E2E evidence; payment badges/content mention Tabby/Tamara although current payment service exposes card wallets/COD only; delivery and returns statements need precise terms; checkout should show a final line-by-line server quote before redirect.
-
-### Account, orders, tracking, returns
-
-**Strengths:** password auth, order history, guest lookup, tracking timeline, cancellation/return workflows, masked responses.
-**Issues:** order lookup uses reusable identifiers rather than OTP; user trust would improve with clear lookup privacy text; returns policy is dispersed rather than a dedicated decision page; admin/browser storage risks affect back-office privacy.
-
-### About and Contact
-
-**Strengths:** revised pages are cleaner, responsive, bilingual, more scannable, and use restrained reveal animation with reduced-motion support. Contact topics and order-reference behavior are task-oriented.
-**Issues:** business legal name, registration, verifiable address, response SLA, and operational hours are not established. Contact details must be confirmed as real.
-
-### Footer and legal trust
-
-**Critical gap:** no direct privacy, terms, cookie, or dedicated returns/refund policy links. `/privacy` and `/terms` redirect to missing guide fragments. This is both a conversion and legal-readiness blocker.
-
-### Admin UX
-
-**Strengths:** broad product/variant/SKU, brand, note, order, returns, review, content, promotion, loyalty, settings, and audit capabilities.
-**Issues:** `App.tsx` is 7,448 lines; the production JS bundle is 1,026.77 kB minified; state and PII are cached in localStorage; polling occurs every 4.5 seconds; complex roles are not reflected in proxy permissions; operational mistakes are harder to prevent in a monolith.
-
-## Accessibility findings
-
-| ID | Priority | Finding | Evidence / impact | Acceptance criteria |
-|---|---|---|---|---|
-| UX-001 | P1 | Interactive buttons nested in a link | `product-card.tsx:326-405`; invalid interaction model for keyboard/screen readers. | Card link and action buttons are siblings; all actions work with keyboard and do not navigate unexpectedly. |
-| UX-002 | P2 | Hover-only carousel arrows | Controls use `opacity-0 group-hover:opacity-100`; keyboard visibility requires explicit focus styles/state. | Arrows appear on focus-within and have visible focus. |
-| UX-003 | P2 | Automated accessibility suite absent | No axe/Playwright tests found. | WCAG 2.2 AA test suite covers homepage, shop, PDP, cart, checkout, account, contact, Arabic RTL. |
-| UX-004 | P2 | Claims and status text may overwhelm screen-reader link names | Live product link names include wishlist, carousel, all image alts, product and price. | Product link has a concise name; controls have independent names. |
-| UX-005 | P3 | Color/contrast not independently measured | Visual review only. | Automated contrast plus manual dark/light/RTL review passes. |
-
-Positive accessibility evidence includes a skip link, semantic headings, labeled navigation, `lang`/`dir`, 44px carousel targets, form labels/status regions, and reduced-motion handling on editorial pages.
-
-## Top 10 conversion improvements
-
-1. Publish a verified trust/legal center linked globally.
-2. Replace unsupported claims with evidence: supplier provenance, return terms, delivery service, and business identity.
-3. Correct product slugs and metadata before paid acquisition.
-4. Separate product-card links and action buttons.
-5. Show exact delivery estimate and return eligibility near the selected variant.
-6. Display only genuine verified reviews and explain verification.
-7. Align payment messaging to methods actually available at checkout.
-8. Simplify the header’s top-level actions, especially on mobile.
-9. Add clear gift services and discovery voucher terms.
-10. Add end-to-end tests and session replay/analytics only after compliant consent.
-
-## Animation guidance
-
-- Keep reveal motion under 500ms, transform/opacity only, and never delay content availability.
-- Respect `prefers-reduced-motion` everywhere, not only About/Contact.
-- Use motion to explain state changes: cart confirmation, filter application, payment transition, tracking progress.
-- Avoid continuous decorative movement in luxury product browsing.
-- Measure INP and CLS before expanding animation.
-
-## Required validation
-
-- Desktop: 1440×900 and 1280×800.
-- Tablet: 768×1024.
-- Mobile: 390×844 and 360×800.
-- English and Arabic RTL.
-- Keyboard-only and screen-reader smoke tests.
-- 200% zoom/reflow.
-- Dark/light themes.
-- Empty, loading, error, out-of-stock, invalid coupon, failed payment, and expired session states.
-- Moderated tests with UAE fragrance shoppers for trust comprehension and discovery-to-PDP flow.
+- Prisma migration ledger in Neon is synchronized (`6 migrations found in prisma/migrations`, `Database schema is up to date!`).
+- Design configuration state uses append-only `BusinessEvent` audit records (`STOREFRONT_DESIGN_DRAFT`, `STOREFRONT_DESIGN_PUBLISHED`) and `AuditLog` attribution so Draft edits never affect the live Storefront until explicitly published, and prior published snapshots support instant one-click rollback.

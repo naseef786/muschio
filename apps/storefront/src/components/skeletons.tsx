@@ -25,7 +25,7 @@ export function Skeleton({
  * 1:1 Product Card Skeleton matching Level Shoes luxury card hierarchy
  */
 export function ProductCardSkeleton({
-  aspectRatio = "3/4",
+  aspectRatio = "4/5",
 }: {
   aspectRatio?: "3/4" | "square" | "4/5";
 }) {

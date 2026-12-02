@@ -32,6 +32,7 @@ import { useCompare } from "../context/compare-context";
 import { useAuth } from "../context/auth-context";
 import { PriceDisplay } from "@muschio/ui";
 import { ThemeToggle } from "./theme-toggle";
+import { CustomerNotificationBell } from "./customer-notifications";
 import { repairMojibake } from "../lib/customer-copy";
 
 function SearchDialog({
@@ -504,6 +505,9 @@ export function Header({
                 </span>
               )}
             </Link>
+
+            {/* Real-Time Customer Notification Bell */}
+            <CustomerNotificationBell isAr={ar} />
 
             {/* Private Client Suite & Loyalty */}
             <Link
@@ -1394,8 +1398,8 @@ export function Header({
                 </div>
                 <p className="text-[11px] text-luxury-muted leading-relaxed">
                   {c(
-                    "Free return up to 7 days & Certificate of Authenticity included.",
-                    "إرجاع مجاني حتى 7 أيام مع شهادة الأصالة الرسمية المعتمدة.",
+                    "Return requests are reviewed by our support team after delivery.",
+                    "يراجع فريق الدعم طلبات الإرجاع بعد التوصيل.",
                   )}
                 </p>
                 <div className="space-y-2 pt-1">

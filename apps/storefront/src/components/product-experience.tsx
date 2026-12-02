@@ -3,12 +3,13 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { muschioApi } from "../lib/api";
 import { subscribeCatalogUpdates } from "../lib/catalog-updates";
-import Image from "next/image";
 import { Link } from "../navigation";
 import { Heart, Share2, ChevronDown, Check, ShieldCheck, Truck, RotateCcw, ShoppingBag, ArrowLeftRight, Star } from "lucide-react";
 import { PriceDisplay, formatCurrency } from "@muschio/ui";
 import { CollectionSlider } from "./collection-slider";
+import { ProductImageGallery } from "./ProductImageGallery";
 import { ProductReviews } from "./product-reviews";
+import { useStorefrontDesign } from "../context/storefront-design-context";
 import { useWishlist } from "../context/wishlist-context";
 import { useCart } from "../context/cart-context";
 import { useCompare } from "../context/compare-context";
@@ -200,15 +201,14 @@ export function ProductExperience({
       setSelectedVariantId(initialVariant?.id);
     }
   }, [commercialVariants, initialVariant, selectedVariantId]);
-  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const { isInWishlist, toggleWishlist } = useWishlist();
   const isWishlisted = isInWishlist(product.slug);
   const [copiedLink, setCopiedLink] = useState(false);
-  const { addItem, setCartDrawerOpen, itemCount } = useCart();
+  const { addItem, setCartDrawerOpen, itemCount, freeShippingThreshold } = useCart();
   const [isAdding, setIsAdding] = useState(false);
   const [addedSuccess, setAddedSuccess] = useState(false);
 
-  // Accordion open states (Level Shoes luxury standard: Description open by default)
+  // Accordion open states (Description open by default)
   const [openAccordion, setOpenAccordion] = useState<string | null>("description");
 
   const toggleAccordion = (id: string) => {
@@ -219,35 +219,9 @@ export function ProductExperience({
     product.variants.find((v) => v.id === selectedVariantId) || commercialVariants[0] || product.variants[0];
   const selectedPricing = getVariantPricing(selectedVariant);
 
+  const designConfig = useStorefrontDesign();
   const images = product.images.length > 0 ? product.images : ["/product-placeholder.svg"];
-  const currentImage: string = images[selectedImageIndex] || images[0] || "/product-placeholder.svg";
-
-  const touchStartXRef = React.useRef<number | null>(null);
-  const touchStartYRef = React.useRef<number | null>(null);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    const touch = e.touches[0];
-    if (!touch) return;
-    touchStartXRef.current = touch.clientX;
-    touchStartYRef.current = touch.clientY;
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    const touch = e.changedTouches[0];
-    if (!touch || touchStartXRef.current === null || touchStartYRef.current === null) return;
-    const diffX = touch.clientX - touchStartXRef.current;
-    const diffY = touch.clientY - touchStartYRef.current;
-    touchStartXRef.current = null;
-    touchStartYRef.current = null;
-
-    if (Math.abs(diffX) > 35 && Math.abs(diffX) > Math.abs(diffY) && images.length > 1) {
-      if (diffX < 0) {
-        setSelectedImageIndex((prev) => (prev + 1) % images.length);
-      } else {
-        setSelectedImageIndex((prev) => (prev - 1 + images.length) % images.length);
-      }
-    }
-  };
+  const currentImage: string = images[0] || "/product-placeholder.svg";
 
   const handleToggleWishlist = () => {
     toggleWishlist({
@@ -380,58 +354,35 @@ export function ProductExperience({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 pb-16 border-b border-neutral-100 dark:border-neutral-800/80">
         {/* Left Column: Gallery (7 Cols Desktop) */}
         <div className="lg:col-span-7">
-          <div className="lg:sticky lg:top-24 space-y-4">
-            {/* Primary Main Image Canvas (4:5 Ratio, Full Bleed Luxury Canvas, Zero Padding) */}
-            <div
-              className="relative aspect-[4/5] w-full bg-[#F8F8F8] dark:bg-neutral-900/60 border border-neutral-100 dark:border-neutral-800 overflow-hidden rounded-sm"
-
-            >
-              <div
-                dir="ltr"
-                onTouchStart={handleTouchStart}
-                onTouchEnd={handleTouchEnd}
-                className="flex h-full w-full transition-transform duration-300 ease-out motion-reduce:transition-none"
-                style={{ transform: `translateX(-${(selectedImageIndex % images.length) * 100}%)` }}
-              >
-                {images.map((src, index) => (
-                  <div key={`${src}-${index}`} className="relative h-full w-full shrink-0" aria-hidden={index !== selectedImageIndex % images.length}>
-                    <Image
-                      src={src}
-                      alt={index === selectedImageIndex % images.length ? c(product.nameEn, product.nameAr) : ""}
-                      fill
-                      priority={index === 0}
-                      draggable={false}
-                      sizes="(max-width: 1024px) 100vw, 55vw"
-                      className="object-cover object-center"
-                    />
-                  </div>
-                ))}
-              </div>
-
-              {/* Floating Luxury Action Dock (Circular Wishlist, Compare & Share) */}
-              <div className="absolute top-4 end-4 z-20 flex flex-col items-center gap-1.5 p-1.5 rounded-full bg-white/95 dark:bg-neutral-800/95 backdrop-blur-md border border-neutral-100 dark:border-neutral-700/60 shadow-sm">
+          <ProductImageGallery
+            images={images}
+            alt={c(product.nameEn, product.nameAr)}
+            locale={locale}
+            config={designConfig.productGallery}
+            overlayActions={
+              <div className="absolute top-3.5 end-3.5 z-20 flex flex-col items-center gap-1.5 p-1.5 rounded-full bg-white/95 dark:bg-neutral-800/95 backdrop-blur-md border border-neutral-100 dark:border-neutral-700/60 shadow-sm">
                 {/* Wishlist Action */}
                 <button
                   type="button"
                   onClick={handleToggleWishlist}
                   title={
                     isWishlisted
-                      ? c("Remove from Private Vault", "إزالة من المفضلة")
-                      : c("Save to Private Vault", "إضافة إلى المفضلة")
+                      ? c("Remove from Wishlist", "إزالة من المفضلة")
+                      : c("Add to Wishlist", "إضافة إلى المفضلة")
                   }
                   aria-label={
                     isWishlisted
-                      ? c("Remove from Private Vault", "إزالة من المفضلة")
-                      : c("Save to Private Vault", "إضافة إلى المفضلة")
+                      ? c("Remove from Wishlist", "إزالة من المفضلة")
+                      : c("Add to Wishlist", "إضافة إلى المفضلة")
                   }
-                  className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-all duration-200 active:scale-90 ${
+                  className={`w-10 h-10 min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition-all duration-200 active:scale-90 ${
                     isWishlisted
                       ? "text-accent bg-accent/10"
                       : "text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
                   }`}
                 >
                   <Heart
-                    size={17}
+                    size={16}
                     className={`transition-all duration-300 ${
                       isWishlisted
                         ? "fill-accent text-accent scale-110"
@@ -440,8 +391,7 @@ export function ProductExperience({
                   />
                 </button>
 
-                {/* Micro Divider */}
-                <div className="w-4 h-[1px] bg-neutral-200/60 dark:bg-neutral-700/60 my-0.5" />
+                <div className="w-4 h-[1px] bg-neutral-200/60 dark:bg-neutral-700/60" />
 
                 {/* Compare Action */}
                 <button
@@ -457,22 +407,21 @@ export function ProductExperience({
                       ? c("Remove from Comparison", "إزالة من المقارنة")
                       : c("Compare Fragrance", "مقارنة هذا العطر")
                   }
-                  className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-all duration-200 active:scale-90 ${
+                  className={`w-10 h-10 min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition-all duration-200 active:scale-90 ${
                     isCompared
                       ? "text-accent bg-accent/15"
                       : "text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
                   }`}
                 >
                   <ArrowLeftRight
-                    size={16}
+                    size={15}
                     className={`transition-all duration-300 ${
                       isCompared ? "text-accent scale-110" : "hover:scale-110"
                     }`}
                   />
                 </button>
 
-                {/* Micro Divider */}
-                <div className="w-4 h-[1px] bg-neutral-200/60 dark:bg-neutral-700/60 my-0.5" />
+                <div className="w-4 h-[1px] bg-neutral-200/60 dark:bg-neutral-700/60" />
 
                 {/* Share Action */}
                 <button
@@ -480,44 +429,17 @@ export function ProductExperience({
                   onClick={handleShare}
                   title={copiedLink ? c("Link Copied!", "تم نسخ الرابط!") : c("Share Fragrance", "مشاركة العطر")}
                   aria-label={copiedLink ? c("Link Copied!", "تم نسخ الرابط!") : c("Share Fragrance", "مشاركة العطر")}
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-white active:scale-90 transition-all duration-200"
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-white active:scale-90 transition-all duration-200"
                 >
                   {copiedLink ? (
-                    <Check size={16} className="text-emerald-500 animate-in fade-in" />
+                    <Check size={15} className="text-emerald-500" />
                   ) : (
-                    <Share2 size={16} className="transition-transform hover:scale-110" />
+                    <Share2 size={15} className="transition-transform hover:scale-110" />
                   )}
                 </button>
               </div>
-            </div>
-
-            {/* Thumbnail Row (Desktop & Tablet) */}
-            {images.length > 1 && (
-              <div className="flex gap-3 overflow-x-auto pb-2">
-                {images.map((src, idx) => (
-                  <button
-                    key={src + idx}
-                    type="button"
-                    onClick={() => setSelectedImageIndex(idx)}
-                    aria-label={`View image ${idx + 1}`}
-                    className={`relative w-20 h-24 aspect-[4/5] bg-[#F8F8F8] dark:bg-neutral-900/60 border rounded-sm transition-all flex-shrink-0 overflow-hidden ${
-                      selectedImageIndex === idx
-                        ? "border-neutral-900 dark:border-white ring-1 ring-neutral-900 dark:ring-white"
-                        : "border-neutral-100 dark:border-neutral-800 opacity-75 hover:opacity-100"
-                    }`}
-                  >
-                    <Image
-                      src={src}
-                      alt={`View ${idx + 1}`}
-                      fill
-                      sizes="80px"
-                      className="object-cover object-center"
-                    />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+            }
+          />
         </div>
 
         {/* Right Column: Product Info & Commerce (5 Cols Desktop) */}
@@ -814,16 +736,9 @@ export function ProductExperience({
                   </span>
                 </button>
               </div>
-
-              <Link
-                href="/delivery"
-                className="py-3 px-4 flex items-center justify-center gap-2 text-xs font-sans uppercase tracking-[0.12em] font-medium border border-neutral-100 dark:border-neutral-800 bg-[#F9F9FB] dark:bg-neutral-900/40 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-all rounded-sm text-center"
-              >
-                {c("White-Glove Delivery Details", "تفاصيل التوصيل الفاخر")}
-              </Link>
             </div>
 
-            {/* Service Badges (Authentic, GCC Delivery, Free 7-Day Returns) */}
+            {/* Service badges */}
             <div className="grid grid-cols-3 gap-1.5 sm:gap-3 pt-6 border-t border-neutral-100 dark:border-neutral-800 text-center font-sans">
               <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2">
                 <ShieldCheck size={18} className="text-neutral-900 dark:text-neutral-100" />
@@ -846,10 +761,10 @@ export function ProductExperience({
               <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2">
                 <RotateCcw size={18} className="text-neutral-900 dark:text-neutral-100" />
                 <span className="text-[10px] sm:text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight">
-                  {c("Free 7-Day Return", "إرجاع ٧ أيام")}
+                  {c("Return Support", "دعم الإرجاع")}
                 </span>
                 <span className="text-[9px] sm:text-[10px] text-neutral-400 leading-tight">
-                  {c("Doorstep Pickup", "استلام من الباب")}
+                  {c("Request Review", "مراجعة الطلب")}
                 </span>
               </div>
             </div>
@@ -880,24 +795,31 @@ export function ProductExperience({
               </div>
 
               {/* Accordion 2: Olfactory Notes & Architecture */}
-              {topNotes.length + heartNotes.length + baseNotes.length > 0 && (
-                <div className="pdp-accordion-item">
-                  <button
-                    type="button"
-                    onClick={() => toggleAccordion("olfactory")}
-                    className="pdp-accordion-header"
-                    aria-expanded={openAccordion === "olfactory"}
-                  >
-                    <span>{c("Olfactory Notes & Architecture", "الهندسة العطرية والنغمات")}</span>
-                    <ChevronDown
-                      size={16}
-                      className={`transition-transform duration-200 ${
-                        openAccordion === "olfactory" ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                  {openAccordion === "olfactory" && (
-                    <div className="pdp-accordion-content space-y-3 font-sans">
+              <div className="pdp-accordion-item">
+                <button
+                  type="button"
+                  onClick={() => toggleAccordion("olfactory")}
+                  className="pdp-accordion-header"
+                  aria-expanded={openAccordion === "olfactory"}
+                >
+                  <span>{c("Olfactory Notes & Architecture", "الهندسة العطرية والنغمات")}</span>
+                  <ChevronDown
+                    size={16}
+                    className={`transition-transform duration-200 ${
+                      openAccordion === "olfactory" ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                {openAccordion === "olfactory" && (
+                  <div className="pdp-accordion-content space-y-3 font-sans">
+                    {topNotes.length + heartNotes.length + baseNotes.length === 0 && (
+                      <p className="text-xs text-neutral-500">
+                        {c(
+                          `Concentration: ${product.concentration.replaceAll("_", " ")}`,
+                          `التركيز العطري: ${product.concentration.replaceAll("_", " ")}`,
+                        )}
+                      </p>
+                    )}
                       {/* Scent Profiles Badges */}
                       {product.scentProfiles && product.scentProfiles.length > 0 && (
                         <div className="p-3 bg-[#F9F9FB] dark:bg-neutral-900/40 border border-neutral-100 dark:border-neutral-800/80 rounded-sm flex items-center justify-between flex-wrap gap-2">
@@ -1018,100 +940,8 @@ export function ProductExperience({
                     </div>
                   )}
                 </div>
-              )}
 
-              {/* Accordion 2: Maison Heritage & Perfumer */}
-              <div className="pdp-accordion-item">
-                <button
-                  type="button"
-                  onClick={() => toggleAccordion("maison")}
-                  className="pdp-accordion-header"
-                  aria-expanded={openAccordion === "maison"}
-                >
-                  <span>{c("Maison & Perfumer Details", "دار العطور والأنف العطري")}</span>
-                  <ChevronDown
-                    size={16}
-                    className={`transition-transform duration-200 ${
-                      openAccordion === "maison" ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-                {openAccordion === "maison" && (
-                  <div className="pdp-accordion-content space-y-3 font-sans">
-                    <div className="grid grid-cols-2 gap-4 text-xs">
-                      <div>
-                        <span className="text-neutral-400 block">{c("Fragrance House", "دار العطور")}</span>
-                        <span className="font-medium text-neutral-900 dark:text-neutral-100">{product.brand.name}</span>
-                      </div>
-                      {product.origin && (
-                        <div>
-                          <span className="text-neutral-400 block">{c("Country of Origin", "بلد المنشأ")}</span>
-                          <span className="font-medium text-neutral-900 dark:text-neutral-100">{product.origin}</span>
-                        </div>
-                      )}
-                      {product.perfumer && (
-                        <div>
-                          <span className="text-neutral-400 block">{c("Master Perfumer", "الأنف العطري")}</span>
-                          <span className="font-medium text-neutral-900 dark:text-neutral-100">{product.perfumer}</span>
-                        </div>
-                      )}
-                      {product.longevity && (
-                        <div>
-                          <span className="text-neutral-400 block">{c("Longevity", "الثبات")}</span>
-                          <span className="font-medium text-neutral-900 dark:text-neutral-100">{product.longevity}</span>
-                        </div>
-                      )}
-                      {product.sillage && (
-                        <div>
-                          <span className="text-neutral-400 block">{c("Sillage", "الفوحان")}</span>
-                          <span className="font-medium text-neutral-900 dark:text-neutral-100">{product.sillage}</span>
-                        </div>
-                      )}
-                    </div>
-                    {product.perfumerBio && (
-                      <p className="text-xs text-neutral-500 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-                        {product.perfumerBio}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Accordion 3: Scent Care & Gulf Climate Rituals */}
-              <div className="pdp-accordion-item">
-                <button
-                  type="button"
-                  onClick={() => toggleAccordion("ritual")}
-                  className="pdp-accordion-header"
-                  aria-expanded={openAccordion === "ritual"}
-                >
-                  <span>{c("Rituals & Warm-Climate Wear", "طقوس الاستخدام والأجواء الدافئة")}</span>
-                  <ChevronDown
-                    size={16}
-                    className={`transition-transform duration-200 ${
-                      openAccordion === "ritual" ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-                {openAccordion === "ritual" && (
-                  <div className="pdp-accordion-content text-xs space-y-2 font-sans">
-                    <p>
-                      {c(
-                        "Extrait de Parfum concentrations are uniquely resilient in warm UAE weather and air-conditioned interiors. Apply directly to pulse points (wrist, collarbones, nape of neck).",
-                        "تتميز تراكيز إكستري دي بارفان بثبات استثنائي في أجواء الإمارات والبيئات المكيفة. يُنصح برشها مباشرة على نقاط النبض.",
-                      )}
-                    </p>
-                    <p>
-                      {c(
-                        "For traditional layering rituals, mist over an authentic Cambodian or Hindi oud base to create an opulent royal sillage.",
-                        "لمزج العطور التقليدي، يمكن رش العطر فوق دهن العود الكمبودي أو الهندي لإضفاء بصمة عطرية مهيبة وفريدة.",
-                      )}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* Accordion 4: Complimentary Delivery & Returns */}
+              {/* Accordion 3: Complimentary Delivery & Returns */}
               <div className="pdp-accordion-item">
                 <button
                   type="button"
@@ -1119,7 +949,7 @@ export function ProductExperience({
                   className="pdp-accordion-header"
                   aria-expanded={openAccordion === "shipping"}
                 >
-                  <span>{c("Complimentary Delivery & Returns", "التوصيل والإرجاع المجاني")}</span>
+                  <span>{c("Complimentary Delivery & Returns", "التوصيل والإرجاع")}</span>
                   <ChevronDown
                     size={16}
                     className={`transition-transform duration-200 ${
@@ -1131,14 +961,14 @@ export function ProductExperience({
                   <div className="pdp-accordion-content text-xs space-y-2 font-sans">
                     <p>
                       {c(
-                        "• Express courier dispatch across the United Arab Emirates (1–2 business days). Complimentary on all orders above AED 500.",
-                        "• شحن سريع داخل الإمارات (١-٢ يوم عمل). مجاني لجميع الطلبات فوق ٥٠٠ د.إ.",
+                        `• Standard UAE express delivery rates and estimated transit windows are calculated live at checkout${freeShippingThreshold > 0 ? ` (complimentary threshold: AED ${freeShippingThreshold})` : ""}.`,
+                        `• يتم احتساب رسوم التوصيل ومواعيد الوصول المتوقعة داخل الإمارات مباشرة عند إتمام الطلب${freeShippingThreshold > 0 ? ` (الحد المجاني: ${freeShippingThreshold} د.إ)` : ""}.`,
                       )}
                     </p>
                     <p>
                       {c(
-                        "• Free returns within 7 days on unopened, factory-sealed bottles. Complimentary door-to-door courier collection arranged upon request.",
-                        "• إرجاع مجاني خلال ٧ أيام للزجاجات المغلفة وغير المفتوحة. نوفر خدمة استلام مجانية من باب منزلك عند الطلب.",
+                        "• Return requests are reviewed under our current return policy via your order tracking page.",
+                        "• تتم مراجعة طلبات الإرجاع وفق سياسة الإرجاع الحالية من خلال صفحة تتبع الطلب.",
                       )}
                     </p>
                   </div>

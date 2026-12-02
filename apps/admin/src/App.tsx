@@ -80,8 +80,15 @@ import { OrderDetailModal } from "./components/OrderDetailModal";
 import { MarketingPromotionsTab } from "./components/MarketingPromotionsTab";
 import { BannerModal, BannerFormState } from "./components/BannerModal";
 import { SupportInboxTab } from "./components/SupportInboxTab";
+import { NotificationsOutboxTab } from "./components/NotificationsOutboxTab";
 import { ReturnsWorkflowTab, AdminReturnRow } from "./components/ReturnsWorkflowTab";
-import { ScentProfile } from "@muschio/types";
+import { StorefrontDesignStudio } from "./components/StorefrontDesignStudio";
+import { AdminPaymentSettings } from "./components/AdminPaymentSettings";
+import {
+  DEFAULT_STOREFRONT_DESIGN_CONFIG,
+  ScentProfile,
+  StorefrontDesignConfig,
+} from "@muschio/types";
 
 const CustomerManager = lazy(() => import("./components/CustomerManager").then((module) => ({ default: module.CustomerManager })));
 
@@ -103,6 +110,7 @@ type AdminTab =
   | "orders"
   | "customers"
   | "support"
+  | "notifications"
   | "enquiries"
   | "banners"
   | "settings"
@@ -123,6 +131,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   orders: "Orders & Real-Time Tracking",
   customers: "Customer Management",
   support: "Human Support Chat",
+  notifications: "Transactional Email Delivery",
   enquiries: "VIP Enquiries & Concierge",
   reviews: "Reviews",
   marketing: "Promotions & Loyalty",
@@ -147,6 +156,7 @@ const TAB_SUBTITLES: Record<AdminTab, string> = {
   orders: "Live customer orders, real-time cancellations, and dispatch workflow",
   customers: "Customer accounts, guest purchases, order history, and preferences",
   support: "Live two-way human customer support inbox, order context, and availability",
+  notifications: "Durable email outbox, delivery confirmation webhooks, and safe retries",
   enquiries: "Live concierge consultations, bespoke inquiries, and VIP messages",
   reviews: "Moderate customer product ratings and reviews",
   marketing: "Automatic promotions, coupons, VIP discovery vouchers, gift cards, and rewards",
@@ -657,6 +667,9 @@ export function App() {
   const [collectionSearch, setCollectionSearch] = useState("");
   const [showCollectionModal, setShowCollectionModal] = useState(false);
   const [collectionToEdit, setCollectionToEdit] = useState<CollectionItem | null>(null);
+  const [designConfigState, setDesignConfigState] = useState<StorefrontDesignConfig>(
+    DEFAULT_STOREFRONT_DESIGN_CONFIG,
+  );
 
   // 2. BRANDS & PRESTIGE MAISONS (PRO SEO)
   const [brands, setBrands] = usePersistentState<BrandItem[]>("brands", []);
@@ -1098,6 +1111,24 @@ export function App() {
     }, 6000);
   };
 
+  const mapAdminOrderRow = useCallback((o: any): any => ({
+    ...o,
+    id: o.id,
+    number: o.orderNumber,
+    orderNumber: o.orderNumber,
+    customer: o.shippingAddress?.fullName || o.customer?.firstName || o.guestEmail || "Client",
+    amount: `${Number(o.totalAmount).toLocaleString()} ${o.currency || "AED"}`,
+    method: o.payments?.[0]?.provider || "CARD",
+    status: o.status,
+    market: o.marketId || o.shippingAddress?.country || o.shippingAddress?.countryCode || "AE",
+    date: new Date(o.createdAt).toLocaleDateString("en-GB", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  }), []);
+
   // Load initial orders and enquiries from live database
   useEffect(() => {
     if (!authSession?.token) return;
@@ -1107,12 +1138,13 @@ export function App() {
       try {
         const token = authSession.token;
         const authHeaders: Record<string, string> = { Authorization: `Bearer ${token}` };
-        const [ordersRes, enquiriesRes, bannersRes, sectionsRes, settingsRes, reviewsRes, returnsRes, auditRes, supportRes] = await Promise.all([
+        const [ordersRes, enquiriesRes, bannersRes, sectionsRes, settingsRes, designRes, reviewsRes, returnsRes, auditRes, supportRes] = await Promise.all([
           fetch("/api/v1/admin/orders", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/enquiries", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/banners", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/sections", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/settings", { headers: authHeaders }).catch(() => null),
+          fetch("/api/v1/design-config", { cache: "no-store" }).catch(() => null),
           fetch("/api/v1/admin/reviews", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/returns", { headers: authHeaders }).catch(() => null),
           fetch("/api/v1/admin/audit-logs", { headers: authHeaders }).catch(() => null),
@@ -1122,25 +1154,7 @@ export function App() {
         if (ordersRes && ordersRes.ok) {
           const json = await ordersRes.json();
           if (json.success && Array.isArray(json.data) && active) {
-            setOrders(
-              json.data.map((o: any) => ({
-                ...o,
-                id: o.id,
-                number: o.orderNumber,
-                orderNumber: o.orderNumber,
-                customer: o.shippingAddress?.fullName || o.customer?.firstName || o.guestEmail || "Client",
-                amount: `${Number(o.totalAmount).toLocaleString()} ${o.currency || "AED"}`,
-                method: o.payments?.[0]?.provider || "CARD",
-                status: o.status,
-                market: o.marketId || o.shippingAddress?.country || o.shippingAddress?.countryCode || "AE",
-                date: new Date(o.createdAt).toLocaleDateString("en-GB", {
-                  month: "short",
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }),
-              }))
-            );
+            setOrders(json.data.map(mapAdminOrderRow));
             setOrdersLoadState("ready");
           } else if (active) {
             setOrdersLoadState("error");
@@ -1185,6 +1199,13 @@ export function App() {
           const json = await settingsRes.json();
           if (json.success && json.data && active) {
             setStoreSettings(json.data);
+          }
+        }
+
+        if (designRes && designRes.ok) {
+          const json = await designRes.json();
+          if (json.success && json.data && active) {
+            setDesignConfigState(json.data);
           }
         }
 
@@ -1255,7 +1276,8 @@ export function App() {
     };
   }, [authSession?.token]);
 
-  // Real-time live poller (polls every 4.5 seconds with visibility checks & network backoff)
+  // Foreground-only order updates. A 15-second cadence keeps operations current
+  // without running the previous high-frequency global poll on every admin tab.
   useEffect(() => {
     if (!isLiveActive || !authSession?.token) return;
 
@@ -1362,24 +1384,10 @@ export function App() {
 
         if (Array.isArray(newOrders) && newOrders.length > 0) {
           setOrders((prev) => {
-            const map = new Map(prev.map((o) => [o.id, o]));
-            newOrders.forEach((o: any) => {
-              map.set(o.id, {
-                id: o.id,
-                number: o.orderNumber,
-                orderNumber: o.orderNumber,
-                customer: o.shippingAddress?.fullName || o.customer?.firstName || o.guestEmail || "Client",
-                amount: `${Number(o.totalAmount).toLocaleString()} ${o.currency || "AED"}`,
-                method: o.payments?.[0]?.provider || "CARD",
-                status: o.status,
-                market: o.marketId || o.shippingAddress?.countryCode || "AE",
-                date: new Date(o.createdAt).toLocaleDateString("en-GB", {
-                  month: "short",
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }),
-              });
+            const map = new Map<string, any>();
+            newOrders.forEach((o: any) => map.set(o.id, mapAdminOrderRow(o)));
+            prev.forEach((o) => {
+              if (!map.has(o.id)) map.set(o.id, o);
             });
             return Array.from(map.values());
           });
@@ -1391,13 +1399,7 @@ export function App() {
       }
     };
 
-    const timer = setInterval(() => {
-      // If we experienced consecutive failures, back off to 15 seconds
-      if (pollerFailuresRef.current > 3 && Date.now() % 15000 > 4500) {
-        return;
-      }
-      void executePoll();
-    }, 4500);
+    const timer = setInterval(() => void executePoll(), 15000);
 
     const handleVisibilityOrOnline = () => {
       if (document.visibilityState === "visible") {
@@ -1476,6 +1478,27 @@ export function App() {
       }
     }
   }, [authSession?.token, mapReturnRow, setReturns]);
+
+  const refreshOrdersList = useCallback(async () => {
+    if (!authSession?.token) return;
+    const res = await fetch("/api/v1/admin/orders", {
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${authSession.token}` },
+    }).catch(() => null);
+    if (res && res.ok) {
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        setOrders(json.data.map(mapAdminOrderRow));
+        setOrdersLoadState("ready");
+      }
+    }
+  }, [authSession?.token, mapAdminOrderRow, setOrders]);
+
+  useEffect(() => {
+    if (activeTab === "orders" && authSession?.token) {
+      void refreshOrdersList();
+    }
+  }, [activeTab, authSession?.token, refreshOrdersList]);
 
   useEffect(() => {
     if (activeTab === "returns" && authSession?.token) {
@@ -3626,6 +3649,7 @@ export function App() {
               { id: "purchasing", label: "Purchasing", icon: FileText },
               { id: "returns", label: "Returns", icon: RotateCcw, count: returns.length },
               { id: "support", label: "Support Chat", icon: MessageCircle, count: supportUnreadCount > 0 ? supportUnreadCount : undefined },
+              { id: "notifications", label: "Email Delivery", icon: Mail },
               { id: "enquiries", label: "Messages & Inquiries", icon: MessageSquare, count: enquiries.filter(e => e.status === "NEW").length || undefined },
               { id: "reviews", label: "Reviews", icon: Star, count: pendingReviewsCount > 0 ? pendingReviewsCount : undefined },
               { id: "marketing", label: "Promotions & Rewards", icon: Gift },
@@ -6657,7 +6681,13 @@ export function App() {
           />
         )}
 
-        {/* 3. NOTES */}
+        {/* 2d. TRANSACTIONAL EMAIL OUTBOX & DELIVERY AUDIT */}
+        {activeTab === "notifications" && authSession?.token && (
+          <NotificationsOutboxTab
+            token={authSession.token}
+            onToast={(type, title, message) => addToast(type, title, message)}
+          />
+        )}
         {activeTab === "notes" && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -7739,6 +7769,26 @@ export function App() {
 
         {/* 11. SOCIAL MEDIA & STOREFRONT SETTINGS TAB */}
         {activeTab === "settings" && (
+          <div className="space-y-10 max-w-6xl">
+            <StorefrontDesignStudio
+              authHeaders={{
+                ...(authSession?.token ? { Authorization: `Bearer ${authSession.token}` } : {}),
+              }}
+              onPublishedConfigChange={(cfg) => setDesignConfigState(cfg)}
+              onNotification={(msg, type) => {
+                addToast(
+                  type === "error" ? "system" : "order",
+                  type === "error" ? "Design Settings Alert" : "Storefront Design Synced",
+                  msg,
+                );
+              }}
+            />
+
+            <AdminPaymentSettings
+              token={authSession?.token}
+              onToast={(type, title, message) => addToast(type, title, message)}
+            />
+
           <form onSubmit={handleSaveSettings} className="space-y-8 max-w-4xl">
             {settingsFeedback && (
               <div className="p-4 bg-emerald-950/40 border border-emerald-500/40 text-emerald-300 text-xs rounded flex items-center gap-2">
@@ -8062,6 +8112,7 @@ export function App() {
               </button>
             </div>
           </form>
+          </div>
         )}
 
         {/* 11.5 MARKETING, PROMOTIONS & LOYALTY REWARDS */}
@@ -8160,7 +8211,18 @@ export function App() {
           setCollectionToEdit(null);
         }}
         collectionToEdit={collectionToEdit}
-        onSave={handleSaveCollection}
+        currentOverride={
+          collectionToEdit?.id ? designConfigState.collectionOverrides?.[collectionToEdit.id] || null : null
+        }
+        onSave={async (payload) => {
+          await handleSaveCollection(payload);
+          const refreshed = await fetch("/api/v1/design-config", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+          if (refreshed?.success && refreshed?.data) {
+            setDesignConfigState(refreshed.data);
+          }
+        }}
         allProducts={products}
       />
 

@@ -11,3 +11,5 @@ export * from "./market";
 export * from "./customer";
 export * from "./delivery";
 export * from "./storefront";
+export * from "./design";
+export * from "./payment-settings";

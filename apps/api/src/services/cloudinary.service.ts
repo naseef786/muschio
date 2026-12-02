@@ -19,6 +19,7 @@ export interface CloudinaryUploadResult {
   format: string;
   bytes: number;
   createdAt: string;
+  originalFilename?: string;
 }
 
 export interface CloudinaryAsset {
@@ -29,6 +30,7 @@ export interface CloudinaryAsset {
   format: string;
   bytes: number;
   createdAt: string;
+  originalFilename?: string;
 }
 
 const ARABIC_TRANSLIT: Record<string, string> = {
@@ -78,6 +80,15 @@ export class CloudinaryService {
     if (bounded) return bounded;
     const hash = crypto.createHash("sha1").update(rawName || "image").digest("hex").slice(0, 8);
     return `image-${hash}`;
+  }
+
+  private static sanitizeOriginalFilename(rawName: string): string {
+    return rawName
+      .normalize("NFC")
+      .replace(/[\u0000-\u001f\u007f]/g, "")
+      .replace(/[\\/]/g, "-")
+      .trim()
+      .slice(0, 255);
   }
 
   private static withUploadLock<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -131,6 +142,10 @@ export class CloudinaryService {
       if (publicId) {
         b.public_id = publicId;
         b.unique_filename = false;
+      }
+      if (options.fileName) {
+        const originalFilename = this.sanitizeOriginalFilename(options.fileName);
+        if (originalFilename) b.filename_override = originalFilename;
       }
       if (options.tags && options.tags.length > 0) {
         b.tags = options.tags.join(",");
@@ -191,6 +206,7 @@ export class CloudinaryService {
       format: data.format,
       bytes: data.bytes,
       createdAt: data.created_at,
+      originalFilename: data.original_filename || options.fileName,
     };
   }
 
@@ -252,6 +268,7 @@ export class CloudinaryService {
         format: asset.format,
         bytes: asset.bytes,
         createdAt: asset.created_at,
+        originalFilename: asset.original_filename,
       })),
       nextCursor: data.next_cursor,
     };

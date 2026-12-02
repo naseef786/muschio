@@ -108,8 +108,8 @@ export class ReturnsService {
   static async requestReturn(data: {
     orderId: string;
     customerId?: string | null;
-    email?: string;
-    phone?: string;
+    guestSessionId?: string | null;
+    ownershipVerifiedByAdmin?: boolean;
     reason: string;
     requestedAction?: ReturnAction;
     notes?: string;
@@ -147,20 +147,19 @@ export class ReturnsService {
         },
       });
       if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
-
-      // Ownership check
-      const reqEmail = String(data.email || "").trim().toLowerCase();
-      const reqPhone = String(data.phone || "").replace(/[^0-9]/g, "");
       const orderEmail = String(order.guestEmail || order.customer?.email || "").trim().toLowerCase();
-      const orderPhone = String(order.shippingAddress?.phone || order.customer?.phone || "").replace(/[^0-9]/g, "");
+
+      // Email and phone are identifiers, not proof of ownership. Guest returns are
+      // authorized only by the signed checkout session retained by its reservation.
       const isSignedInOwner = Boolean(data.customerId && order.customerId === data.customerId);
-      const isGuestOwner =
-        !order.customerId &&
-        Boolean(
-          (reqEmail && reqEmail === orderEmail) ||
-            (reqPhone.length >= 6 && (orderPhone.endsWith(reqPhone) || reqPhone.endsWith(orderPhone))),
-        );
-      if (!isSignedInOwner && !isGuestOwner) {
+      const guestReservation = data.guestSessionId
+        ? await tx.inventoryReservation.findFirst({
+            where: { orderId: order.id, sessionId: data.guestSessionId },
+            select: { id: true },
+          })
+        : null;
+      const isGuestOwner = Boolean(!order.customerId && guestReservation);
+      if (!data.ownershipVerifiedByAdmin && !isSignedInOwner && !isGuestOwner) {
         throw new ApiError(403, "FORBIDDEN", "Order ownership verification is required to request a return.");
       }
 
@@ -278,7 +277,7 @@ export class ReturnsService {
       });
 
       return created;
-    }, { maxWait: 10000, timeout: 25000 });
+    }, { maxWait: 15000, timeout: 45000 });
 
     return returnReq;
   }
@@ -344,7 +343,7 @@ export class ReturnsService {
         await tx.inventory.update({
           where: { variantId },
           data: { sealedQuantity: { increment: quantity } },
-        }).catch(() => null);
+        });
 
         if (warehouse) {
           await tx.stockLedger.create({
@@ -357,14 +356,14 @@ export class ReturnsService {
               referenceId: returnItem.returnRequestId,
               notes: `Pristine sealed return restocked: ${params.notes || ""}`,
             },
-          }).catch(() => null);
+          });
         }
       } else if (params.disposition === "ALLOCATE_TESTER") {
         await tx.$queryRaw`SELECT id FROM "Inventory" WHERE "variantId" = ${variantId} FOR UPDATE`;
         await tx.inventory.update({
           where: { variantId },
           data: { testerQuantity: { increment: quantity } },
-        }).catch(() => null);
+        });
 
         if (warehouse) {
           await tx.stockLedger.create({
@@ -377,7 +376,7 @@ export class ReturnsService {
               referenceId: returnItem.returnRequestId,
               notes: `Opened return reallocated to tester stock (${params.condition})`,
             },
-          }).catch(() => null);
+          });
         }
       } else if (warehouse) {
         await tx.stockLedger.create({
@@ -390,11 +389,11 @@ export class ReturnsService {
             referenceId: returnItem.returnRequestId,
             notes: `Non-saleable return quarantined/disposed (${params.condition}): ${params.notes || ""}`,
           },
-        }).catch(() => null);
+        });
       }
 
       return inspection;
-    }, { maxWait: 10000, timeout: 25000 });
+    }, { maxWait: 15000, timeout: 45000 });
   }
 
   /**

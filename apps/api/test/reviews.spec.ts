@@ -1,126 +1,174 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma, isDatabaseConfigured } from "../src/prisma";
 import { ReviewsService } from "../src/services/reviews.service";
 
-describe.skipIf(!isDatabaseConfigured)("Product Reviews System E2E Audit", () => {
-  let testProductId: string;
-  let testCustomerId: string;
+// These tests create database rows. Require an explicit opt-in so a developer's
+// normal DATABASE_URL can never turn a test run into production data pollution.
+const runDatabaseIntegrationTests =
+  isDatabaseConfigured && process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
+
+describe.skipIf(!runDatabaseIntegrationTests)("Product Reviews System E2E Audit", () => {
+  const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let brandId: string;
+  let customerId: string;
+  let secondCustomerId: string;
+  const productIds: string[] = [];
 
   beforeAll(async () => {
-    // Find or create test product
-    let product = await prisma.product.findFirst({
-      select: { id: true },
+    const brand = await prisma.brand.create({
+      data: {
+        name: `Review Test Maison ${runId}`,
+        slug: `review-test-maison-${runId}`,
+      },
     });
-    if (!product) {
-      let brand = await prisma.brand.findFirst();
-      if (!brand) {
-        brand = await prisma.brand.create({
+    brandId = brand.id;
+
+    const products = await Promise.all(
+      ["submission", "moderation", "listing"].map((purpose) =>
+        prisma.product.create({
           data: {
-            name: "Maison Test",
-            slug: "maison-test-" + Date.now(),
+            brandId,
+            nameEn: `Review Test Product ${purpose} ${runId}`,
+            nameAr: `منتج اختبار التقييم ${purpose}`,
+            slug: `review-test-${purpose}-${runId}`,
           },
-        });
-      }
-      product = await prisma.product.create({
+        }),
+      ),
+    );
+    productIds.push(...products.map((product) => product.id));
+
+    const [customer, secondCustomer] = await Promise.all([
+      prisma.customer.create({
         data: {
-          brandId: brand.id,
-          nameEn: "Test Extrait de Parfum",
-          nameAr: "عطر تجريبي فاخر",
-          slug: "test-extrait-" + Date.now(),
+          email: `review-test-${runId}@example.invalid`,
+          firstName: "Review",
+          lastName: "Tester",
         },
+      }),
+      prisma.customer.create({
+        data: {
+          email: `review-test-second-${runId}@example.invalid`,
+          firstName: "Second",
+          lastName: "Tester",
+        },
+      }),
+    ]);
+    customerId = customer.id;
+    secondCustomerId = secondCustomer.id;
+  }, 25_000);
+
+  afterAll(async () => {
+    if (productIds.length > 0) {
+      await prisma.review.deleteMany({ where: { productId: { in: productIds } } });
+      await prisma.product.deleteMany({ where: { id: { in: productIds } } });
+    }
+    if (customerId || secondCustomerId) {
+      await prisma.customer.deleteMany({
+        where: { id: { in: [customerId, secondCustomerId].filter(Boolean) } },
       });
     }
-    testProductId = product.id;
-
-    let customer = await prisma.customer.findFirst();
-    if (!customer) {
-      customer = await prisma.customer.create({
-        data: {
-          email: "connoisseur-" + Date.now() + "@muschio.luxury",
-          firstName: "Sultan",
-          lastName: "Al Qasimi",
-        },
-      });
+    if (brandId) {
+      await prisma.brand.deleteMany({ where: { id: brandId } });
     }
-    testCustomerId = customer.id;
-  }, 25000);
+  }, 25_000);
 
-  it("submits a new customer review and auto-moderates based on verified status", async () => {
+  it("submits one pending review for a customer without a delivered purchase", async () => {
     const review = await ReviewsService.submitReview({
-      customerId: testCustomerId,
-      productId: testProductId,
+      customerId,
+      productId: productIds[0]!,
       rating: 5,
       title: "Majestic Sillage in Dubai",
-      body: "Unrivaled longevity and projection. The amber notes linger beautifully across a 12 hour wear.",
+      body: "Unrivaled longevity and projection across a full day of wear.",
       longevityRating: 5,
       sillageRating: 5,
     });
 
-    expect(review).toBeDefined();
-    expect(review.id).toBeDefined();
-    expect(review.productId).toBe(testProductId);
+    expect(review.productId).toBe(productIds[0]);
     expect(review.rating).toBe(5);
-    expect(review.title).toBe("Majestic Sillage in Dubai");
-    expect(["PENDING", "APPROVED"]).toContain(review.status);
-  }, 35000);
+    expect(review.status).toBe("PENDING");
+    expect(review.isVerifiedPurchase).toBe(false);
+  }, 35_000);
 
-  it("moderates review status via admin transition (PENDING -> APPROVED)", async () => {
+  it("rejects a second review from the same customer for the same product", async () => {
+    await expect(
+      ReviewsService.submitReview({
+        customerId,
+        productId: productIds[0]!,
+        rating: 4,
+        body: "A second submission must not create another storefront card.",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: "REVIEW_ALREADY_EXISTS",
+    });
+  }, 35_000);
+
+  it("moderates a pending review and recalculates product ratings", async () => {
     const pendingReview = await prisma.review.create({
       data: {
-        customerId: testCustomerId,
-        productId: testProductId,
+        customerId,
+        productId: productIds[1]!,
         rating: 4,
-        title: "Intriguing Leather Accord",
-        body: "Dignified opening, softens to a warm amber vanilla base.",
+        title: "Balanced amber and leather",
+        body: "A measured opening that settles into a warm amber base.",
         status: "PENDING",
         isVerifiedPurchase: false,
       },
     });
 
-    expect(pendingReview.status).toBe("PENDING");
-
     const approved = await ReviewsService.updateReviewStatus(pendingReview.id, "APPROVED");
     expect(approved.status).toBe("APPROVED");
 
     const product = await prisma.product.findUnique({
-      where: { id: testProductId },
+      where: { id: productIds[1] },
       select: { ratingAverage: true, ratingCount: true },
     });
+    expect(Number(product?.ratingAverage)).toBe(4);
+    expect(product?.ratingCount).toBe(1);
+  }, 35_000);
 
-    expect(product).toBeDefined();
-    expect(Number(product?.ratingAverage)).toBeGreaterThan(0);
-    expect(product?.ratingCount).toBeGreaterThan(0);
-  }, 35000);
-
-  it("lists only APPROVED reviews on the storefront public endpoint", async () => {
-    const rejectedReview = await prisma.review.create({
-      data: {
-        customerId: testCustomerId,
-        productId: testProductId,
-        rating: 1,
-        title: "Spam content",
-        body: "This should never be visible to genuine collectors on the storefront.",
-        status: "REJECTED",
-      },
+  it("lists only approved reviews and suppresses legacy repeats per customer", async () => {
+    await prisma.review.createMany({
+      data: [
+        {
+          customerId: secondCustomerId,
+          productId: productIds[2]!,
+          rating: 4,
+          title: "Approved review",
+          body: "This approved review should be visible on the product page.",
+          status: "APPROVED",
+        },
+        {
+          customerId: secondCustomerId,
+          productId: productIds[2]!,
+          rating: 4,
+          title: "Legacy repeated review",
+          body: "Only the newest approved review for this customer should be shown.",
+          status: "APPROVED",
+        },
+        {
+          customerId,
+          productId: productIds[2]!,
+          rating: 1,
+          title: "Rejected review",
+          body: "This rejected review must never appear on the storefront.",
+          status: "REJECTED",
+        },
+      ],
     });
 
-    const publicReviews = await ReviewsService.getProductReviews(testProductId);
+    const publicReviews = await ReviewsService.getProductReviews(productIds[2]!);
+    expect(publicReviews).toHaveLength(1);
+    expect(publicReviews[0]?.status).toBe("APPROVED");
+    expect(publicReviews[0]?.customerId).toBe(secondCustomerId);
+  }, 35_000);
 
-    const rejectedFound = publicReviews.some((r) => r.id === rejectedReview.id);
-    expect(rejectedFound).toBe(false);
-
-    expect(publicReviews.every((r) => r.status === "APPROVED")).toBe(true);
-  }, 35000);
-
-  it("lists all reviews for administrative oversight with moderation controls", async () => {
+  it("lists reviews with product and customer data for moderation", async () => {
     const allReviews = await ReviewsService.getAllReviews();
-    expect(Array.isArray(allReviews)).toBe(true);
-    expect(allReviews.length).toBeGreaterThan(0);
+    const testReview = allReviews.find((review) => productIds.includes(review.productId));
 
-    const first = allReviews[0];
-    expect(first).toHaveProperty("id");
-    expect(first).toHaveProperty("rating");
-    expect(first).toHaveProperty("status");
-    expect(first).toHaveProperty("product");
-  }, 35000);
+    expect(testReview).toBeDefined();
+    expect(testReview).toHaveProperty("customer");
+    expect(testReview).toHaveProperty("product");
+  }, 35_000);
 });

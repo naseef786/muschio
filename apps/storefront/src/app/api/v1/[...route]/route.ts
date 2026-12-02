@@ -30,6 +30,9 @@ import {
   LoyaltyService,
   PromotionService,
   GiftCardService,
+  NotificationService,
+  NotificationEventType,
+  assertOrderOwner,
   createGuestSession,
   verifyStorefrontToken,
 } from "@muschio/api";
@@ -37,6 +40,7 @@ import {
   AdminCustomerIdSchema,
   AdminCustomerListQuerySchema,
   AIScentConsultationInputSchema,
+  CreateReviewInputSchema,
 } from "@muschio/types";
 import { EmailService } from "@/lib/email-service";
 import { WhatsAppService } from "@/lib/whatsapp-service";
@@ -89,7 +93,17 @@ function success(data: any, status = 200, headers?: Record<string, string>) {
 }
 
 function error(code: string, message: string, status = 400) {
-  return NextResponse.json({ success: false, error: { code, message } }, { status });
+  return NextResponse.json(
+    { success: false, error: { code, message } },
+    {
+      status,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+        Pragma: "no-cache",
+        Expires: "0",
+      },
+    },
+  );
 }
 
 function revalidateCatalogPaths() {
@@ -153,6 +167,119 @@ function resolveGender(val: any): "UNISEX" | "MEN" | "WOMEN" {
   if (upper === "MEN" || upper === "MALE" || upper === "FOR MEN" || upper === "HOMME") return "MEN";
   if (upper === "WOMEN" || upper === "FEMALE" || upper === "FOR WOMEN" || upper === "FEMME") return "WOMEN";
   return "UNISEX";
+}
+
+const ORDER_STATUS_TO_EVENT: Record<string, NotificationEventType> = {
+  PAID: "PAYMENT_CONFIRMED",
+  PAYMENT_FAILED: "PAYMENT_FAILED",
+  FULFILLING: "ORDER_PROCESSING",
+  SHIPPED: "ORDER_DISPATCHED",
+  PARTIALLY_SHIPPED: "ORDER_DISPATCHED",
+  DELIVERED: "ORDER_DELIVERED",
+  CANCELLED: "ORDER_CANCELLED",
+  REFUNDED: "REFUND_COMPLETED",
+};
+
+async function dispatchOrderStatusNotifications(
+  order: any,
+  opts?: { reason?: string; trackingNumber?: string; carrier?: string; refundState?: string; keySuffix?: string },
+) {
+  if (!order) return;
+  const status = String(order.status || "").toUpperCase();
+  const eventType = ORDER_STATUS_TO_EVENT[status];
+  if (!eventType) return;
+
+  const shipment = order.fulfillments?.[0]?.shipments?.[0];
+  const trackingNumber = opts?.trackingNumber || shipment?.trackingNumber || null;
+  const carrier = opts?.carrier || shipment?.carrier || null;
+
+  await NotificationService.notifyOrderEvent({
+    eventType,
+    eventKey: `order:${order.id}:status:${status}:${opts?.keySuffix || Date.now()}`,
+    order,
+    extra: {
+      reason: opts?.reason || null,
+      trackingNumber,
+      carrier,
+      refundState: opts?.refundState || null,
+    },
+  }).catch((err) => console.error("[NotificationService] order status dispatch failed:", err));
+}
+
+async function dispatchReturnNotifications(updated: any, body: any) {
+  if (!updated) return;
+  const pickupStatus = String(body?.pickupStatus || updated.metadata?.pickup?.status || "").toUpperCase();
+  const status = String(body?.status || updated.status || "").toUpperCase();
+
+  let eventType: NotificationEventType | null = null;
+  if (pickupStatus === "FAILED_PICKUP") eventType = "RETURN_PICKUP_FAILED";
+  else if (pickupStatus === "RESCHEDULED") eventType = "RETURN_PICKUP_RESCHEDULED";
+  else if (status === "PICKUP_SCHEDULED" || pickupStatus === "PICKUP_SCHEDULED") eventType = "RETURN_PICKUP_SCHEDULED";
+  else if (status === "IN_TRANSIT" || pickupStatus === "COLLECTED") eventType = "RETURN_COLLECTED";
+  else if (status === "RECEIVED_AT_WAREHOUSE" || pickupStatus === "RECEIVED") eventType = "RETURN_RECEIVED";
+  else if (status === "REJECTED") eventType = "RETURN_REJECTED";
+
+  if (!eventType) return;
+  const fullRet = await prisma.returnRequest.findUnique({
+    where: { id: updated.id },
+    include: { customer: true, order: { include: { shippingAddress: true, customer: true } } },
+  }).catch(() => null);
+  if (!fullRet?.order) return;
+
+  await NotificationService.notifyOrderEvent({
+    eventType,
+    eventKey: `return:${updated.id}:state:${eventType}:${Date.now()}`,
+    order: { ...fullRet.order, customer: fullRet.order.customer || fullRet.customer },
+    extra: {
+      returnRequestId: updated.id,
+      returnNumber: updated.returnNumber,
+      reason: body?.failedReason || body?.customerDecisionNote || body?.reason || null,
+      scheduledWindow: body?.rescheduledWindow || body?.scheduledWindow || updated.metadata?.pickup?.scheduledWindow || null,
+      pickupReference: body?.pickupReference || updated.metadata?.pickup?.pickupReference || null,
+      customerNote: body?.customerDecisionNote || updated.metadata?.customerDecisionNote || null,
+      trackingNumber: body?.trackingNumber || updated.metadata?.pickup?.trackingNumber || null,
+      carrier: body?.carrier || updated.metadata?.pickup?.carrier || null,
+    },
+  }).catch((err) => console.error("[NotificationService] return status dispatch failed:", err));
+}
+
+async function dispatchRefundNotifications(params: {
+  order: any;
+  returnRequest?: any;
+  result: any;
+}) {
+  const { order, returnRequest, result } = params;
+  if (!order || !result) return;
+  const rawStatus = String(result.status || "").toUpperCase();
+  const eventType: NotificationEventType =
+    rawStatus === "PENDING"
+      ? "REFUND_PENDING"
+      : rawStatus === "FAILED"
+      ? "REFUND_FAILED"
+      : "REFUND_COMPLETED";
+
+  const recipientEmail =
+    returnRequest?.customer?.email ||
+    order.guestEmail ||
+    order.customer?.email ||
+    order.shippingAddress?.email ||
+    null;
+
+  await NotificationService.notifyOrderEvent({
+    eventType,
+    eventKey: `refund:${order.id}:${returnRequest?.id || "ord"}:${eventType}:${result.refundId || result.voucherCode || result.manualConfirmationReference || Date.now()}`,
+    order,
+    extra: {
+      recipientEmail,
+      returnRequestId: returnRequest?.id || null,
+      returnNumber: returnRequest?.returnNumber || null,
+      amount: result.refundAmount ?? result.amount ?? order.totalAmount,
+      currency: order.currency || "AED",
+      voucherCode: result.voucherCode || null,
+      manualConfirmationReference: result.manualConfirmationReference || result.refundId || null,
+      reason: result.reason || null,
+    },
+  }).catch((err) => console.error("[NotificationService] refund dispatch failed:", err));
 }
 
 export async function GET(req: NextRequest, props: { params: Promise<{ route: string[] }> }) {
@@ -615,22 +742,21 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       // Verify access authorization (BOLA / IDOR protection)
       const admin = await verifyAdminAuth(req);
       const auth = getAuth(req);
-      const url = new URL(req.url);
-      const queryEmail = (url.searchParams.get("email") || "").trim().toLowerCase();
-      const queryPhone = (url.searchParams.get("phone") || "").replace(/[^0-9]/g, "");
-
+      const trackToken = url.searchParams.get("token");
       let isAuthorized = false;
       if (admin) {
         isAuthorized = true;
       } else if (order.customerId && auth.customerId && order.customerId === auth.customerId) {
         isAuthorized = true;
+      } else if (NotificationService.verifyGuestTrackToken(trackToken, order)) {
+        isAuthorized = true;
       } else {
-        const orderEmail = (order.guestEmail || order.customer?.email || "").trim().toLowerCase();
-        const rawPhone = (order.shippingAddress?.phone || order.customer?.phone || "").replace(/[^0-9]/g, "");
-        if (queryEmail && orderEmail && queryEmail === orderEmail) {
+        try {
+          if (!auth.guestSessionId) throw new Error("Missing storefront session");
+          await assertOrderOwner(order.id, auth.guestSessionId, auth.customerId);
           isAuthorized = true;
-        } else if (queryPhone && rawPhone && (rawPhone.endsWith(queryPhone) || queryPhone.endsWith(rawPhone))) {
-          isAuthorized = true;
+        } catch {
+          isAuthorized = false;
         }
       }
 
@@ -813,16 +939,21 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       });
     }
 
-    // 12. Payment Availability
+    // 12. Payment Availability (Server-Authoritative Hierarchy)
     if (path === "payments/availability") {
-      const methods = PaymentService.availableMethods();
-      if (!methods.includes("CREDIT_CARD" as any)) {
-        methods.push("CREDIT_CARD" as any);
-      }
-      if (!methods.includes("CASH_ON_DELIVERY" as any)) {
-        methods.push("CASH_ON_DELIVERY" as any);
-      }
-      return success({ methods });
+      const subtotalParam = url.searchParams.get("subtotal");
+      const subtotalNum = subtotalParam !== null ? Number(subtotalParam) : undefined;
+      const availability = await PaymentService.getEffectiveAvailability({
+        country: url.searchParams.get("country") || undefined,
+        stateOrEmirate: url.searchParams.get("emirate") || undefined,
+        subtotalAed: Number.isFinite(subtotalNum) ? subtotalNum : undefined,
+        deliveryServiceId: url.searchParams.get("deliveryServiceId") || undefined,
+      });
+      return success({
+        ...availability,
+        methods: availability.methods,
+        stripeConfigured: availability.stripeOperational,
+      });
     }
 
     // 12b. Voucher & Coupon Verification
@@ -1233,10 +1364,33 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       return success(sections);
     }
 
-    // 21. Store Settings (Public & Admin)
+    // 21. Store Settings & Published Design Config (Public only sees published!)
     if (path === "settings" || path === "admin/settings") {
       const settings = await SettingsService.getSettings();
       return success(settings);
+    }
+
+    if (path === "design-config") {
+      const published = await SettingsService.getPublishedDesignConfig();
+      return success(published);
+    }
+
+    if (path === "admin/design-config") {
+      const state = await SettingsService.getDesignConfigState();
+      return success(state);
+    }
+
+    if (path === "admin/payments/settings") {
+      const [settings, availability, history] = await Promise.all([
+        SettingsService.getPaymentSettings(),
+        PaymentService.getEffectiveAvailability(),
+        SettingsService.getPaymentSettingsHistory(20),
+      ]);
+      return success({ settings, availability, history });
+    }
+
+    if (path === "admin/payments/health") {
+      return success(await PaymentService.getHealthSnapshot());
     }
 
     // 22. Public Product Reviews
@@ -1301,6 +1455,49 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     if (route[0] === "admin" && route[1] === "support" && route[2] === "conversations" && route[3]) {
       const markRead = url.searchParams.get("markRead") !== "0";
       return success(await SupportService.adminGetConversation(route[3], markRead));
+    }
+
+    // 27. Customer Persistent Notification History (Authenticated Ownership-Protected)
+    if (path === "notifications") {
+      const auth = getAuth(req);
+      if (!auth.customerId) {
+        return error("UNAUTHORIZED", "Authentication required to view notifications", 401);
+      }
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || "40")));
+      const [notifications, unreadCount] = await Promise.all([
+        prisma.customerNotification.findMany({
+          where: { customerId: auth.customerId },
+          orderBy: { createdAt: "desc" },
+          take: limit,
+        }),
+        prisma.customerNotification.count({
+          where: { customerId: auth.customerId, isRead: false },
+        }),
+      ]);
+      return success({ notifications, unreadCount });
+    }
+
+    // 28. Admin Notification Delivery Outbox & Provider Diagnostics
+    if (path === "admin/notifications") {
+      const stateFilter = url.searchParams.get("state") || undefined;
+      const orderNumber = url.searchParams.get("orderNumber") || undefined;
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || "100")));
+      const jobs = await prisma.notificationOutbox.findMany({
+        where: {
+          ...(stateFilter ? { state: stateFilter as any } : {}),
+          ...(orderNumber ? { orderNumber: { contains: orderNumber, mode: "insensitive" } } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+      });
+      return success({
+        jobs,
+        emailStatus: EmailService.getStatus(),
+        webhookConfigured: {
+          sendgrid: Boolean(process.env.SENDGRID_WEBHOOK_PUBLIC_KEY),
+          hmac: Boolean(process.env.EMAIL_WEBHOOK_SECRET),
+        },
+      });
     }
 
 
@@ -1381,20 +1578,17 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     if (path === "delivery/quote") {
       const country = body.country || "AE";
       const subtotal = Number(body.subtotal || 0);
-      const settings = await SettingsService.getSettings().catch(() => null);
-      const freeShippingThreshold = settings?.freeShippingThreshold ?? 500;
       const quote = DeliveryService.quote({ country, subtotal, currency: "AED" });
-      const isFree = subtotal >= freeShippingThreshold;
+      const firstService = quote.services[0] || null;
 
       return success({
         enabled: quote.enabled,
         country,
         currency: quote.currency || "AED",
-        shippingFee: isFree ? 0 : 35,
-        isFreeShipping: isFree,
-        freeShippingThreshold,
-        estimatedDaysMin: country === "AE" ? 1 : 2,
-        estimatedDaysMax: country === "AE" ? 2 : 4,
+        shippingFee: firstService ? firstService.feeFils / 100 : null,
+        isFreeShipping: firstService ? firstService.feeFils === 0 : false,
+        estimatedDaysMin: firstService?.minBusinessDays ?? null,
+        estimatedDaysMax: firstService?.maxBusinessDays ?? null,
         services: quote.services,
       });
     }
@@ -1484,6 +1678,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
                 currency: order.currency || "AED",
                 status: order.status,
                 itemCount: (orderToLog as any).items?.length || 1,
+                locale: body?.locale === "ar" ? "ar" : "en",
                 createdAt: new Date().toISOString(),
               },
             },
@@ -1506,10 +1701,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         const isOnlinePrepayment = ["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY", "STRIPE"].includes(paymentMethodUpper);
 
         if (!isOnlinePrepayment) {
+          const orderLocale = body?.locale === "ar" ? "ar" : "en";
           after(async () => {
             try {
               await Promise.allSettled([
-                EmailService.sendOrderConfirmation(orderToLog),
+                NotificationService.notifyOrderEvent({
+                  eventType: "ORDER_PLACED",
+                  eventKey: `order:${order.id}:placed`,
+                  order: orderToLog,
+                  extra: { locale: orderLocale },
+                }),
                 EmailService.sendAdminOrderAlert(orderToLog),
                 WhatsAppService.sendOrderConfirmation(orderToLog),
                 WhatsAppService.sendAdminOrderAlert(orderToLog),
@@ -1595,7 +1796,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           if (verifyRes.isNewlyPaid) {
             try {
               await Promise.allSettled([
-                EmailService.sendOrderConfirmation(paidOrder),
+                NotificationService.notifyOrderEvent({
+                  eventType: "PAYMENT_CONFIRMED",
+                  eventKey: `order:${paidOrder.id}:paid`,
+                  order: paidOrder,
+                }),
                 EmailService.sendAdminOrderAlert(paidOrder),
                 WhatsAppService.sendOrderConfirmation(paidOrder),
                 WhatsAppService.sendAdminOrderAlert(paidOrder),
@@ -1632,17 +1837,58 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         const rawBody = Buffer.from(rawText || JSON.stringify(body || {}), "utf-8");
         const result = await (PaymentService as any).handleStripeWebhook(rawBody, signature);
 
-        // If webhook settled payment, verify and dispatch emails
-        if (result && result.status === "PROCESSED" && body?.data?.object?.metadata?.orderId) {
-          const orderId = body.data.object.metadata.orderId;
-          const freshOrder = await CheckoutService.getOrderById(orderId).catch(() => null);
-          if (freshOrder) {
-            await Promise.allSettled([
-              EmailService.sendOrderConfirmation(freshOrder),
-              EmailService.sendAdminOrderAlert(freshOrder),
-              WhatsAppService.sendOrderConfirmation(freshOrder),
-              WhatsAppService.sendAdminOrderAlert(freshOrder),
-            ]).catch(() => null);
+        // If webhook settled or failed payment/refund, trigger consistent notification outbox + customer history
+        if (result && (result.status === "PROCESSED" || result.status === "REQUIRES_REFUND_REVIEW")) {
+          const obj = body?.data?.object || {};
+          let targetOrderId = obj?.metadata?.orderId || null;
+          if (!targetOrderId && obj?.payment_intent) {
+            const linkedPay = await prisma.payment.findFirst({
+              where: { gatewayPaymentIntentId: String(obj.payment_intent) },
+              select: { orderId: true },
+            }).catch(() => null);
+            targetOrderId = linkedPay?.orderId || null;
+          }
+          if (targetOrderId) {
+            const freshOrder = await CheckoutService.getOrderById(targetOrderId).catch(() => null);
+            if (freshOrder) {
+              const evType = String(body?.type || "");
+              if (evType === "checkout.session.completed" || evType === "checkout.session.async_payment_succeeded") {
+                if (result.status === "PROCESSED") {
+                  await Promise.allSettled([
+                    NotificationService.notifyOrderEvent({
+                      eventType: "PAYMENT_CONFIRMED",
+                      eventKey: `order:${freshOrder.id}:paid`,
+                      order: freshOrder,
+                    }),
+                    EmailService.sendAdminOrderAlert(freshOrder),
+                    WhatsAppService.sendOrderConfirmation(freshOrder),
+                    WhatsAppService.sendAdminOrderAlert(freshOrder),
+                  ]).catch(() => null);
+                }
+              } else if (evType === "checkout.session.async_payment_failed" || evType === "checkout.session.expired") {
+                await NotificationService.notifyOrderEvent({
+                  eventType: "PAYMENT_FAILED",
+                  eventKey: `order:${freshOrder.id}:payment_failed:${body?.id || evType}`,
+                  order: freshOrder,
+                  extra: { reason: evType === "checkout.session.expired" ? "Checkout session expired." : "Payment provider reported authorization failure." },
+                }).catch(() => null);
+              } else if (evType === "refund.updated" || evType === "charge.refunded") {
+                const refStatus = String(obj?.status || "").toLowerCase();
+                const isFailed = refStatus === "failed" || refStatus === "canceled";
+                const refAmt = evType === "charge.refunded"
+                  ? Number(((obj.amount_refunded ?? 0) / 100).toFixed(2))
+                  : Number(((obj.amount ?? 0) / 100).toFixed(2));
+                await dispatchRefundNotifications({
+                  order: freshOrder,
+                  result: {
+                    status: isFailed ? "FAILED" : "COMPLETED",
+                    refundAmount: refAmt || Number(freshOrder.totalAmount),
+                    refundId: obj.id,
+                    reason: isFailed ? `Stripe refund ended with status: ${refStatus}` : undefined,
+                  },
+                });
+              }
+            }
           }
         }
 
@@ -2519,6 +2765,17 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         }
       }
 
+      if (body && body.designOverride !== undefined) {
+        const admin = await verifyAdminAuth(req);
+        await SettingsService.setCollectionOverride(
+          collection.id,
+          body.designOverride,
+          admin ? { id: admin.id, email: admin.email } : undefined,
+        );
+      }
+
+      revalidateCatalogPaths();
+
       // Fetch the full updated collection with products
       const fullCollection = await prisma.collection.findUnique({
         where: { id: collection.id },
@@ -2644,13 +2901,31 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         },
       });
 
-      // Send transactional notification email to admin/concierge team
-      EmailService.sendEnquiryNotification(enquiryPayload).catch((err) =>
-        console.error("Failed to send enquiry notification email:", err)
-      );
-      EmailService.sendEnquiryAcknowledgement(enquiryPayload).catch((err) =>
-        console.error("Failed to send enquiry acknowledgement email:", err)
-      );
+      // Keep the request lifecycle open until both contact emails have completed.
+      // Without after(), serverless runtimes may terminate these promises once the
+      // response is returned, even though the enquiry itself was saved successfully.
+      after(async () => {
+        const deliveries = await Promise.allSettled([
+          EmailService.sendEnquiryNotification(enquiryPayload),
+          EmailService.sendEnquiryAcknowledgement(enquiryPayload),
+        ]);
+
+        const labels = ["enquiry notification", "enquiry acknowledgement"];
+        deliveries.forEach((delivery, index) => {
+          if (delivery.status === "rejected") {
+            console.error(`Failed to send ${labels[index]} email:`, delivery.reason);
+            return;
+          }
+
+          if (!delivery.value.success || delivery.value.simulated) {
+            console.error(`Failed to deliver ${labels[index]} email:`, {
+              provider: delivery.value.provider,
+              simulated: delivery.value.simulated,
+              error: delivery.value.error || delivery.value.message,
+            });
+          }
+        });
+      });
 
       return success({ success: true, enquiryId, eventId: event.id }, 201);
     }
@@ -2676,12 +2951,24 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       });
 
       const status = updatedOrder.status;
+      const primaryPay = updatedOrder.payments?.[0];
+      const refundState =
+        status === "CANCELLED"
+          ? primaryPay?.status === "CAPTURED"
+            ? "PENDING_REFUND"
+            : "NOT_APPLICABLE"
+          : undefined;
+
+      await dispatchOrderStatusNotifications(updatedOrder, {
+        reason,
+        trackingNumber,
+        carrier,
+        refundState,
+      });
+
       const requestedCancellation = status === "CANCELLED";
       const customerPhone = updatedOrder.shippingAddress?.phone || updatedOrder.customer?.phone;
       if (requestedCancellation) {
-        EmailService.sendOrderCancellation(updatedOrder, reason).catch((err) =>
-          console.error("Failed to send order cancellation email:", err)
-        );
         WhatsAppService.sendOrderCancellation(updatedOrder, reason).catch((err) =>
           console.error("Failed to send WhatsApp order cancellation:", err)
         );
@@ -2708,12 +2995,23 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       if (decision !== "APPROVE" && decision !== "REJECT") {
         return error("INVALID_INPUT", "decision must be APPROVE or REJECT", 400);
       }
+      const reviewReason = String(body?.reason || (decision === "APPROVE" ? "Cancellation approved" : "Cancellation declined"));
       const res = await OrderLifecycleService.reviewCancellationRequest({
         orderId: route[2],
         decision,
-        reason: String(body?.reason || (decision === "APPROVE" ? "Cancellation approved" : "Cancellation declined")),
+        reason: reviewReason,
         actor: { type: "ADMIN", id: admin.id, label: admin.name || admin.email },
       });
+      const fullOrder = await CheckoutService.getOrderById(route[2]).catch(() => res.order);
+      await NotificationService.notifyOrderEvent({
+        eventType: decision === "APPROVE" ? "CANCELLATION_APPROVED" : "CANCELLATION_REJECTED",
+        eventKey: `order:${route[2]}:cancel_review:${decision}:${Date.now()}`,
+        order: fullOrder,
+        extra: {
+          reason: reviewReason,
+          refundState: (res as any)?.order?.payments?.some?.((p: any) => p.status === "CAPTURED") ? "PENDING_REFUND" : "NOT_APPLICABLE",
+        },
+      }).catch((err) => console.error("Cancellation review notification error:", err));
       return success(res);
     }
 
@@ -2732,6 +3030,18 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         rescheduledNote: body?.rescheduledNote,
         actor: { type: "ADMIN", id: admin.id, label: admin.name || admin.email },
       });
+      const fullOrder = await CheckoutService.getOrderById(route[2]).catch(() => null);
+      if (fullOrder) {
+        await NotificationService.notifyOrderEvent({
+          eventType: "DELIVERY_ATTEMPT_FAILED",
+          eventKey: `order:${route[2]}:delivery_attempt:${ev.id}`,
+          order: fullOrder,
+          extra: {
+            reason: body?.reason || "Delivery attempt update",
+            scheduledWindow: body?.rescheduledNote || null,
+          },
+        }).catch((err) => console.error("Delivery attempt notification error:", err));
+      }
       return success(ev);
     }
 
@@ -2739,36 +3049,93 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     if (route[0] === "admin" && route[1] === "orders" && route[2] && route[3] === "notes") {
       const admin = await verifyAdminAuth(req);
       if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
+      const isInternal = body?.isInternal !== false;
       const ev = await OrderLifecycleService.addOrderNote({
         orderId: route[2],
         note: body?.note || "",
-        isInternal: body?.isInternal !== false,
+        isInternal,
         actor: { type: "ADMIN", id: admin.id, label: admin.name || admin.email },
       });
+      if (!isInternal) {
+        const fullOrder = await CheckoutService.getOrderById(route[2]).catch(() => null);
+        if (fullOrder) {
+          await NotificationService.notifyOrderEvent({
+            eventType: "ORDER_CUSTOMER_NOTE",
+            eventKey: `order:${route[2]}:customer_note:${ev.id}`,
+            order: fullOrder,
+            extra: { customerNote: String(body?.note || "").trim() },
+          }).catch((err) => console.error("Order note notification error:", err));
+        }
+      }
       return success(ev, 201);
     }
 
     // 17. Customer Order Cancellation / Pre-Dispatch Request
     if (path === "orders/cancel") {
-      const { orderNumber, reason, email, phone } = body || {};
+      const { orderNumber, reason, token: guestTrackToken } = body || {};
       if (!orderNumber) return error("INVALID_INPUT", "Order number is required", 400);
       const auth = getAuth(req);
+      let guestEmailVerified: string | undefined;
+      if (!auth.customerId) {
+        const ordRow = await prisma.order.findUnique({
+          where: { orderNumber: String(orderNumber).trim() },
+          include: { customer: true },
+        });
+        let allowed = false;
+        if (ordRow && NotificationService.verifyGuestTrackToken(guestTrackToken, ordRow)) {
+          allowed = true;
+        } else if (ordRow && auth.guestSessionId) {
+          try {
+            await assertOrderOwner(ordRow.id, auth.guestSessionId, auth.customerId);
+            allowed = true;
+          } catch {
+            allowed = false;
+          }
+        }
+        if (!allowed || !ordRow) {
+          return error("SESSION_REQUIRED", "A signed storefront session or verified tracking token is required", 401);
+        }
+        guestEmailVerified = ordRow.guestEmail || ordRow.customer?.email || undefined;
+      }
 
       const res = await OrderLifecycleService.customerCancelOrRequest({
         orderNumber,
         reason,
         customerId: auth.customerId,
-        email,
-        phone,
-      });
+        guestSessionId: auth.guestSessionId,
+        email: guestEmailVerified,
+      } as any);
 
+      const fullOrder = await CheckoutService.getOrderById(res.order.id).catch(() => res.order);
       if (res.mode === "CANCELLED") {
-        EmailService.sendOrderCancellation(res.order, reason || "Client Cancellation Request").catch((err) =>
-          console.error("Failed to send order cancellation email:", err)
-        );
-        WhatsAppService.sendOrderCancellation(res.order, reason || "Client Cancellation Request").catch((err) =>
-          console.error("Failed to send WhatsApp order cancellation:", err)
-        );
+        await Promise.allSettled([
+          NotificationService.notifyOrderEvent({
+            eventType: "ORDER_CANCELLED",
+            eventKey: `order:${res.order.id}:cancelled_by_customer`,
+            order: fullOrder,
+            extra: { reason: reason || "Cancelled by customer before dispatch", refundState: "NOT_APPLICABLE" },
+          }),
+          EmailService.sendEmail({
+            to: EmailService.getAdminEmail(),
+            subject: `[ORDER CANCELLED] ${res.order.orderNumber} — Customer Cancelled Before Dispatch`,
+            html: `<p>Order <strong>${EmailService.escapeHtml(res.order.orderNumber)}</strong> was cancelled by customer. Reason: ${EmailService.escapeHtml(reason || "Customer request")}</p>`,
+          }),
+          WhatsAppService.sendOrderCancellation(res.order, reason || "Client Cancellation Request"),
+        ]).catch(() => null);
+      } else if (res.mode === "REQUESTED") {
+        await Promise.allSettled([
+          NotificationService.notifyOrderEvent({
+            eventType: "CANCELLATION_REQUESTED",
+            eventKey: `order:${res.order.id}:cancel_requested:${Date.now()}`,
+            order: fullOrder,
+            extra: { reason: reason || "Customer requested cancellation" },
+          }),
+          EmailService.sendEmail({
+            to: EmailService.getAdminEmail(),
+            subject: `[CANCELLATION REQUEST] ${res.order.orderNumber} — Review Needed`,
+            html: `<p>Customer requested pre-dispatch cancellation for <strong>${EmailService.escapeHtml(res.order.orderNumber)}</strong>. Reason: ${EmailService.escapeHtml(reason || "Customer request")}</p>`,
+          }),
+        ]).catch(() => null);
       }
 
       return success({
@@ -2982,14 +3349,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           adminUserId: admin.id,
         });
 
-        // Dispatch status update email to client
+        // Dispatch structured return pickup/receipt/rejection notification + email
+        await dispatchReturnNotifications(updated, body);
+
         if (body.status) {
           EmailService.sendReturnStatusUpdate(
             updated,
             body.status,
             body.carrier,
             body.trackingNumber
-          ).catch((err) => console.error("Return status update email failed:", err));
+          ).catch(() => null);
         }
 
         return success(updated);
@@ -3005,26 +3374,114 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         notes: body.notes,
         customerDecisionNote: body.customerDecisionNote,
       });
+      await NotificationService.notifyOrderEvent({
+        eventType: "RETURN_INSPECTED",
+        eventKey: `return:${updated.id}:inspected:${Date.now()}`,
+        order: (updated as any).order,
+        extra: {
+          returnRequestId: updated.id,
+          returnNumber: updated.returnNumber,
+          condition: body.condition || null,
+          disposition: body.disposition || null,
+          refundApproved: body.refundApproved !== false,
+          customerNote: body.customerDecisionNote || (updated as any)?.metadata?.customerDecisionNote || null,
+        },
+      }).catch((err) => console.error("Return inspect notification error:", err));
       return success(updated);
     }
 
-    // Admin Human Support Conversation Update (PATCH)
-    if (route[0] === "admin" && route[1] === "support" && route[2] === "conversations" && route[3]) {
-      const admin = await verifyAdminAuth(req);
-      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
-      const updated = await SupportService.adminUpdateConversation({
-        conversationId: route[3],
-        adminId: admin.id,
-        status: body?.status,
-        assignedAdminId: body?.assignedAdminId,
-        orderNumber: body?.orderNumber,
-      });
-      return success(updated);
-    }
     if (path === "admin/settings") {
       const admin = await verifyAdminAuth(req);
       const updated = await SettingsService.updateSettings(body, admin?.id);
+      revalidateCatalogPaths();
       return success(updated);
+    }
+
+    if (path === "admin/design-config/draft") {
+      const admin = await verifyAdminAuth(req);
+      const saved = await SettingsService.saveDesignDraft(body, {
+        id: admin?.id,
+        email: admin?.email,
+        note: body?.note,
+      });
+      return success(saved);
+    }
+
+    if (path === "admin/design-config/publish") {
+      const admin = await verifyAdminAuth(req);
+      const published = await SettingsService.publishDesignConfig(
+        body?.config !== undefined ? body.config : (Object.keys(body || {}).length ? body : undefined),
+        { id: admin?.id, email: admin?.email, note: body?.note },
+      );
+      revalidateCatalogPaths();
+      return success(published);
+    }
+
+    if (path === "admin/design-config/reset") {
+      const admin = await verifyAdminAuth(req);
+      const reset = await SettingsService.resetDesignConfig(
+        admin ? { id: admin.id, email: admin.email } : undefined,
+      );
+      revalidateCatalogPaths();
+      return success(reset);
+    }
+
+    if (path === "admin/design-config/rollback") {
+      const admin = await verifyAdminAuth(req);
+      if (!body?.versionId) {
+        return error("INVALID_INPUT", "versionId is required to rollback", 400);
+      }
+      const restored = await SettingsService.rollbackDesignConfig(
+        String(body.versionId),
+        admin ? { id: admin.id, email: admin.email } : undefined,
+      );
+      revalidateCatalogPaths();
+      return success(restored);
+    }
+
+    if (route[0] === "admin" && route[1] === "collections" && route[2] && route[3] === "design") {
+      const admin = await verifyAdminAuth(req);
+      const updated = await SettingsService.setCollectionOverride(
+        route[2],
+        body,
+        admin ? { id: admin.id, email: admin.email } : undefined,
+      );
+      revalidateCatalogPaths();
+      return success(updated);
+    }
+
+    if (path === "admin/payments/settings") {
+      const admin = await verifyAdminAuth(req);
+      const configPayload = body?.config !== undefined ? body.config : body;
+      const updated = await SettingsService.updatePaymentSettings(configPayload, {
+        id: admin?.id,
+        email: admin?.email,
+        reason: body?.reason,
+        expectedVersion: body?.expectedVersion,
+      });
+      const availability = await PaymentService.getEffectiveAvailability();
+      revalidateCatalogPaths();
+      return success({ settings: updated, availability });
+    }
+
+    if (route[0] === "admin" && route[1] === "orders" && route[2] && route[3] === "cod-collect") {
+      const admin = await verifyAdminAuth(req);
+      const outcome = await PaymentService.recordCodCollection({
+        orderId: route[2],
+        collectionReference: body?.collectionReference,
+        notes: body?.notes,
+        actor: admin ? { id: admin.id, email: admin.email } : undefined,
+      });
+      const fullOrder = await CheckoutService.getOrderById(route[2]).catch(() => null);
+      if (fullOrder) {
+        NotificationService.notifyOrderEvent({
+          eventType: "PAYMENT_CONFIRMED",
+          eventKey: `order:${fullOrder.id}:cod-collected:${outcome.collectionReference}`,
+          order: fullOrder,
+          extra: { reason: `COD collection settled (${outcome.collectionReference})` },
+        }).catch((err) => console.error("[NotificationService] COD collect dispatch failed:", err));
+      }
+      return success(outcome);
     }
 
     // 23b. Admin Promotions & Marketing Controls
@@ -3087,39 +3544,29 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
     // 24. Public Customer Review Submission
     if (path === "reviews") {
-      const auth = getAuth(req);
-      let customerId = auth.customerId;
+      const { customerId } = getAuth(req);
       if (!customerId) {
-        if (body.email) {
-          let cust = await prisma.customer.findUnique({ where: { email: body.email } });
-          if (!cust) {
-            cust = await prisma.customer.create({
-              data: {
-                email: body.email,
-                firstName: body.name || body.firstName || "Client",
-                lastName: body.lastName || "",
-              },
-            });
-          }
-          customerId = cust.id;
-        } else {
-          const defaultCust = await prisma.customer.findFirst();
-          customerId = defaultCust?.id || "guest";
-        }
+        return error("AUTH_REQUIRED", "Please sign in before writing a product review.", 401);
       }
 
-      if (!body.productId) return error("MISSING_PRODUCT_ID", "productId is required", 400);
+      const parsed = CreateReviewInputSchema.safeParse({
+        ...body,
+        rating: Number(body.rating),
+        longevityRating: body.longevityRating === undefined ? undefined : Number(body.longevityRating),
+        sillageRating: body.sillageRating === undefined ? undefined : Number(body.sillageRating),
+      });
+      if (!parsed.success) {
+        return error(
+          "VALIDATION_ERROR",
+          parsed.error.issues[0]?.message || "Review details are invalid.",
+          400,
+        );
+      }
 
       const review = await ReviewsService.submitReview({
         customerId,
-        productId: body.productId,
-        orderItemId: body.orderItemId,
-        rating: Number(body.rating) || 5,
-        title: body.title,
-        body: body.body || body.comment || "",
-        longevityRating: body.longevityRating ? Number(body.longevityRating) : undefined,
-        sillageRating: body.sillageRating ? Number(body.sillageRating) : undefined,
-        imageUrls: body.imageUrls,
+        ...parsed.data,
+        orderItemId: parsed.data.orderItemId || undefined,
       });
       return success(review, 201);
     }
@@ -3147,21 +3594,44 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       }
       if (!resolvedOrderId) return error("MISSING_ORDER_ID", "orderId is required", 400);
 
+      let verifiedGuestEmail = body.email as string | undefined;
+      if (!auth.customerId && !auth.guestSessionId) {
+        const ordRow = await prisma.order.findUnique({
+          where: { id: resolvedOrderId },
+          include: { customer: true },
+        });
+        if (!ordRow || !NotificationService.verifyGuestTrackToken(body.token, ordRow)) {
+          return error("SESSION_REQUIRED", "A signed storefront session is required", 401);
+        }
+        verifiedGuestEmail = ordRow.guestEmail || ordRow.customer?.email || undefined;
+      }
+
       const returnReq = await ReturnsService.requestReturn({
         orderId: resolvedOrderId,
         customerId: auth.customerId,
-        email: body.email,
+        guestSessionId: auth.guestSessionId,
+        email: verifiedGuestEmail,
         phone: body.phone,
         reason: body.reason || "Return request",
         requestedAction: body.requestedAction || "REFUND",
         notes: body.notes,
         evidenceImages: body.evidenceImages,
         items: body.items || [],
-      });
+      } as any);
 
-      EmailService.sendReturnRequestConfirmation(returnReq).catch((err) =>
-        console.error("Return confirmation email dispatch failed:", err)
-      );
+      const fullRetOrd = await prisma.order.findUnique({
+        where: { id: resolvedOrderId },
+        include: { customer: true, shippingAddress: true },
+      }).catch(() => null);
+      if (fullRetOrd) {
+        await NotificationService.notifyOrderEvent({
+          eventType: "RETURN_REQUESTED",
+          eventKey: `return:${returnReq.id}:requested`,
+          order: fullRetOrd,
+          extra: { returnRequestId: returnReq.id, returnNumber: returnReq.returnNumber, reason: body.reason || null },
+        }).catch((err) => console.error("Return requested notification failed:", err));
+      }
+      EmailService.sendReturnRequestConfirmation(returnReq).catch(() => null);
 
       return success(returnReq, 201);
     }
@@ -3184,6 +3654,19 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         notes: body.notes,
         customerDecisionNote: body.customerDecisionNote,
       });
+      await NotificationService.notifyOrderEvent({
+        eventType: "RETURN_INSPECTED",
+        eventKey: `return:${updated.id}:inspected:${Date.now()}`,
+        order: (updated as any).order,
+        extra: {
+          returnRequestId: updated.id,
+          returnNumber: updated.returnNumber,
+          condition: condition || null,
+          disposition,
+          refundApproved: body.refundApproved !== false,
+          customerNote: body.customerDecisionNote || (updated as any)?.metadata?.customerDecisionNote || null,
+        },
+      }).catch((err) => console.error("Return inspect notification error:", err));
       return success(updated);
     }
 
@@ -3203,17 +3686,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         adminUserId: admin.id,
       });
 
-      // Dispatch luxury refund / store credit voucher confirmation only when finalized
-      if (result.status !== "PENDING") {
-        const fullReturn = await prisma.returnRequest.findUnique({
-          where: { id: returnRequestId },
-          include: { customer: true, order: { include: { shippingAddress: true } } },
+      const fullReturn = await prisma.returnRequest.findUnique({
+        where: { id: returnRequestId },
+        include: { customer: true, order: { include: { shippingAddress: true, customer: true } } },
+      }).catch(() => null);
+      if (fullReturn?.order) {
+        await dispatchRefundNotifications({
+          order: fullReturn.order,
+          returnRequest: fullReturn,
+          result: { ...result, manualConfirmationReference, reason },
         });
-        if (fullReturn) {
-          EmailService.sendRefundConfirmation(fullReturn, result).catch((err) =>
-            console.error("Refund confirmation email dispatch failed:", err)
-          );
-        }
       }
 
       return success(result);
@@ -3254,6 +3736,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
             aggregateId: orderId,
             payload: { orderNumber: order.orderNumber, voucherCode, creditAmount, reason },
           },
+        });
+        const fullOrderForCredit = await CheckoutService.getOrderById(orderId).catch(() => order);
+        await dispatchRefundNotifications({
+          order: fullOrderForCredit,
+          result: { status: "COMPLETED", action: "STORE_CREDIT", voucherCode, refundAmount: creditAmount, reason },
         });
         return success({ refunded: true, action: "STORE_CREDIT", voucherCode, amount: creditAmount, voucher });
       }
@@ -3305,6 +3792,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           },
         },
       });
+      const fullOrderForRefund = await CheckoutService.getOrderById(orderId).catch(() => order);
+      await dispatchRefundNotifications({
+        order: fullOrderForRefund,
+        result: { ...refundOutcome, manualConfirmationReference, reason },
+      });
       return success({ refunded: refundOutcome.status !== "PENDING", action: "REFUND", ...refundOutcome });
     }
 
@@ -3317,7 +3809,6 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         customerId: auth.customerId,
         guestName: body?.guestName,
         guestEmail: body?.guestEmail,
-        guestContactVerify: body?.guestContactVerify,
         guestToken,
         orderNumber: body?.orderNumber,
         returnRequestId: body?.returnRequestId,
@@ -3366,25 +3857,80 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     if (route[0] === "admin" && route[1] === "support" && route[2] === "conversations" && route[3]) {
       const admin = await verifyAdminAuth(req);
       if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
-      if (route[4] === "messages") {
-        const updated = await SupportService.adminSendMessage({
-          conversationId: route[3],
-          adminId: admin.id,
-          adminName: admin.name || admin.email,
-          body: body?.body || body?.message || "",
-          isInternal: Boolean(body?.isInternal),
-          clientMessageId: body?.clientMessageId,
-        });
-        return success(updated, 201);
-      }
-      const updated = await SupportService.adminUpdateConversation({
+      if (route[4] !== "messages") return error("METHOD_NOT_ALLOWED", "Use PATCH to update a support conversation", 405);
+      const isInternalMsg = Boolean(body?.isInternal);
+      const msgBody = body?.body || body?.message || "";
+      const updated = await SupportService.adminSendMessage({
         conversationId: route[3],
         adminId: admin.id,
-        status: body?.status,
-        assignedAdminId: body?.assignedAdminId,
-        orderNumber: body?.orderNumber,
+        adminName: admin.name || admin.email,
+        body: msgBody,
+        isInternal: isInternalMsg,
+        clientMessageId: body?.clientMessageId,
       });
-      return success(updated);
+      if (!isInternalMsg && updated?.messages?.length) {
+        const lastMsg = updated.messages[updated.messages.length - 1];
+        await NotificationService.notifyHumanSupportReply({
+          conversation: updated as any,
+          messageId: lastMsg?.id || String(Date.now()),
+          staffName: admin.name || admin.email || "Muschio Specialist",
+          body: msgBody,
+        }).catch((err) => console.error("Support human reply notification failed:", err));
+      }
+      return success(updated, 201);
+    }
+
+    // 28. Customer Mark Notification(s) Read
+    if (path === "notifications/read") {
+      const auth = getAuth(req);
+      if (!auth.customerId) return error("UNAUTHORIZED", "Customer authentication required", 401);
+      const now = new Date();
+      if (body?.markAll) {
+        const res = await prisma.customerNotification.updateMany({
+          where: { customerId: auth.customerId, isRead: false },
+          data: { isRead: true, readAt: now },
+        });
+        return success({ updated: res.count });
+      }
+      if (!body?.notificationId) return error("INVALID_INPUT", "notificationId or markAll is required", 400);
+      const res = await prisma.customerNotification.updateMany({
+        where: { id: String(body.notificationId), customerId: auth.customerId },
+        data: { isRead: true, readAt: now },
+      });
+      if (res.count === 0) return error("NOT_FOUND", "Notification not found", 404);
+      return success({ updated: res.count });
+    }
+
+    // 29. Admin Notification Retry & Delivery Worker
+    if (route[0] === "admin" && route[1] === "notifications" && route[2] && route[3] === "retry") {
+      const admin = await verifyAdminAuth(req);
+      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
+      const job = await NotificationService.adminRetryOutboxJob(route[2]);
+      return success(job);
+    }
+
+    if (path === "internal/notifications/process") {
+      const cronSecret = process.env.CRON_SECRET;
+      const authHeader = req.headers.get("authorization");
+      const validCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+      const admin = validCron ? null : await verifyAdminAuth(req);
+      if (!validCron && !admin) {
+        return error("UNAUTHORIZED", "Valid CRON_SECRET or admin authorization required", 401);
+      }
+      const processed = await NotificationService.processPendingOutbox(Number(body?.limit || 25));
+      return success({ count: processed.length, processed });
+    }
+
+    // 30. Signed Email Provider Delivery Webhook (SendGrid ECDSA / HMAC)
+    if (path === "webhooks/email" || path === "webhooks/email/sendgrid") {
+      const rawBody = Buffer.from(rawText || JSON.stringify(body || {}), "utf-8");
+      const headers: Record<string, string | null> = {
+        "x-twilio-email-event-webhook-signature": req.headers.get("x-twilio-email-event-webhook-signature"),
+        "x-twilio-email-event-webhook-timestamp": req.headers.get("x-twilio-email-event-webhook-timestamp"),
+        "x-muschio-email-signature": req.headers.get("x-muschio-email-signature"),
+      };
+      const outcome = await NotificationService.handleEmailDeliveryWebhook({ rawBody, headers });
+      return success(outcome);
     }
 
     // 28. Admin Audit Log Record
@@ -3547,14 +4093,16 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
           adminUserId: admin.id,
         });
 
-        // Dispatch status update email to client
+        // Dispatch structured return pickup/receipt/rejection notification + email
+        await dispatchReturnNotifications(updated, body);
+
         if (body.status) {
           EmailService.sendReturnStatusUpdate(
             updated,
             body.status,
             body.carrier,
             body.trackingNumber
-          ).catch((err) => console.error("Return status update email failed:", err));
+          ).catch(() => null);
         }
 
         return success(updated);
@@ -3570,26 +4118,114 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
         notes: body.notes,
         customerDecisionNote: body.customerDecisionNote,
       });
+      await NotificationService.notifyOrderEvent({
+        eventType: "RETURN_INSPECTED",
+        eventKey: `return:${updated.id}:inspected:${Date.now()}`,
+        order: (updated as any).order,
+        extra: {
+          returnRequestId: updated.id,
+          returnNumber: updated.returnNumber,
+          condition: body.condition || null,
+          disposition: body.disposition || null,
+          refundApproved: body.refundApproved !== false,
+          customerNote: body.customerDecisionNote || (updated as any)?.metadata?.customerDecisionNote || null,
+        },
+      }).catch((err) => console.error("Return inspect notification error:", err));
       return success(updated);
     }
 
-    // Admin Human Support Conversation Update (PATCH)
-    if (route[0] === "admin" && route[1] === "support" && route[2] === "conversations" && route[3]) {
-      const admin = await verifyAdminAuth(req);
-      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
-      const updated = await SupportService.adminUpdateConversation({
-        conversationId: route[3],
-        adminId: admin.id,
-        status: body?.status,
-        assignedAdminId: body?.assignedAdminId,
-        orderNumber: body?.orderNumber,
-      });
-      return success(updated);
-    }
     if (path === "admin/settings") {
       const admin = await verifyAdminAuth(req);
       const updated = await SettingsService.updateSettings(body, admin?.id);
+      revalidateCatalogPaths();
       return success(updated);
+    }
+
+    if (path === "admin/design-config/draft") {
+      const admin = await verifyAdminAuth(req);
+      const saved = await SettingsService.saveDesignDraft(body, {
+        id: admin?.id,
+        email: admin?.email,
+        note: body?.note,
+      });
+      return success(saved);
+    }
+
+    if (path === "admin/design-config/publish") {
+      const admin = await verifyAdminAuth(req);
+      const published = await SettingsService.publishDesignConfig(
+        body?.config !== undefined ? body.config : (Object.keys(body || {}).length ? body : undefined),
+        { id: admin?.id, email: admin?.email, note: body?.note },
+      );
+      revalidateCatalogPaths();
+      return success(published);
+    }
+
+    if (path === "admin/design-config/reset") {
+      const admin = await verifyAdminAuth(req);
+      const reset = await SettingsService.resetDesignConfig(
+        admin ? { id: admin.id, email: admin.email } : undefined,
+      );
+      revalidateCatalogPaths();
+      return success(reset);
+    }
+
+    if (path === "admin/design-config/rollback") {
+      const admin = await verifyAdminAuth(req);
+      if (!body?.versionId) {
+        return error("INVALID_INPUT", "versionId is required to rollback", 400);
+      }
+      const restored = await SettingsService.rollbackDesignConfig(
+        String(body.versionId),
+        admin ? { id: admin.id, email: admin.email } : undefined,
+      );
+      revalidateCatalogPaths();
+      return success(restored);
+    }
+
+    if (route[0] === "admin" && route[1] === "collections" && route[2] && route[3] === "design") {
+      const admin = await verifyAdminAuth(req);
+      const updated = await SettingsService.setCollectionOverride(
+        route[2],
+        body,
+        admin ? { id: admin.id, email: admin.email } : undefined,
+      );
+      revalidateCatalogPaths();
+      return success(updated);
+    }
+
+    if (path === "admin/payments/settings") {
+      const admin = await verifyAdminAuth(req);
+      const configPayload = body?.config !== undefined ? body.config : body;
+      const updated = await SettingsService.updatePaymentSettings(configPayload, {
+        id: admin?.id,
+        email: admin?.email,
+        reason: body?.reason,
+        expectedVersion: body?.expectedVersion,
+      });
+      const availability = await PaymentService.getEffectiveAvailability();
+      revalidateCatalogPaths();
+      return success({ settings: updated, availability });
+    }
+
+    if (route[0] === "admin" && route[1] === "orders" && route[2] && route[3] === "cod-collect") {
+      const admin = await verifyAdminAuth(req);
+      const outcome = await PaymentService.recordCodCollection({
+        orderId: route[2],
+        collectionReference: body?.collectionReference,
+        notes: body?.notes,
+        actor: admin ? { id: admin.id, email: admin.email } : undefined,
+      });
+      const fullOrder = await CheckoutService.getOrderById(route[2]).catch(() => null);
+      if (fullOrder) {
+        NotificationService.notifyOrderEvent({
+          eventType: "PAYMENT_CONFIRMED",
+          eventKey: `order:${fullOrder.id}:cod-collected:${outcome.collectionReference}`,
+          order: fullOrder,
+          extra: { reason: `COD collection settled (${outcome.collectionReference})` },
+        }).catch((err) => console.error("[NotificationService] COD collect dispatch failed:", err));
+      }
+      return success(outcome);
     }
 
     // 23b. Admin Promotions & Marketing Controls
@@ -3650,43 +4286,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
       return success(updated);
     }
 
-    // 24. Public Customer Review Submission
     if (path === "reviews") {
-      const auth = getAuth(req);
-      let customerId = auth.customerId;
-      if (!customerId) {
-        if (body.email) {
-          let cust = await prisma.customer.findUnique({ where: { email: body.email } });
-          if (!cust) {
-            cust = await prisma.customer.create({
-              data: {
-                email: body.email,
-                firstName: body.name || body.firstName || "Client",
-                lastName: body.lastName || "",
-              },
-            });
-          }
-          customerId = cust.id;
-        } else {
-          const defaultCust = await prisma.customer.findFirst();
-          customerId = defaultCust?.id || "guest";
-        }
-      }
-
-      if (!body.productId) return error("MISSING_PRODUCT_ID", "productId is required", 400);
-
-      const review = await ReviewsService.submitReview({
-        customerId,
-        productId: body.productId,
-        orderItemId: body.orderItemId,
-        rating: Number(body.rating) || 5,
-        title: body.title,
-        body: body.body || body.comment || "",
-        longevityRating: body.longevityRating ? Number(body.longevityRating) : undefined,
-        sillageRating: body.sillageRating ? Number(body.sillageRating) : undefined,
-        imageUrls: body.imageUrls,
-      });
-      return success(review, 201);
+      return error("METHOD_NOT_ALLOWED", "Use POST to submit a product review.", 405);
     }
 
     // 25. Admin Review Status Moderation
@@ -3699,36 +4300,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
       return success(updated);
     }
 
-    // 26. Customer Return Request (Ownership + Delivered + Remaining Qty Enforced)
     if (path === "returns") {
-      const auth = getAuth(req);
-      let resolvedOrderId = body.orderId ? String(body.orderId) : "";
-      if (!resolvedOrderId && body.orderNumber) {
-        const ord = await prisma.order.findUnique({
-          where: { orderNumber: String(body.orderNumber).trim() },
-          select: { id: true },
-        });
-        if (ord) resolvedOrderId = ord.id;
-      }
-      if (!resolvedOrderId) return error("MISSING_ORDER_ID", "orderId is required", 400);
-
-      const returnReq = await ReturnsService.requestReturn({
-        orderId: resolvedOrderId,
-        customerId: auth.customerId,
-        email: body.email,
-        phone: body.phone,
-        reason: body.reason || "Return request",
-        requestedAction: body.requestedAction || "REFUND",
-        notes: body.notes,
-        evidenceImages: body.evidenceImages,
-        items: body.items || [],
-      });
-
-      EmailService.sendReturnRequestConfirmation(returnReq).catch((err) =>
-        console.error("Return confirmation email dispatch failed:", err)
-      );
-
-      return success(returnReq, 201);
+      return error("METHOD_NOT_ALLOWED", "Use POST to create a return request", 405);
     }
 
     // 27. Admin Return Inspection & Restock
@@ -3820,6 +4393,11 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
             payload: { orderNumber: order.orderNumber, voucherCode, creditAmount, reason },
           },
         });
+        const fullOrderForCredit = await CheckoutService.getOrderById(orderId).catch(() => order);
+        await dispatchRefundNotifications({
+          order: fullOrderForCredit,
+          result: { status: "COMPLETED", action: "STORE_CREDIT", voucherCode, refundAmount: creditAmount, reason },
+        });
         return success({ refunded: true, action: "STORE_CREDIT", voucherCode, amount: creditAmount, voucher });
       }
 
@@ -3870,78 +4448,18 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
           },
         },
       });
+      const fullOrderForRefund = await CheckoutService.getOrderById(orderId).catch(() => order);
+      await dispatchRefundNotifications({
+        order: fullOrderForRefund,
+        result: { ...refundOutcome, manualConfirmationReference, reason },
+      });
       return success({ refunded: refundOutcome.status !== "PENDING", action: "REFUND", ...refundOutcome });
     }
 
-    // 29. Human Customer Support Chat (POST)
-    if (path === "support/conversations") {
-      const auth = getAuth(req);
-      const guestToken = req.headers.get("x-support-token") || body?.guestToken;
-      const ip = req.headers.get("x-forwarded-for") || "local";
-      const created = await SupportService.startConversation({
-        customerId: auth.customerId,
-        guestName: body?.guestName,
-        guestEmail: body?.guestEmail,
-        guestContactVerify: body?.guestContactVerify,
-        guestToken,
-        orderNumber: body?.orderNumber,
-        returnRequestId: body?.returnRequestId,
-        subject: body?.subject,
-        message: body?.message,
-        clientMessageId: body?.clientMessageId,
-        ip,
-      });
-      return success(created, 201);
-    }
-    if (route[0] === "support" && route[1] === "conversations" && route[2] && route[3] === "messages") {
-      const auth = getAuth(req);
-      const guestToken = req.headers.get("x-support-token");
-      const ip = req.headers.get("x-forwarded-for") || "local";
-      const sent = await SupportService.sendCustomerMessage({
-        conversationId: route[2],
-        customerId: auth.customerId,
-        guestToken,
-        body: body?.body || body?.message || "",
-        clientMessageId: body?.clientMessageId,
-        ip,
-      });
-      return success(sent, sent.deduplicated ? 200 : 201);
-    }
-    if (route[0] === "support" && route[1] === "conversations" && route[2] && route[3] === "reopen") {
-      const auth = getAuth(req);
-      const guestToken = req.headers.get("x-support-token");
-      const reopened = await SupportService.customerReopenConversation({
-        conversationId: route[2],
-        customerId: auth.customerId,
-        guestToken,
-      });
-      return success(reopened);
-    }
-    if (path === "admin/support/availability") {
-      const admin = await verifyAdminAuth(req);
-      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
-      return success(
-        await SupportService.setAvailability({
-          online: Boolean(body?.online),
-          adminId: admin.id,
-          adminName: admin.name || admin.email,
-        }),
-      );
-    }
     if (route[0] === "admin" && route[1] === "support" && route[2] === "conversations" && route[3]) {
       const admin = await verifyAdminAuth(req);
       if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
-      if (route[4] === "messages") {
-        const updated = await SupportService.adminSendMessage({
-          conversationId: route[3],
-          adminId: admin.id,
-          adminName: admin.name || admin.email,
-          body: body?.body || body?.message || "",
-          isInternal: Boolean(body?.isInternal),
-          clientMessageId: body?.clientMessageId,
-        });
-        return success(updated, 201);
-      }
+      if (route[4]) return error("METHOD_NOT_ALLOWED", "Use POST to send support messages", 405);
       const updated = await SupportService.adminUpdateConversation({
         conversationId: route[3],
         adminId: admin.id,

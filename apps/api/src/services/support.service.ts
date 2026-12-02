@@ -117,38 +117,47 @@ export class SupportService {
 
     checkRateLimit(`start:${verifiedCustomerId || params.ip || "anon"}`, 12, 60_000);
 
-    let linkedOrder: { id: string; orderNumber: string; customerId: string | null; guestEmail: string | null } | null = null;
+    let linkedOrder: { id: string; orderNumber: string; customerId: string | null } | null = null;
     if (params.orderNumber?.trim()) {
       const orderRef = params.orderNumber.trim();
       const found = await prisma.order.findUnique({
         where: { orderNumber: orderRef },
-        include: { shippingAddress: true, customer: true },
+        select: { id: true, orderNumber: true, customerId: true },
       });
       if (!found) {
         throw new ApiError(404, "ORDER_NOT_FOUND", "Referenced order was not found.");
       }
 
-      const verifyContact = String(params.guestContactVerify || params.guestEmail || "").trim().toLowerCase();
-      const verifyDigits = verifyContact.replace(/[^0-9]/g, "");
-      const orderEmail = String(found.guestEmail || found.customer?.email || "").trim().toLowerCase();
-      const orderPhone = String(found.shippingAddress?.phone || found.customer?.phone || "").replace(/[^0-9]/g, "");
       const isSignedInOwner = Boolean(verifiedCustomerId && found.customerId === verifiedCustomerId);
-      const isGuestOwner =
-        !found.customerId &&
-        Boolean(
-          (verifyContact && verifyContact === orderEmail) ||
-            (verifyDigits.length >= 6 && (orderPhone.endsWith(verifyDigits) || verifyDigits.endsWith(orderPhone))),
-        );
 
-      if (!isSignedInOwner && !isGuestOwner) {
-        throw new ApiError(403, "ORDER_ACCESS_DENIED", "Order ownership verification is required before linking an order.");
+      if (!isSignedInOwner) {
+        throw new ApiError(
+          403,
+          "ORDER_ACCESS_DENIED",
+          "Sign in to the customer account that owns this order before linking it to support.",
+        );
       }
       linkedOrder = {
         id: found.id,
         orderNumber: found.orderNumber,
         customerId: found.customerId,
-        guestEmail: orderEmail || null,
       };
+    }
+
+    let linkedReturnRequestId: string | null = null;
+    if (params.returnRequestId) {
+      const returnRequest = await prisma.returnRequest.findUnique({
+        where: { id: params.returnRequestId },
+        select: { id: true, orderId: true },
+      });
+      if (!returnRequest || !linkedOrder || returnRequest.orderId !== linkedOrder.id) {
+        throw new ApiError(
+          403,
+          "RETURN_ACCESS_DENIED",
+          "A return can only be linked after its order ownership has been verified.",
+        );
+      }
+      linkedReturnRequestId = returnRequest.id;
     }
 
     // Generate or reuse secure unguessable guest session token
@@ -176,11 +185,11 @@ export class SupportService {
           conversationCode: code,
           customerId: verifiedCustomerId,
           guestName: verifiedCustomerId ? null : senderName,
-          guestEmail: verifiedCustomerId ? null : (senderEmail || linkedOrder?.guestEmail || null),
+          guestEmail: verifiedCustomerId ? null : (senderEmail || null),
           guestSessionTokenHash: guestTokenHash,
           orderId: linkedOrder?.id || null,
           orderNumber: linkedOrder?.orderNumber || null,
-          returnRequestId: params.returnRequestId || null,
+          returnRequestId: linkedReturnRequestId,
           subject,
           status: "OPEN",
           unreadForCustomer: availability.online ? 0 : 1,
@@ -224,7 +233,7 @@ export class SupportService {
           },
         },
       });
-    });
+    }, { maxWait: 15000, timeout: 45000 });
 
     return {
       conversation: this.serializeForCustomer(conversation!),
@@ -411,7 +420,7 @@ export class SupportService {
       });
 
       return msg;
-    });
+    }, { maxWait: 15000, timeout: 45000 });
 
     const refreshed = await this.getCustomerConversation({
       conversationId: conv.id,
@@ -620,7 +629,7 @@ export class SupportService {
           diff: { isInternal, preview: cleanBody.slice(0, 100) },
         },
       }).catch(() => null);
-    });
+    }, { maxWait: 15000, timeout: 45000 });
 
     return this.adminGetConversation(conv.id, false);
   }

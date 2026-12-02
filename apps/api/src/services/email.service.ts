@@ -18,12 +18,15 @@ export interface SendEmailParams {
   html: string;
   text?: string;
   from?: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
 }
 
 export interface EmailServiceStatus {
   provider: "sendgrid" | "smtp" | "none";
   configured: boolean;
   from: string;
+  replyTo?: string;
   missing?: string[];
 }
 
@@ -104,18 +107,29 @@ export class EmailService {
     );
   }
 
+  public static getReplyToEmail(): string {
+    return (
+      process.env.EMAIL_REPLY_TO ||
+      process.env.SUPPORT_EMAIL ||
+      process.env.ADMIN_NOTIFICATION_EMAIL ||
+      "concierge@muschio.ae"
+    );
+  }
+
   public static getStatus(): EmailServiceStatus {
     const from = this.getFromEmail();
+    const replyTo = this.getReplyToEmail();
     if (this.getSendGridKey()) {
-      return { provider: "sendgrid", configured: true, from };
+      return { provider: "sendgrid", configured: true, from, replyTo };
     }
     if (this.getSmtpConfig()) {
-      return { provider: "smtp", configured: true, from };
+      return { provider: "smtp", configured: true, from, replyTo };
     }
     return {
       provider: "none",
       configured: false,
       from,
+      replyTo,
       missing: ["SENDGRID_API_KEY", "or SMTP_HOST, SMTP_USER, SMTP_PASS"],
     };
   }
@@ -126,7 +140,12 @@ export class EmailService {
   private static getTransporter(config: any): Transporter {
     const configKey = `${config.host}:${config.port}:${config.auth.user}`;
     if (!this.cachedTransporter || this.cachedTransporterConfig !== configKey) {
-      this.cachedTransporter = nodemailer.createTransport(config);
+      this.cachedTransporter = nodemailer.createTransport({
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+        ...config,
+      });
       this.cachedTransporterConfig = configKey;
     }
     return this.cachedTransporter;
@@ -135,7 +154,7 @@ export class EmailService {
   /**
    * Core transmission handler with SendGrid API -> SMTP -> Simulation Fallback
    */
-  public static async sendEmail({ to, subject, html, text, from }: SendEmailParams): Promise<{
+  public static async sendEmail({ to, subject, html, text, from, replyTo, headers }: SendEmailParams): Promise<{
     success: boolean;
     simulated: boolean;
     provider?: string;
@@ -145,9 +164,15 @@ export class EmailService {
   }> {
     const sanitizeHeader = (value: string): string => value.replace(/[\r\n]+/g, " ").trim();
     const fromAddress = sanitizeHeader(from || this.getFromEmail());
+    const replyToAddress = sanitizeHeader(replyTo || this.getReplyToEmail());
     const toAddresses = (Array.isArray(to) ? to : [to]).map((addr) => sanitizeHeader(String(addr)));
     const safeSubject = sanitizeHeader(subject);
     const plainText = text || this.stripHtmlToText(html);
+    const mergedHeaders = {
+      "X-Muschio-Transactional": "true",
+      "Auto-Submitted": "auto-generated",
+      ...(headers || {}),
+    };
 
     // 1. SendGrid API (Native REST fetch, non-blocking)
     const sendGridKey = this.getSendGridKey();
@@ -163,7 +188,12 @@ export class EmailService {
           body: JSON.stringify({
             personalizations: [{ to: toAddresses.map((email) => ({ email })) }],
             from: { email: fromEmailOnly, name: "Muschio Haute Parfumerie" },
+            reply_to: { email: replyToAddress.replace(/^.*<([^>]+)>.*$/, "$1").trim() },
             subject: safeSubject,
+            headers: mergedHeaders,
+            tracking_settings: {
+              subscription_tracking: { enable: false },
+            },
             content: [
               { type: "text/plain", value: plainText },
               { type: "text/html", value: html },
@@ -177,7 +207,8 @@ export class EmailService {
           return { success: false, simulated: false, provider: "sendgrid", error: errText };
         }
 
-        return { success: true, simulated: false, provider: "sendgrid", id: `sg-${Date.now()}` };
+        const sgMessageId = res.headers.get("x-message-id") || `sg-${Date.now()}`;
+        return { success: true, simulated: false, provider: "sendgrid", id: sgMessageId };
       } catch (err: any) {
         console.error("[EmailService:SendGrid] Delivery Exception:", err);
         return { success: false, simulated: false, provider: "sendgrid", error: err.message };
@@ -191,10 +222,12 @@ export class EmailService {
         const transporter = this.getTransporter(smtpConfig);
         const info = await transporter.sendMail({
           from: fromAddress,
+          replyTo: replyToAddress,
           to: toAddresses.join(", "),
           subject: safeSubject,
           text: plainText,
           html,
+          headers: mergedHeaders,
         });
 
         return { success: true, simulated: false, provider: "smtp", id: info.messageId };
@@ -471,10 +504,10 @@ export class EmailService {
                 <tr>
                   <td>
                     <div style="font-size: 11px; color: #C5A265; font-weight: 600; letter-spacing: 0.05em; margin-bottom: 4px;">
-                      ✨ The Muschio Client Privilege &amp; 7-Day Guarantee
+                      Return Support
                     </div>
                     <div style="font-size: 11px; color: #A8A194; line-height: 1.5;">
-                      Every full-size flacon includes an official 2ml matching discovery vial. Experience the scent on your skin first; the flacon remains returnable within 7 days if the bespoke wax seal remains intact.
+                      If you need help with an item after delivery, submit a return request for review under the current return policy.
                     </div>
                   </td>
                 </tr>
@@ -754,7 +787,7 @@ export class EmailService {
   }
 
   /**
-   * Confirmation sent to customer upon 7-Day Guarantee Return Request submission
+   * Confirmation sent to the customer when a return request is submitted.
    */
   public static async sendReturnRequestConfirmation(returnRequest: any, order?: any) {
     const recipient =
@@ -798,7 +831,7 @@ export class EmailService {
                 MUSCHIO
               </div>
               <div style="font-size: 10px; letter-spacing: 0.25em; text-transform: uppercase; color: #C5A265; margin-top: 4px;">
-                HAUTE PARFUMERIE • 7-DAY GUARANTEE
+                RETURN REQUEST RECEIVED
               </div>
             </td>
           </tr>
@@ -820,7 +853,7 @@ export class EmailService {
           <tr>
             <td style="padding: 10px 30px 20px 30px; font-size: 14px; line-height: 1.7; color: #D6D0C2;">
               Dear <strong>${customerName}</strong>,<br /><br />
-              We have received your 7-day privilege return request. A Muschio white-glove courier dispatch will be scheduled to collect your parcel.<br /><br />
+              We have received your return request. Our team will review it and contact you with the available next steps. No collection is booked until we confirm it with you.<br /><br />
               <div style="background-color: #121212; border: 1px solid #222; padding: 14px; margin: 15px 0;">
                 <strong style="color: #C5A265; font-size: 12px; text-transform: uppercase;">Return Flacons:</strong><br />
                 <span style="font-size: 13px; color: #E5E5E5;">${itemsSummary || "1 x Flacon Return"}</span>

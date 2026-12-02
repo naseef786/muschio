@@ -211,7 +211,7 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
     void fetchAvailability();
     void fetchConversationsList();
     if (launchOptions.orderNumber || launchOptions.prefillMessage || launchOptions.subject) {
-      setOrderNumberInput(launchOptions.orderNumber || "");
+      setOrderNumberInput(isLoggedIn ? launchOptions.orderNumber || "" : "");
       setSubjectInput(launchOptions.subject || (launchOptions.orderNumber ? `Order ${launchOptions.orderNumber} Support` : ""));
       setInitialMessage(launchOptions.prefillMessage || "");
       if (launchOptions.guestEmail) setGuestEmail(launchOptions.guestEmail);
@@ -219,7 +219,7 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
       setActiveId(null);
       setActiveConv(null);
     }
-  }, [isOpen, launchOptions, fetchAvailability, fetchConversationsList]);
+  }, [isOpen, isLoggedIn, launchOptions, fetchAvailability, fetchConversationsList]);
 
   // Initial load of existing guest/account unread indicator
   useEffect(() => {
@@ -286,9 +286,8 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
         body: JSON.stringify({
           guestName: isLoggedIn ? undefined : guestName.trim() || undefined,
           guestEmail: isLoggedIn ? user?.email : guestEmail.trim() || undefined,
-          guestContactVerify: launchOptions.guestContactVerify || guestEmail.trim() || undefined,
-          orderNumber: orderNumberInput.trim() || undefined,
-          returnRequestId: launchOptions.returnRequestId || undefined,
+          orderNumber: isLoggedIn ? orderNumberInput.trim() || undefined : undefined,
+          returnRequestId: isLoggedIn ? launchOptions.returnRequestId || undefined : undefined,
           subject: subjectInput.trim() || undefined,
           message: cleanMsg,
           clientMessageId: `start-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -509,6 +508,7 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
                     <button
                       key={conv.id}
                       type="button"
+                      data-testid={`support-thread-item-${conv.conversationCode}`}
                       onClick={() => void openThread(conv.id)}
                       className="w-full text-start p-3 border border-luxury-border bg-luxury-canvas hover:border-luxury-text transition-colors space-y-1"
                     >
@@ -584,18 +584,27 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
                 </div>
               )}
 
-              <div>
-                <label className="block text-[11px] font-medium text-luxury-muted mb-1">
-                  {c("Order Number (Optional)", "رقم الطلب (اختياري)")}
-                </label>
-                <input
-                  type="text"
-                  value={orderNumberInput}
-                  onChange={(e) => setOrderNumberInput(e.target.value)}
-                  placeholder="MSC-2026-..."
-                  className="w-full p-2 border border-luxury-border bg-luxury-canvas text-luxury-text text-xs font-mono focus:outline-none focus:border-luxury-text"
-                />
-              </div>
+              {isLoggedIn ? (
+                <div>
+                  <label className="block text-[11px] font-medium text-luxury-muted mb-1">
+                    {c("Order Number (Optional)", "رقم الطلب (اختياري)")}
+                  </label>
+                  <input
+                    type="text"
+                    value={orderNumberInput}
+                    onChange={(e) => setOrderNumberInput(e.target.value)}
+                    placeholder="MSC-2026-..."
+                    className="w-full p-2 border border-luxury-border bg-luxury-canvas text-luxury-text text-xs font-mono focus:outline-none focus:border-luxury-text"
+                  />
+                </div>
+              ) : launchOptions.orderNumber ? (
+                <p className="p-2.5 border border-luxury-border bg-luxury-surface2 text-[11px] leading-relaxed text-luxury-muted">
+                  {c(
+                    "Sign in to securely link this order. You can still send a general message now.",
+                    "سجّل الدخول لربط هذا الطلب بأمان. لا يزال بإمكانك إرسال رسالة عامة الآن.",
+                  )}
+                </p>
+              ) : null}
 
               <div>
                 <label className="block text-[11px] font-medium text-luxury-muted mb-1">

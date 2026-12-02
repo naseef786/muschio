@@ -14,18 +14,37 @@ import { StorefrontProductSchema, StorefrontProduct } from "@muschio/types";
 import { StorefrontOrderSchema, StorefrontOrder } from "@muschio/types";
 
 export function resolveApiBase(): string {
-  // If window is defined (browser/client-side, e.g. mobile Safari / Chrome)
+  // On the browser client, always use relative /api/v1 when running on same-origin,
+  // localhost/127.0.0.1, or a preview (*.vercel.app) domain so baked production URLs
+  // cannot hijack local production builds or preview deployments.
   if (typeof window !== "undefined") {
     const envUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
     if (envUrl && envUrl.startsWith("http")) {
-      return envUrl.endsWith("/api/v1") ? envUrl : `${envUrl}/api/v1`;
+      try {
+        const targetOrigin = new URL(envUrl).origin;
+        const currentHost = window.location.hostname;
+        const isLocalBrowser = currentHost === "localhost" || currentHost === "127.0.0.1";
+        const isPreviewBrowser = currentHost.endsWith(".vercel.app");
+        if (targetOrigin === window.location.origin || isLocalBrowser || isPreviewBrowser) {
+          return "/api/v1";
+        }
+        return envUrl.endsWith("/api/v1") ? envUrl : `${envUrl}/api/v1`;
+      } catch {
+        return "/api/v1";
+      }
     }
-    // Always use relative /api/v1 on the client so it works on any origin
     return "/api/v1";
   }
 
   // Server-side (SSR in Node.js / Vercel Serverless Function)
-  const envUrl = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL)?.replace(/\/$/, "");
+  if (process.env.API_URL?.startsWith("http")) {
+    const apiUrl = process.env.API_URL.replace(/\/$/, "");
+    return apiUrl.endsWith("/api/v1") ? apiUrl : `${apiUrl}/api/v1`;
+  }
+  if (process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}/api/v1`;
+  }
+  const envUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
   if (envUrl && envUrl.startsWith("http")) {
     return envUrl.endsWith("/api/v1") ? envUrl : `${envUrl}/api/v1`;
   }
@@ -81,7 +100,7 @@ async function guestToken(): Promise<string | null> {
 }
 
 function isSecuredEndpoint(endpoint: string): boolean {
-  return /^\/(cart|checkout|orders|payments\/session|auth\/(me|profile)|customers\/(addresses|sync))(\/|\?|$)/.test(
+  return /^\/(cart|checkout|orders|notifications|payments\/session|auth\/(me|profile)|customers\/(addresses|sync))(\/|\?|$)/.test(
     endpoint,
   );
 }
@@ -533,11 +552,12 @@ export const muschioApi = {
   },
   async getOrderTracking(
     orderNumber: string,
-    options?: { email?: string; phone?: string },
+    options?: { email?: string; phone?: string; token?: string },
   ): Promise<any | null> {
     const params = new URLSearchParams();
     if (options?.email) params.append("email", options.email);
     if (options?.phone) params.append("phone", options.phone);
+    if (options?.token) params.append("token", options.token);
     const queryString = params.toString();
 
     return apiRequest<any>(
@@ -545,18 +565,43 @@ export const muschioApi = {
       { cache: "no-store" },
     );
   },
-  async getPaymentAvailability(): Promise<{ methods: string[] } | null> {
-    return apiRequest<{ methods: string[] }>("/payments/availability", {
+  async getPaymentAvailability(context?: {
+    country?: string;
+    emirate?: string;
+    subtotal?: number;
+    deliveryServiceId?: string;
+  }): Promise<{
+    methods: string[];
+    preferredMethod?: string | null;
+    allDisabled?: boolean;
+    stripeConfigured?: boolean;
+    methodConfigs?: Record<string, any>;
+    codRules?: { serviceChargeAed?: number; minOrderAed?: number | null; maxOrderAed?: number | null };
+    suspendCheckoutReasonEn?: string;
+    suspendCheckoutReasonAr?: string;
+    reasons?: Record<string, string>;
+    version?: number;
+  } | null> {
+    const params = new URLSearchParams();
+    if (context?.country) params.set("country", context.country);
+    if (context?.emirate) params.set("emirate", context.emirate);
+    if (typeof context?.subtotal === "number" && Number.isFinite(context.subtotal)) {
+      params.set("subtotal", String(context.subtotal));
+    }
+    if (context?.deliveryServiceId) params.set("deliveryServiceId", context.deliveryServiceId);
+    const qs = params.toString();
+    return apiRequest(`/payments/availability${qs ? `?${qs}` : ""}`, {
       cache: "no-store",
     });
   },
   async getOrder(
     orderNumber: string,
-    options?: { email?: string; phone?: string },
+    options?: { email?: string; phone?: string; token?: string },
   ): Promise<StorefrontOrder | null> {
     const params = new URLSearchParams();
     if (options?.email) params.append("email", options.email);
     if (options?.phone) params.append("phone", options.phone);
+    if (options?.token) params.append("token", options.token);
     const queryString = params.toString();
 
     const result = await apiRequest<unknown>(
@@ -570,6 +615,18 @@ export const muschioApi = {
     const result = await apiRequest<unknown>("/orders", { cache: "no-store" });
     const parsed = z.array(StorefrontOrderSchema).safeParse(result);
     return parsed.success ? parsed.data : null;
+  },
+  async getMyNotifications(): Promise<{ notifications: any[]; unreadCount: number } | null> {
+    return apiRequest<{ notifications: any[]; unreadCount: number }>("/notifications", {
+      cache: "no-store",
+    });
+  },
+  async markNotificationRead(payload: { notificationId?: string; markAll?: boolean }): Promise<{ updated: number } | null> {
+    return apiRequest<{ updated: number }>("/notifications/read", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
   },
 
   // Customer Authentication & Private Client Privilege

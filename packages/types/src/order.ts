@@ -18,13 +18,13 @@ export type OrderState = z.infer<typeof OrderStateSchema>;
 export const AddressSchema = z.object({
   id: z.string().uuid().optional(),
   fullName: z.string().min(2),
-  phone: z.string().min(8), // UAE/GCC format e.g. +971501234567
+  phone: z.string().min(8), // UAE format e.g. +971501234567
   email: z.string().email(),
   addressLine1: z.string().min(3),
   addressLine2: z.string().optional().nullable(),
-  city: z.string().min(1), // Dubai, Abu Dhabi, Riyadh, etc.
+  city: z.string().min(1), // Dubai, Abu Dhabi, Sharjah, etc.
   stateOrEmirate: z.string().min(1),
-  country: z.string().default("AE"), // AE, SA, QA, KW, BH, OM
+  country: z.literal("AE").default("AE"),
   postalCode: z.string().optional().nullable(),
 });
 export type Address = z.infer<typeof AddressSchema>;

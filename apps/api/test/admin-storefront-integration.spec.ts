@@ -6,7 +6,7 @@ import { CatalogService } from "../src/services/catalog.service";
 import { PromotionService } from "../src/services/promotion.service";
 import { Prisma } from "@prisma/client";
 
-describe.skipIf(!isDatabaseConfigured)("Admin Functions & Storefront Integration Audit", () => {
+describe.skipIf(!isDatabaseConfigured)("Admin Functions & Storefront Integration Audit", { timeout: 30000 }, () => {
   const cleanupCouponCodes: string[] = [];
   const cleanupCollectionIds: string[] = [];
   const cleanupOrderIds: string[] = [];

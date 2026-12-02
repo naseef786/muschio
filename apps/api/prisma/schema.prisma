@@ -810,6 +810,7 @@ model Customer {
   loyaltyTransactions LoyaltyTransaction[]
   loyaltyReservations LoyaltyReservation[]
   supportConversations SupportConversation[]
+  notifications        CustomerNotification[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
@@ -1578,4 +1579,80 @@ model SupportMessage {
 
   @@unique([conversationId, clientMessageId])
   @@index([conversationId, createdAt])
+}
+
+// -------------------------------------------------------------
+// 11. CUSTOMER NOTIFICATIONS & DURABLE TRANSACTIONAL OUTBOX
+// -------------------------------------------------------------
+
+enum NotificationChannel {
+  EMAIL
+  IN_APP
+  WHATSAPP
+}
+
+enum NotificationDeliveryState {
+  QUEUED
+  SENDING
+  PROVIDER_ACCEPTED
+  DELIVERED
+  BOUNCED
+  FAILED
+  SKIPPED
+}
+
+model CustomerNotification {
+  id                    String    @id @default(uuid())
+  customerId            String
+  orderId               String?
+  orderNumber           String?
+  returnRequestId       String?
+  supportConversationId String?
+  eventType             String
+  eventKey              String    @unique
+  titleEn               String
+  titleAr               String
+  bodyEn                String    @db.Text
+  bodyAr                String    @db.Text
+  actionUrl             String?
+  isRead                Boolean   @default(false)
+  readAt                DateTime?
+  metadata              Json?
+  customer              Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  createdAt             DateTime  @default(now())
+
+  @@index([customerId, isRead, createdAt])
+  @@index([customerId, createdAt])
+  @@index([orderId])
+}
+
+model NotificationOutbox {
+  id                String                    @id @default(uuid())
+  eventKey          String                    @unique
+  orderId           String?
+  orderNumber       String?
+  customerId        String?
+  channel           NotificationChannel       @default(EMAIL)
+  eventType         String
+  locale            String                    @default("en")
+  recipientEmail    String?
+  subject           String?
+  htmlBody          String?                   @db.Text
+  textBody          String?                   @db.Text
+  state             NotificationDeliveryState @default(QUEUED)
+  attemptCount      Int                       @default(0)
+  maxAttempts       Int                       @default(5)
+  nextRetryAt       DateTime?
+  provider          String?
+  providerMessageId String?
+  lastError         String?                   @db.Text
+  payload           Json?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  @@index([state, nextRetryAt])
+  @@index([orderId, createdAt])
+  @@index([providerMessageId])
 }

@@ -13,6 +13,7 @@ import { CartProvider } from "../../context/cart-context";
 import { WishlistProvider } from "../../context/wishlist-context";
 import { CompareProvider } from "../../context/compare-context";
 import { SupportProvider } from "../../context/support-context";
+import { StorefrontDesignProvider } from "../../context/storefront-design-context";
 import { CurrencyProvider } from "../../context/currency-context";
 import { CompareBar } from "../../components/compare-bar";
 import { FloatingCartBar } from "../../components/floating-cart-bar";
@@ -160,15 +161,18 @@ export default async function RootLayout(
   let liveBrands: any[] = [];
   let liveNotes: any[] = [];
   let liveSettings: any = null;
+  let liveDesignConfig: any = null;
   try {
-    const [b, n, s] = await Promise.all([
+    const [b, n, s, d] = await Promise.all([
       CatalogService.getBrands().catch(() => muschioApi.getBrands()),
       NotesService.getNotes({ limit: 6 }).then((res: any) => res?.items || res || []).catch(() => muschioApi.getNotes({ limit: 6 })),
       SettingsService.getSettings().catch(() => null),
+      SettingsService.getPublishedDesignConfig().catch(() => null),
     ]);
     liveBrands = Array.isArray(b) ? b : [];
     liveNotes = Array.isArray(n) ? n : [];
     liveSettings = s;
+    liveDesignConfig = d;
   } catch (err) {
     console.warn("Could not load layout navigation items:", err);
   }
@@ -189,27 +193,29 @@ export default async function RootLayout(
       <body className={`${figtree.className} ${figtree.variable} ${cairo.variable} font-sans min-h-screen flex flex-col bg-luxury-canvas text-luxury-text selection:bg-accent selection:text-white transition-colors duration-300 w-full max-w-full overflow-x-hidden`}>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
-            <AuthProvider>
-              <CurrencyProvider>
-                <CartProvider freeShippingThreshold={liveSettings?.freeShippingThreshold || 500}>
-                  <WishlistProvider>
-                    <CompareProvider>
-                      <SupportProvider>
-                        <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:bg-luxury-surface focus:p-4">{locale === "ar" ? "انتقل إلى المحتوى" : "Skip to content"}</a>
-                        <Header locale={locale as Locale} initialBrands={liveBrands} initialNotes={liveNotes} initialSettings={liveSettings} />
-                        <main id="main-content" className="flex-1 w-full max-w-full overflow-x-hidden">{children}</main>
-                        <Footer locale={locale as Locale} brands={liveBrands} settings={liveSettings} />
-                        <FloatingWhatsApp locale={locale as Locale} settings={liveSettings} />
-                        <SupportChatWidget locale={locale as Locale} />
-                        <CompareBar locale={locale as Locale} />
-                        <FloatingCartBar locale={locale as Locale} />
-                        <AuthModal locale={locale as Locale} />
-                      </SupportProvider>
-                    </CompareProvider>
-                  </WishlistProvider>
-                </CartProvider>
-              </CurrencyProvider>
-            </AuthProvider>
+            <StorefrontDesignProvider initialConfig={liveDesignConfig}>
+              <AuthProvider>
+                <CurrencyProvider>
+                  <CartProvider freeShippingThreshold={liveSettings?.freeShippingThreshold || 500}>
+                    <WishlistProvider>
+                      <CompareProvider>
+                        <SupportProvider>
+                          <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:bg-luxury-surface focus:p-4">{locale === "ar" ? "انتقل إلى المحتوى" : "Skip to content"}</a>
+                          <Header locale={locale as Locale} initialBrands={liveBrands} initialNotes={liveNotes} initialSettings={liveSettings} />
+                          <main id="main-content" className="flex-1 w-full max-w-full overflow-x-hidden">{children}</main>
+                          <Footer locale={locale as Locale} brands={liveBrands} settings={liveSettings} footerDesign={liveDesignConfig?.footer} />
+                          <FloatingWhatsApp locale={locale as Locale} settings={liveSettings} />
+                          <SupportChatWidget locale={locale as Locale} />
+                          <CompareBar locale={locale as Locale} />
+                          <FloatingCartBar locale={locale as Locale} />
+                          <AuthModal locale={locale as Locale} />
+                        </SupportProvider>
+                      </CompareProvider>
+                    </WishlistProvider>
+                  </CartProvider>
+                </CurrencyProvider>
+              </AuthProvider>
+            </StorefrontDesignProvider>
           </ThemeProvider>
         </NextIntlClientProvider>
       </body>

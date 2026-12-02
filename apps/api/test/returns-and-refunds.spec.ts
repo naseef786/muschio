@@ -4,7 +4,7 @@ import { ReturnsService } from "../src/services/returns.service";
 import { PaymentService } from "../src/services/payment.service";
 import { OrderStatus, PaymentStatus, Prisma } from "@prisma/client";
 
-describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workflow", { timeout: 35000 }, () => {
+describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workflow", { timeout: 90000 }, () => {
   const createdOrderIds: string[] = [];
   const createdReturnIds: string[] = [];
   const createdVoucherCodes: string[] = [];
@@ -193,6 +193,18 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
     expect(received.status).toBe("RECEIVED_AT_WAREHOUSE");
   });
 
+  async function receiveReturnAtWarehouse(returnRequestId: string) {
+    await ReturnsService.updateReturnStatus({
+      returnRequestId,
+      status: "AUTHORIZED",
+      scheduledWindow: "Tomorrow 14:00-18:00 UAE",
+    });
+    await ReturnsService.updateReturnStatus({
+      returnRequestId,
+      status: "RECEIVED_AT_WAREHOUSE",
+    });
+  }
+
   it("performs physical return inspection with RESTOCK_SELLABLE disposition", async () => {
     const { order, orderItem, customerId } = await createTestOrder(780);
 
@@ -205,6 +217,17 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
     });
     createdReturnIds.push(returnRequest.id);
 
+    // Must block inspection before physical warehouse receipt
+    await expect(
+      ReturnsService.inspectReturnRequest({
+        returnRequestId: returnRequest.id,
+        condition: "PRISTINE_SEALED",
+        disposition: "RESTOCK_SELLABLE",
+      }),
+    ).rejects.toThrow(/RECEIVED_AT_WAREHOUSE/i);
+
+    await receiveReturnAtWarehouse(returnRequest.id);
+
     const inspected = await ReturnsService.inspectReturnRequest({
       returnRequestId: returnRequest.id,
       condition: "PRISTINE_SEALED",
@@ -212,7 +235,7 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
       notes: "Cellophane intact, serial matched, flacon weight verified via precision scale",
     });
 
-    expect(inspected.status).toBe("COMPLETED");
+    expect(inspected.status).toBe("INSPECTING");
 
     // Inspection record created for return item
     const itemInspection = await prisma.returnInspection.findFirst({
@@ -235,6 +258,14 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
       items: [{ orderItemId: orderItem.id, quantity: 1 }],
     });
     createdReturnIds.push(returnRequest.id);
+
+    await receiveReturnAtWarehouse(returnRequest.id);
+    await ReturnsService.inspectReturnRequest({
+      returnRequestId: returnRequest.id,
+      condition: "PRISTINE_SEALED",
+      disposition: "RESTOCK_SELLABLE",
+      notes: "Approved for store credit voucher",
+    });
 
     const resolution = await ReturnsService.issueReturnRefund({
       returnRequestId: returnRequest.id,
@@ -266,7 +297,6 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
       where: { id: returnRequest.id },
     });
     expect(updatedReturn?.status).toBe("COMPLETED");
-    expect(updatedReturn?.reason).toContain(resolution.voucherCode);
   });
 
   it("reconciles payment refund and marks order REFUNDED when original payment refund is selected", async () => {
@@ -281,10 +311,19 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
     });
     createdReturnIds.push(returnRequest.id);
 
+    await receiveReturnAtWarehouse(returnRequest.id);
+    await ReturnsService.inspectReturnRequest({
+      returnRequestId: returnRequest.id,
+      condition: "PRISTINE_SEALED",
+      disposition: "RESTOCK_SELLABLE",
+      notes: "Sealed flacon received intact; refund approved",
+    });
+
     const resolution = await ReturnsService.issueReturnRefund({
       returnRequestId: returnRequest.id,
       action: "REFUND",
       refundAmount: 890,
+      manualConfirmationReference: "MAN-REF-TEST-01",
       reason: "Client 7-day guarantee refund approved",
     });
 

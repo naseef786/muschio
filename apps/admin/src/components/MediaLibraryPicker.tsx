@@ -7,6 +7,7 @@ interface MediaAsset {
   width: number;
   height: number;
   format: string;
+  originalFilename?: string;
 }
 
 interface MediaLibraryPickerProps {
@@ -56,7 +57,13 @@ export function MediaLibraryPicker({ images, onChange, authHeaders, folder = "mu
 
   const filteredAssets = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return term ? assets.filter((asset) => asset.publicId.toLowerCase().includes(term)) : assets;
+    return term
+      ? assets.filter(
+          (asset) =>
+            asset.publicId.toLowerCase().includes(term) ||
+            asset.originalFilename?.toLowerCase().includes(term),
+        )
+      : assets;
   }, [assets, search]);
 
   const toggle = (url: string) => setSelected((current) => current.includes(url) ? current.filter((item) => item !== url) : [...current, url]);
@@ -84,10 +91,10 @@ export function MediaLibraryPicker({ images, onChange, authHeaders, folder = "mu
         </div>
         <div className="min-h-[260px] flex-1 overflow-y-auto p-4">
           {loading ? <div className="flex h-48 items-center justify-center text-neutral-500"><Loader2 size={20} className="animate-spin" /></div> : error ? <p className="p-6 text-center text-xs text-red-600">{error}</p> : filteredAssets.length === 0 ? <p className="p-6 text-center text-xs text-neutral-500">No images found in this folder.</p> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-6">
-            {filteredAssets.map((asset) => { const isSelected = selected.includes(asset.secureUrl); return <button key={asset.publicId} type="button" onClick={() => toggle(asset.secureUrl)} className={`group relative aspect-square overflow-hidden rounded-md border-2 bg-neutral-100 text-left dark:bg-neutral-900 ${isSelected ? "border-black dark:border-white" : "border-transparent hover:border-neutral-400"}`} title={asset.publicId}>
-              <img src={asset.secureUrl} alt={asset.publicId} className="h-full w-full object-cover" />
+            {filteredAssets.map((asset) => { const isSelected = selected.includes(asset.secureUrl); return <button key={asset.publicId} type="button" onClick={() => toggle(asset.secureUrl)} className={`group relative aspect-square overflow-hidden rounded-md border-2 bg-neutral-100 text-left dark:bg-neutral-900 ${isSelected ? "border-black dark:border-white" : "border-transparent hover:border-neutral-400"}`} title={asset.originalFilename || asset.publicId}>
+              <img src={asset.secureUrl} alt={asset.originalFilename || asset.publicId} className="h-full w-full object-cover" />
               {isSelected && <span className="absolute end-1.5 top-1.5 rounded-full bg-black p-1 text-white dark:bg-white dark:text-black"><Check size={11} /></span>}
-              <span className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-1.5 py-1 text-xs text-white">{asset.publicId.split("/").pop()}</span>
+              <span className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-1.5 py-1 text-xs text-white">{asset.originalFilename || asset.publicId.split("/").pop()}</span>
             </button>; })}
           </div>}
         </div>

@@ -64,7 +64,7 @@ export function FloatingWhatsApp({
         <svg
           width={30}
           height={30}
-          className="w-7 h-7 sm:w-8 sm:h-8 fill-white drop-shadow-sm transition-transform duration-200 group-hover:scale-105"
+          className="w-7 h-7 sm:w-8 sm:h-8 fill-current drop-shadow-sm transition-transform duration-200 group-hover:scale-105"
           viewBox="0 0 24 24"
           aria-hidden="true"
         >

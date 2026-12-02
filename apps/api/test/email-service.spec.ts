@@ -199,7 +199,7 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       expect(callArgs.html).toContain("Blue Sapphire Supercharged");
       expect(callArgs.html).toContain("1,850.00");
       expect(callArgs.html).toContain("Complimentary");
-      expect(callArgs.html).toContain("7-Day Guarantee");
+      expect(callArgs.html).toContain("current return policy");
       expect(callArgs.html).toContain("Track Order Status Live");
       expect(callArgs.html).toContain("DXB-2026-7788");
     });

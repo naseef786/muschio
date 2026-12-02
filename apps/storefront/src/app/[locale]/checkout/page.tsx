@@ -45,7 +45,74 @@ export default function CheckoutPage(
   const { items, subtotal, shipping: baseShipping, clearCart } = useCart();
   const [paymentMethod, setPaymentMethod] = useState<
     "CREDIT_CARD" | "APPLE_PAY" | "GOOGLE_PAY" | "CASH_ON_DELIVERY" | "TABBY" | "TAMARA"
-  >("CREDIT_CARD");
+  >("CASH_ON_DELIVERY");
+
+  const [paymentAvailability, setPaymentAvailability] = useState<{
+    loaded: boolean;
+    methods: string[];
+    preferredMethod: string | null;
+    allDisabled: boolean;
+    methodConfigs: Record<string, any>;
+    codRules: { serviceChargeAed?: number; minOrderAed?: number | null; maxOrderAed?: number | null };
+    suspendCheckoutReasonEn: string;
+    suspendCheckoutReasonAr: string;
+    reasons: Record<string, string>;
+  }>({
+    loaded: false,
+    methods: [],
+    preferredMethod: null,
+    allDisabled: false,
+    methodConfigs: {},
+    codRules: { serviceChargeAed: 0 },
+    suspendCheckoutReasonEn: "",
+    suspendCheckoutReasonAr: "",
+    reasons: {},
+  });
+
+  const cardPaymentsAvailable = paymentAvailability.loaded && paymentAvailability.methods.includes("CREDIT_CARD");
+  const applePayAvailable = paymentAvailability.loaded && paymentAvailability.methods.includes("APPLE_PAY");
+  const googlePayAvailable = paymentAvailability.loaded && paymentAvailability.methods.includes("GOOGLE_PAY");
+  const codAvailable = paymentAvailability.loaded && paymentAvailability.methods.includes("CASH_ON_DELIVERY");
+
+  const applyAvailabilitySnapshot = useCallback((res: Awaited<ReturnType<typeof muschioApi.getPaymentAvailability>>) => {
+    if (!res || !Array.isArray(res.methods)) {
+      // Fail closed when authoritative payment config cannot be reached
+      setPaymentAvailability({
+        loaded: true,
+        methods: [],
+        preferredMethod: null,
+        allDisabled: true,
+        methodConfigs: {},
+        codRules: { serviceChargeAed: 0 },
+        suspendCheckoutReasonEn: "",
+        suspendCheckoutReasonAr: "",
+        reasons: {},
+      });
+      return [] as string[];
+    }
+    const methods = res.methods;
+    setPaymentAvailability({
+      loaded: true,
+      methods,
+      preferredMethod: res.preferredMethod ?? null,
+      allDisabled: Boolean(res.allDisabled || methods.length === 0),
+      methodConfigs: res.methodConfigs || {},
+      codRules: res.codRules || { serviceChargeAed: 0 },
+      suspendCheckoutReasonEn: res.suspendCheckoutReasonEn || "",
+      suspendCheckoutReasonAr: res.suspendCheckoutReasonAr || "",
+      reasons: res.reasons || {},
+    });
+    setPaymentMethod((prev) => {
+      if (methods.includes(prev)) return prev;
+      if (res.preferredMethod && methods.includes(res.preferredMethod)) {
+        return res.preferredMethod as any;
+      }
+      if (methods.includes("CREDIT_CARD")) return "CREDIT_CARD";
+      if (methods.includes("CASH_ON_DELIVERY")) return "CASH_ON_DELIVERY";
+      return (methods[0] as any) || "CASH_ON_DELIVERY";
+    });
+    return methods;
+  }, []);
 
   // Browser-aware wallet availability (Apple Pay on Safari/iOS, Google Pay on Chrome/Android/Desktop non-Safari)
   const [walletSupport, setWalletSupport] = useState<{
@@ -66,7 +133,8 @@ export default function CheckoutPage(
     let hasApplePayApi = false;
     try {
       hasApplePayApi = Boolean(
-        (window as any).ApplePaySession &&
+        window.isSecureContext &&
+          (window as any).ApplePaySession &&
           typeof (window as any).ApplePaySession.canMakePayments === "function" &&
           (window as any).ApplePaySession.canMakePayments(),
       );
@@ -74,19 +142,22 @@ export default function CheckoutPage(
       hasApplePayApi = false;
     }
 
-    const applePay = hasApplePayApi || isSafari || isIOS;
-    const googlePay = !isSafari && !isIOS;
+    const canUsePaymentRequest = typeof (window as any).PaymentRequest === "function";
+    const applePay = hasApplePayApi && (isSafari || isIOS);
+    const googlePay = window.isSecureContext && canUsePaymentRequest && !isSafari && !isIOS;
     setWalletSupport({ detected: true, applePay, googlePay });
   }, []);
 
   useEffect(() => {
     if (!walletSupport.detected) return;
-    if (paymentMethod === "APPLE_PAY" && !walletSupport.applePay) {
-      setPaymentMethod("CREDIT_CARD");
-    } else if (paymentMethod === "GOOGLE_PAY" && !walletSupport.googlePay) {
-      setPaymentMethod("CREDIT_CARD");
+    if (paymentMethod === "APPLE_PAY" && (!walletSupport.applePay || !applePayAvailable)) {
+      setPaymentMethod(cardPaymentsAvailable ? "CREDIT_CARD" : "CASH_ON_DELIVERY");
+    } else if (paymentMethod === "GOOGLE_PAY" && (!walletSupport.googlePay || !googlePayAvailable)) {
+      setPaymentMethod(cardPaymentsAvailable ? "CREDIT_CARD" : "CASH_ON_DELIVERY");
+    } else if (paymentMethod === "CREDIT_CARD" && paymentAvailability.loaded && !cardPaymentsAvailable) {
+      setPaymentMethod("CASH_ON_DELIVERY");
     }
-  }, [walletSupport, paymentMethod]);
+  }, [walletSupport, paymentMethod, paymentAvailability.loaded, cardPaymentsAvailable, applePayAvailable, googlePayAvailable]);
 
   // Voucher / Promotion State
   const [promoCode, setPromoCode] = useState("");
@@ -153,7 +224,7 @@ export default function CheckoutPage(
     addressLine1: "",
     city: "Dubai",
     stateOrEmirate: "Dubai",
-    country: "AE",
+    country: "AE" as const,
   });
 
   const [loading, setLoading] = useState(false);
@@ -178,7 +249,7 @@ export default function CheckoutPage(
           addressLine1: addr.addressLine1,
           city: addr.city,
           stateOrEmirate: addr.stateOrEmirate,
-          country: addr.country,
+          country: "AE" as const,
         }));
       }
     } else if (user) {
@@ -203,7 +274,34 @@ export default function CheckoutPage(
   const activeLoyaltyDiscount = applyCredits && isLoggedIn ? Math.min(subtotal, maxAvailableCredits) : 0;
   const promoDiscount = appliedPromo?.discount || 0;
   const totalDiscount = Math.min(subtotal, activeLoyaltyDiscount + promoDiscount);
-  const estimatedTotal = Math.max(0, subtotal + shipping - totalDiscount);
+  const netSubtotal = Math.max(0, subtotal - totalDiscount);
+  const codServiceCharge =
+    paymentMethod === "CASH_ON_DELIVERY" &&
+    codAvailable &&
+    (paymentAvailability.codRules?.serviceChargeAed || 0) > 0
+      ? Number(paymentAvailability.codRules.serviceChargeAed)
+      : 0;
+  const estimatedTotal = Math.max(0, subtotal + shipping + codServiceCharge - totalDiscount);
+
+  useEffect(() => {
+    let active = true;
+    muschioApi
+      .getPaymentAvailability({
+        country: form.country,
+        emirate: form.stateOrEmirate,
+        subtotal: netSubtotal,
+        deliveryServiceId: delivery.id,
+      })
+      .then((res) => {
+        if (active) applyAvailabilitySnapshot(res);
+      })
+      .catch(() => {
+        if (active) applyAvailabilitySnapshot(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [form.country, form.stateOrEmirate, netSubtotal, delivery.id, applyAvailabilitySnapshot]);
 
   // Expected reward points to earn on this purchase based on active tier multiplier (1 pt per 10 AED spent)
   const tierMultiplier = user?.tierMultiplier || (isGoldSillage ? 1.5 : 1.0);
@@ -275,6 +373,32 @@ export default function CheckoutPage(
     }
     if (!cleanCity) {
       setError(c("Please select or enter your city or emirate.", "يرجى تحديد المدينة أو الإمارة."));
+      return;
+    }
+
+    // Revalidate latest server payment settings before creating an order or payment session
+    const latestMethods = await muschioApi
+      .getPaymentAvailability({
+        country: form.country,
+        emirate: form.stateOrEmirate,
+        subtotal: netSubtotal,
+        deliveryServiceId: delivery.id,
+      })
+      .then((res) => applyAvailabilitySnapshot(res))
+      .catch(() => applyAvailabilitySnapshot(null));
+
+    if (!latestMethods.length || !latestMethods.includes(paymentMethod)) {
+      setError(
+        latestMethods.length === 0
+          ? c(
+              "All checkout payment methods are currently unavailable. Your bag remains safely preserved.",
+              "جميع وسائل الدفع غير متاحة حالياً. تم حفظ محتويات حقيبتك بأمان.",
+            )
+          : c(
+              "Your selected payment method is no longer available. Please choose another active method below.",
+              "وسيلة الدفع المختارة لم تعد متاحة. يرجى اختيار وسيلة دفع أخرى متاحة أدناه.",
+            ),
+      );
       return;
     }
 
@@ -596,7 +720,7 @@ export default function CheckoutPage(
       )}
 
       {/* EXPRESS 1-TAP CHECKOUT (Apple Pay on Safari/iOS, Google Pay on Chrome/Android/Desktop) */}
-      {(walletSupport.applePay || walletSupport.googlePay) && (
+      {paymentAvailability.loaded && ((walletSupport.applePay && applePayAvailable) || (walletSupport.googlePay && googlePayAvailable)) && (
         <div className="mb-6 sm:mb-8 p-4 sm:p-5 border border-luxury-border bg-luxury-surface rounded-sm shadow-xs">
           <div className="flex items-center justify-between mb-3">
             <span className="text-[11px] font-sans uppercase tracking-[0.18em] text-accent font-medium">
@@ -721,7 +845,14 @@ export default function CheckoutPage(
                   {shipping === 0 ? c("Complimentary", "مجاني") : `AED ${shipping}`}
                 </span>
               </div>
-              {activeLoyaltyDiscount > 0 && (
+              {codServiceCharge > 0 && (
+              <div className="flex justify-between items-center">
+                <span>{c("Cash on Delivery Fee", "رسوم الدفع عند الاستلام")}</span>
+                <PriceDisplay price={codServiceCharge} locale={locale} size="sm" />
+              </div>
+            )}
+
+            {activeLoyaltyDiscount > 0 && (
                 <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-medium">
                   <span>{c("Olfactory Loyalty Credit", "خصم رصيد الولاء")}</span>
                   <span className="font-mono">-AED {activeLoyaltyDiscount}</span>
@@ -891,7 +1022,7 @@ export default function CheckoutPage(
                           addressLine1: addr.addressLine1,
                           city: addr.city,
                           stateOrEmirate: addr.stateOrEmirate,
-                          country: addr.country,
+                          country: "AE" as const,
                         }));
                       }}
                       onKeyDown={(e) => {
@@ -988,8 +1119,8 @@ export default function CheckoutPage(
                       id="country"
                       autoComplete="country"
                       value={form.country}
-                      onChange={(event) => {
-                        setForm({ ...form, country: event.target.value });
+                      onChange={() => {
+                        setForm({ ...form, country: "AE" as const });
                         selectDelivery();
                       }}
                       className="w-full h-11 sm:h-10 px-3 text-base sm:text-xs rounded-sm border border-luxury-border bg-luxury-surface text-luxury-text focus:border-luxury-text focus:outline-none transition-colors"
@@ -1081,14 +1212,66 @@ export default function CheckoutPage(
               </div>
             </div>
 
-            <div className="space-y-3">
+            <div className="flex flex-col gap-3">
+              {paymentAvailability.loaded && paymentAvailability.allDisabled && (
+                <div
+                  data-testid="all-payments-unavailable-notice"
+                  className="p-4 rounded-sm bg-rose-500/10 border border-rose-500/30 text-rose-800 dark:text-rose-300 text-xs leading-relaxed"
+                >
+                  <p className="font-semibold">
+                    {c(
+                      "Checkout Payments Temporarily Suspended",
+                      "بوابة إتمام الدفع متوقفة مؤقتاً",
+                    )}
+                  </p>
+                  <p className="mt-1 text-[11px] opacity-90">
+                    {ar
+                      ? paymentAvailability.suspendCheckoutReasonAr ||
+                        "جميع وسائل الدفع متوقفة حالياً. تبقى حقيبتك ومنتجاتك محفوظة بأمان حتى استئناف الدفع."
+                      : paymentAvailability.suspendCheckoutReasonEn ||
+                        "All payment methods are currently unavailable. Your shopping bag and selections remain saved while checkout is paused."}
+                  </p>
+                </div>
+              )}
+
+              {paymentAvailability.loaded && !cardPaymentsAvailable && (
+                <div
+                  data-testid="stripe-unavailable-notice"
+                  className="p-3.5 rounded-sm bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs leading-relaxed"
+                >
+                  <p className="font-semibold">
+                    {c(
+                      "Online Card & Wallet Payments Temporarily Unavailable",
+                      "الدفع الإلكتروني بالبطاقة والمحافظ الرقمية غير متاح حالياً",
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-[11px] opacity-90">
+                    {codAvailable
+                      ? c(
+                          "Our Stripe card gateway is awaiting activation or paused. No card charge or pending card order will be created. Please select Cash on Delivery below to place your order safely.",
+                          "بوابة الدفع الإلكتروني متوقفة مؤقتاً. لن يتم خصم أي مبلغ أو حجز طلب بطاقة معلق. يرجى اختيار الدفع عند الاستلام أدناه لإتمام طلبك بأمان.",
+                        )
+                      : c(
+                          "Online card payments are currently unavailable.",
+                          "الدفع بالبطاقة الإلكترونية غير متاح حالياً.",
+                        )}
+                  </p>
+                </div>
+              )}
+
               {/* Option A: Credit / Debit Card */}
               <div
-                onClick={() => setPaymentMethod("CREDIT_CARD")}
-                className={`p-3.5 sm:p-4 border rounded-sm cursor-pointer transition-all ${
-                  paymentMethod === "CREDIT_CARD"
-                    ? "border-luxury-text bg-luxury-surface2 shadow-sm"
-                    : "border-luxury-border bg-luxury-surface hover:border-luxury-borderBold"
+                style={{ order: paymentAvailability.methodConfigs?.CREDIT_CARD?.sortOrder ?? 1 }}
+                onClick={() => {
+                  if (cardPaymentsAvailable) setPaymentMethod("CREDIT_CARD");
+                }}
+                aria-disabled={!cardPaymentsAvailable}
+                className={`p-3.5 sm:p-4 border rounded-sm transition-all ${
+                  !cardPaymentsAvailable
+                    ? "border-luxury-border/60 bg-luxury-surface/50 opacity-60 cursor-not-allowed"
+                    : paymentMethod === "CREDIT_CARD"
+                      ? "border-luxury-text bg-luxury-surface2 shadow-sm cursor-pointer"
+                      : "border-luxury-border bg-luxury-surface hover:border-luxury-borderBold cursor-pointer"
                 }`}
               >
                 <div className="flex items-start gap-3">
@@ -1096,31 +1279,49 @@ export default function CheckoutPage(
                     type="radio"
                     name="paymentMethodRadio"
                     value="CREDIT_CARD"
+                    disabled={!cardPaymentsAvailable}
                     checked={paymentMethod === "CREDIT_CARD"}
-                    onChange={() => setPaymentMethod("CREDIT_CARD")}
+                    onChange={() => {
+                      if (cardPaymentsAvailable) setPaymentMethod("CREDIT_CARD");
+                    }}
                     className="mt-1 accent-black dark:accent-white shrink-0"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-luxury-text">
-                        {c("Credit / Debit Card", "البطاقة الائتمانية")}
+                        {ar
+                          ? paymentAvailability.methodConfigs?.CREDIT_CARD?.labelAr || "البطاقة الائتمانية"
+                          : paymentAvailability.methodConfigs?.CREDIT_CARD?.labelEn || "Credit / Debit Card"}
                       </span>
                       <div className="flex items-center gap-1.5 opacity-75">
-                        <span className="text-[10px] font-mono px-1 py-0.2 bg-neutral-200/60 dark:bg-neutral-800 rounded">VISA</span>
-                        <span className="text-[10px] font-mono px-1 py-0.2 bg-neutral-200/60 dark:bg-neutral-800 rounded">MC</span>
-                        <span className="text-[10px] font-mono px-1 py-0.2 bg-neutral-200/60 dark:bg-neutral-800 rounded">AMEX</span>
+                        {!cardPaymentsAvailable ? (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 rounded">
+                            {c("Unavailable", "غير متاح حالياً")}
+                          </span>
+                        ) : (
+                          <>
+                            <span className="text-[10px] font-mono px-1 py-0.2 bg-neutral-200/60 dark:bg-neutral-800 rounded">VISA</span>
+                            <span className="text-[10px] font-mono px-1 py-0.2 bg-neutral-200/60 dark:bg-neutral-800 rounded">MC</span>
+                            <span className="text-[10px] font-mono px-1 py-0.2 bg-neutral-200/60 dark:bg-neutral-800 rounded">AMEX</span>
+                          </>
+                        )}
                       </div>
                     </div>
                     <p className="text-[11px] text-luxury-muted mt-0.5">
-                      {c(
-                        "Visa, Mastercard, American Express with 3D-Secure bank verification",
-                        "فيزا، ماستركارد، أمريكان إكسبريس مع حماية مصرفية معتمدة",
-                      )}
+                      {cardPaymentsAvailable
+                        ? c(
+                            "Visa, Mastercard, American Express with 3D-Secure bank verification",
+                            "فيزا، ماستركارد، أمريكان إكسبريس مع حماية مصرفية معتمدة",
+                          )
+                        : c(
+                            "Card checkout is currently disabled until payment gateway activation.",
+                            "الدفع بالبطاقة متوقف مؤقتاً لحين تفعيل بوابة الدفع.",
+                          )}
                     </p>
                   </div>
                 </div>
 
-                {paymentMethod === "CREDIT_CARD" && (
+                {cardPaymentsAvailable && paymentMethod === "CREDIT_CARD" && (
                   <div className="mt-3 pt-3 border-t border-luxury-border space-y-2.5">
                     <div className="p-3 bg-neutral-900/5 dark:bg-white/5 border border-luxury-border/60 rounded-sm space-y-2.5">
                       <p className="text-[11px] text-luxury-muted leading-relaxed">
@@ -1141,9 +1342,10 @@ export default function CheckoutPage(
                 )}
               </div>
 
-              {/* Option B: Apple Pay (Safari / iOS only) */}
-              {walletSupport.applePay && (
+              {/* Option B: Apple Pay (Safari / iOS only when online payments active) */}
+              {walletSupport.applePay && applePayAvailable && (
                 <div
+                  style={{ order: paymentAvailability.methodConfigs?.APPLE_PAY?.sortOrder ?? 2 }}
                   onClick={() => setPaymentMethod("APPLE_PAY")}
                   className={`p-3.5 sm:p-4 border rounded-sm cursor-pointer transition-all ${
                     paymentMethod === "APPLE_PAY"
@@ -1180,9 +1382,10 @@ export default function CheckoutPage(
                 </div>
               )}
 
-              {/* Option C: Google Pay (Non-Safari / Chrome / Android) */}
-              {walletSupport.googlePay && (
+              {/* Option C: Google Pay (Non-Safari / Chrome / Android when online payments active) */}
+              {walletSupport.googlePay && googlePayAvailable && (
                 <div
+                  style={{ order: paymentAvailability.methodConfigs?.GOOGLE_PAY?.sortOrder ?? 3 }}
                   onClick={() => setPaymentMethod("GOOGLE_PAY")}
                   className={`p-3.5 sm:p-4 border rounded-sm cursor-pointer transition-all ${
                     paymentMethod === "GOOGLE_PAY"
@@ -1217,8 +1420,10 @@ export default function CheckoutPage(
                 </div>
               )}
 
-              {/* Cash on Delivery / VIP Concierge */}
+              {/* Cash on Delivery / VIP Concierge (Only rendered when enabled & eligible) */}
+              {codAvailable && (
               <div
+                style={{ order: paymentAvailability.methodConfigs?.CASH_ON_DELIVERY?.sortOrder ?? 4 }}
                 onClick={() => setPaymentMethod("CASH_ON_DELIVERY")}
                 className={`p-3.5 sm:p-4 border rounded-sm cursor-pointer transition-all ${
                   paymentMethod === "CASH_ON_DELIVERY"
@@ -1238,21 +1443,25 @@ export default function CheckoutPage(
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-semibold text-luxury-text">
-                        {c("VIP Handover / Cash on Delivery", "الدفع عند الاستلام / تسليم فاخر")}
+                        {ar
+                          ? paymentAvailability.methodConfigs?.CASH_ON_DELIVERY?.labelAr || "الدفع عند الاستلام"
+                          : paymentAvailability.methodConfigs?.CASH_ON_DELIVERY?.labelEn || "Cash on Delivery"}
                       </span>
                       <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-medium">
                         {c("Instant Confirmation", "تأكيد فوري")}
                       </span>
                     </div>
                     <p className="text-[11px] text-luxury-muted mt-0.5">
-                      {c(
-                        "Pay upon white-glove courier delivery via card terminal or cash at your doorstep.",
-                        "ادفع عند استلام شحنتك عبر جهاز نقاط البيع أو نقداً عند باب منزلك.",
-                      )}
+                      {ar
+                        ? paymentAvailability.methodConfigs?.CASH_ON_DELIVERY?.descriptionAr ||
+                          "ادفع عند استلام شحنتك عبر جهاز نقاط البيع أو نقداً عند باب منزلك."
+                        : paymentAvailability.methodConfigs?.CASH_ON_DELIVERY?.descriptionEn ||
+                          "Pay upon white-glove courier delivery via card terminal or cash at your doorstep."}
                     </p>
                   </div>
                 </div>
               </div>
+              )}
             </div>
           </section>
         </div>
@@ -1324,6 +1533,13 @@ export default function CheckoutPage(
                 <PriceDisplay price={shipping} locale={locale} size="sm" />
               )}
             </div>
+
+            {codServiceCharge > 0 && (
+              <div className="flex justify-between items-center">
+                <span>{c("Cash on Delivery Fee", "رسوم الدفع عند الاستلام")}</span>
+                <PriceDisplay price={codServiceCharge} locale={locale} size="sm" />
+              </div>
+            )}
 
             {activeLoyaltyDiscount > 0 && (
               <div className="flex justify-between items-center text-emerald-600 dark:text-emerald-400 font-medium">
@@ -1473,10 +1689,12 @@ export default function CheckoutPage(
           {/* Submit Action Button */}
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || paymentAvailability.allDisabled}
             className="editorial-button w-full text-xs sm:text-sm py-4 flex items-center justify-center gap-2 shadow-lg transition-transform active:scale-[0.99] disabled:opacity-50"
           >
-            {loading ? (
+            {paymentAvailability.allDisabled ? (
+              <span>{c("Payments Currently Unavailable", "وسائل الدفع متوقفة حالياً")}</span>
+            ) : loading ? (
               <span>{c("Securing order…", "جارٍ تأكيد الطلب…")}</span>
             ) : paymentMethod === "CASH_ON_DELIVERY" ? (
               <>

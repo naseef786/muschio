@@ -1175,3 +1175,90 @@ textarea {
   scrollbar-width: none;  /* Firefox */
 }
 
+/* Keep WhatsApp actions inside the Muschio UI system instead of using
+   WhatsApp's bright brand green. The href selector also covers actions
+   rendered by feature components without coupling the theme to their markup. */
+a[href^="https://wa.me/"] {
+  --whatsapp-action-bg: var(--text-primary);
+  --whatsapp-action-bg-hover: var(--accent-olive);
+  --whatsapp-action-fg: var(--bg-canvas);
+  --whatsapp-action-border: var(--text-primary);
+}
+
+/* Filled WhatsApp actions: navigation drawer, order support, and floating CTA. */
+a[href^="https://wa.me/"][class*="bg-[#1F2E23]"],
+a[href^="https://wa.me/"][class*="bg-[#128C7E]"],
+a[href^="https://wa.me/"][class*="bg-[#25D366]"] {
+  background-color: var(--whatsapp-action-bg) !important;
+  border-color: var(--whatsapp-action-border) !important;
+  color: var(--whatsapp-action-fg) !important;
+  box-shadow: 0 8px 24px rgb(var(--text-primary-rgb) / 0.14) !important;
+}
+
+a[href^="https://wa.me/"][class*="bg-[#1F2E23]"]:hover,
+a[href^="https://wa.me/"][class*="bg-[#128C7E]"]:hover,
+a[href^="https://wa.me/"][class*="bg-[#25D366]"]:hover {
+  background-color: var(--whatsapp-action-bg-hover) !important;
+  border-color: var(--whatsapp-action-bg-hover) !important;
+  color: #fff !important;
+  box-shadow: 0 10px 28px rgb(var(--accent-olive-rgb) / 0.22) !important;
+}
+
+/* Remove residual brand-green accents inside otherwise themed actions. */
+a[href^="https://wa.me/"] [class*="bg-[#25D366]"],
+a[href^="https://wa.me/"].footer-contact-link [class*="bg-emerald"] {
+  background-color: var(--accent-olive) !important;
+}
+
+a[href^="https://wa.me/"].footer-contact-link {
+  color: #b5c4a7 !important;
+}
+
+a[href^="https://wa.me/"].footer-contact-link:hover {
+  color: #e5e3dc !important;
+}
+
+a[href^="https://wa.me/"].editorial-button-secondary {
+  color: var(--text-primary) !important;
+}
+
+a[href^="https://wa.me/"]:focus-visible {
+  outline: 2px solid var(--accent-olive);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  a[href^="https://wa.me/"] *,
+  a[href^="https://wa.me/"]::before,
+  a[href^="https://wa.me/"]::after {
+    animation: none !important;
+  }
+}
+
+/* Unified Collection Carousel Card Widths Driven by Admin Template Variables */
+.muschio-carousel-card {
+  width: calc((100% - (var(--cards-sm, 2) - 1) * var(--card-gap, 12px)) / var(--cards-sm, 2));
+  min-width: 132px;
+  max-width: 100%;
+  flex-shrink: 0;
+  scroll-snap-align: start;
+}
+
+@media (min-width: 380px) {
+  .muschio-carousel-card {
+    width: calc((100% - (var(--cards-md, 2.5) - 1) * var(--card-gap, 12px)) / var(--cards-md, 2.5));
+  }
+}
+
+@media (min-width: 768px) {
+  .muschio-carousel-card {
+    width: calc((100% - (var(--cards-tb, 3) - 1) * var(--card-gap, 16px)) / var(--cards-tb, 3));
+  }
+}
+
+@media (min-width: 1024px) {
+  .muschio-carousel-card {
+    width: calc((100% - (var(--cards-dt, 5) - 1) * var(--card-gap, 20px)) / var(--cards-dt, 5));
+  }
+}
+

@@ -2,14 +2,18 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod/v3";
 import { Prisma, PaymentStatus, OrderStatus } from "@prisma/client";
 import {
+  ManageablePaymentMethod,
+  PaymentAvailabilityContext,
   PaymentMethodType,
   PaymentSessionRequest,
   PaymentSessionResponse,
+  resolvePaymentAvailability,
 } from "@muschio/types";
 import { prisma } from "../prisma";
 import { ApiError } from "../middleware/error-handler";
 import { InventoryService } from "./inventory.service";
 import { LoyaltyService } from "./loyalty.service";
+import { SettingsService } from "./settings.service";
 
 const SessionSchema = z.object({
   id: z.string().startsWith("cs_"),
@@ -80,16 +84,29 @@ export function verifyStripeSignature(
   );
 }
 
-function configured() {
+const STRIPE_PROVIDERS: PaymentMethodType[] = ["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY"];
+
+function stripeCredentialsValid() {
   return (
-    process.env.PAYMENTS_ENABLED === "true" &&
-    process.env.PAYMENT_PROVIDER === "stripe" &&
     /^sk_(test|live)_[A-Za-z0-9]+$/.test(process.env.STRIPE_SECRET_KEY || "") &&
     /^whsec_[A-Za-z0-9]+$/.test(process.env.STRIPE_WEBHOOK_SECRET || "") &&
     !/mock|replace/i.test(
       (process.env.STRIPE_SECRET_KEY || "") +
       (process.env.STRIPE_WEBHOOK_SECRET || ""),
     )
+  );
+}
+
+function getStripeMode(): "UNCONFIGURED" | "TEST" | "LIVE" {
+  if (!stripeCredentialsValid()) return "UNCONFIGURED";
+  return (process.env.STRIPE_SECRET_KEY || "").startsWith("sk_live_") ? "LIVE" : "TEST";
+}
+
+function configured() {
+  return (
+    process.env.PAYMENTS_ENABLED === "true" &&
+    process.env.PAYMENT_PROVIDER === "stripe" &&
+    stripeCredentialsValid()
   );
 }
 async function stripeRequest(
@@ -145,6 +162,12 @@ function redirectFor(session: z.infer<typeof SessionSchema>) {
   return session.url;
 }
 export class PaymentService {
+  static stripeCredentialsValid() {
+    return stripeCredentialsValid();
+  }
+  static getStripeMode() {
+    return getStripeMode();
+  }
   static availableMethods(): PaymentMethodType[] {
     return configured()
       ? ["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY", "CASH_ON_DELIVERY"]
@@ -158,10 +181,44 @@ export class PaymentService {
         "This payment method is not configured",
       );
   }
+  static async getEffectiveAvailability(context?: PaymentAvailabilityContext) {
+    const settings = await SettingsService.getPaymentSettings();
+    return resolvePaymentAvailability({
+      settings,
+      deploymentPaymentsEnabled:
+        process.env.PAYMENTS_ENABLED === "true" && process.env.PAYMENT_PROVIDER === "stripe",
+      stripeCredentialsConfigured: stripeCredentialsValid(),
+      stripeMode: getStripeMode(),
+      context,
+    });
+  }
+  static async assertMethodAvailableAsync(
+    method: PaymentMethodType,
+    context?: PaymentAvailabilityContext,
+  ) {
+    if (method === "TABBY" || method === "TAMARA") {
+      throw new ApiError(503, "PAYMENTS_UNAVAILABLE", "This payment method is not configured");
+    }
+    const availability = await this.getEffectiveAvailability(context);
+    const manageable = method as ManageablePaymentMethod;
+    if (!availability.effective[manageable]) {
+      const reason =
+        availability.reasons[manageable] || "This payment method is currently unavailable.";
+      const status =
+        manageable !== "CASH_ON_DELIVERY" && !availability.stripeCredentialsConfigured
+          ? 503
+          : manageable !== "CASH_ON_DELIVERY" && !availability.stripeDeploymentEnabled
+            ? 503
+            : 400;
+      const code = status === 503 ? "PAYMENTS_UNAVAILABLE" : "PAYMENT_METHOD_DISABLED";
+      throw new ApiError(status, code, reason);
+    }
+    return availability;
+  }
   static async initiatePayment(
     request: PaymentSessionRequest,
   ): Promise<PaymentSessionResponse> {
-    this.assertAvailable(request.method);
+    await this.assertMethodAvailableAsync(request.method, { subtotalAed: request.amount });
     const allowedOrigins = [
       process.env.STOREFRONT_URL,
       process.env.NEXT_PUBLIC_SITE_URL,
@@ -279,7 +336,7 @@ export class PaymentService {
         payment = await tx.payment.create({
           data: {
             orderId: order.id,
-            provider: "CREDIT_CARD",
+            provider: STRIPE_PROVIDERS.includes(request.method) ? request.method : "CREDIT_CARD",
             amount: order.totalAmount,
             currency: order.currency,
             status: "INITIATED",
@@ -290,7 +347,7 @@ export class PaymentService {
         data: { status: "PAYMENT_PENDING" },
       });
       return { order, payment };
-    });
+    }, { maxWait: 15000, timeout: 45000 });
     let session;
     if (payment.gatewayReference) {
       session = await stripeRequest(
@@ -299,12 +356,14 @@ export class PaymentService {
     } else {
       const body = new URLSearchParams({
         mode: "payment",
+        "payment_method_types[0]": "card",
         success_url: request.returnUrl,
         cancel_url: request.cancelUrl,
         customer_email: order.guestEmail!,
         client_reference_id: order.orderNumber,
         "metadata[orderId]": order.id,
         "metadata[orderNumber]": order.orderNumber,
+        "metadata[requestedMethod]": request.method,
         "payment_intent_data[metadata][orderId]": order.id,
         "payment_intent_data[metadata][orderNumber]": order.orderNumber,
         "payment_intent_data[description]": `Muschio Order #${order.orderNumber}`,
@@ -325,7 +384,11 @@ export class PaymentService {
       );
       await prisma.payment.update({
         where: { id: payment.id },
-        data: { provider: "CREDIT_CARD", gatewayReference: session.id, status: "REQUIRES_ACTION" },
+        data: {
+          provider: STRIPE_PROVIDERS.includes(request.method) ? request.method : "CREDIT_CARD",
+          gatewayReference: session.id,
+          status: "REQUIRES_ACTION",
+        },
       });
       await prisma.order.updateMany({
         where: { id: order.id, status: "PENDING" },
@@ -514,13 +577,14 @@ export class PaymentService {
         status: sessionData.payment_status,
         order,
       };
-    });
+    }, { maxWait: 15000, timeout: 45000 });
   }
   static async handleStripeWebhook(
     rawBody?: Buffer,
     signature?: string | string[],
   ) {
-    if (!configured())
+    // Webhooks must keep reconciling in-flight/historical payments even when an admin pauses new checkouts.
+    if (!stripeCredentialsValid())
       throw new ApiError(
         503,
         "PAYMENTS_UNAVAILABLE",
@@ -562,7 +626,7 @@ export class PaymentService {
         const pi = obj.payment_intent;
         const payment = pi
           ? await tx.payment.findFirst({
-              where: { gatewayPaymentIntentId: pi, provider: "CREDIT_CARD" },
+              where: { gatewayPaymentIntentId: pi, provider: { in: STRIPE_PROVIDERS } },
               include: { order: true, events: true },
             })
           : null;
@@ -615,7 +679,7 @@ export class PaymentService {
           update: { processed: true },
         });
         return { status: "PROCESSED" };
-      });
+      }, { maxWait: 15000, timeout: 45000 });
     }
 
     const event = EventSchema.parse(json);
@@ -637,7 +701,7 @@ export class PaymentService {
       if (
         !payment ||
         payment.orderId !== session.metadata.orderId ||
-        payment.provider !== "CREDIT_CARD"
+        !STRIPE_PROVIDERS.includes(payment.provider)
       )
         throw new ApiError(
           400,
@@ -791,7 +855,7 @@ export class PaymentService {
         update: { processed: true },
       });
       return { status: "PROCESSED" };
-    });
+    }, { maxWait: 15000, timeout: 45000 });
   }
 
   /** Issue a provider-backed, idempotent full or partial refund and reconcile internal state. */
@@ -800,7 +864,8 @@ export class PaymentService {
     reason = "Order refund",
     options?: { amountAed?: number; idempotencyKey?: string; actorId?: string },
   ) {
-    if (!configured()) throw new ApiError(503, "PAYMENTS_UNAVAILABLE", "Stripe is not configured");
+    // Existing captured payments must remain refundable even if admin pauses new checkouts.
+    if (!stripeCredentialsValid()) throw new ApiError(503, "PAYMENTS_UNAVAILABLE", "Stripe is not configured");
 
     const { payment, refundAmount, alreadyRefunded } = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
@@ -847,7 +912,7 @@ export class PaymentService {
         refundAmount: Math.min(requested, remaining),
         alreadyRefunded: prevRefunded,
       };
-    });
+    }, { maxWait: 15000, timeout: 45000 });
 
     const amountFils = Math.round(refundAmount * 100);
     if (amountFils <= 0) {
@@ -955,7 +1020,7 @@ export class PaymentService {
         payment: updatedPayment,
         order: updatedOrder,
       };
-    });
+    }, { maxWait: 15000, timeout: 45000 });
 
     if (isFullRefund) {
       await LoyaltyService.reverseOrderPoints(orderId, reason).catch((err) =>
@@ -985,8 +1050,8 @@ export class PaymentService {
       if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
       const payment = order.payments[0];
       if (!payment) throw new ApiError(409, "PAYMENT_MISSING", "No payment record on order");
-      if (payment.provider === "CREDIT_CARD" && payment.gatewayPaymentIntentId) {
-        throw new ApiError(409, "USE_STRIPE_REFUND", "Stripe card payments must be refunded through Stripe, not manual confirmation.");
+      if (STRIPE_PROVIDERS.includes(payment.provider) && payment.gatewayPaymentIntentId) {
+        throw new ApiError(409, "USE_STRIPE_REFUND", "Stripe card/wallet payments must be refunded through Stripe, not manual confirmation.");
       }
 
       const prevRefunded = payment.events
@@ -1045,11 +1110,194 @@ export class PaymentService {
         payment: updatedPayment,
         order: updatedOrder,
       };
-    }).then(async (res) => {
+    }, { maxWait: 15000, timeout: 45000 }).then(async (res) => {
       if (res.payment.status === "REFUNDED") {
         await LoyaltyService.reverseOrderPoints(params.orderId, params.reason).catch(() => null);
       }
       return res;
     });
+  }
+
+  /**
+   * Authoritative Cash on Delivery settlement recording (Phase 9).
+   * Prevents duplicate collection and records collector identity & audit log.
+   */
+  static async recordCodCollection(params: {
+    orderId: string;
+    collectionReference?: string;
+    notes?: string;
+    actor?: { id?: string | null; email?: string | null };
+  }) {
+    const ref = (params.collectionReference || `COD-${Date.now().toString(36).toUpperCase()}`).trim();
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${params.orderId} FOR UPDATE`;
+      const order = await tx.order.findUnique({
+        where: { id: params.orderId },
+        include: { payments: { include: { events: true }, orderBy: { createdAt: "desc" } } },
+      });
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      if (["CANCELLED", "REFUNDED"].includes(order.status)) {
+        throw new ApiError(409, "ORDER_NOT_COLLECTIBLE", `Cannot collect COD on a ${order.status} order.`);
+      }
+
+      const codPayment = order.payments.find((p) => p.provider === "CASH_ON_DELIVERY") || order.payments[0];
+      if (!codPayment || codPayment.provider !== "CASH_ON_DELIVERY") {
+        throw new ApiError(409, "NOT_COD_ORDER", "This order does not use Cash on Delivery.");
+      }
+      if (codPayment.status === "CAPTURED" || codPayment.status === "REFUNDED" || codPayment.status === "PARTIALLY_REFUNDED") {
+        throw new ApiError(409, "ALREADY_COLLECTED", "COD collection has already been recorded for this order.");
+      }
+
+      const updatedPayment = await tx.payment.update({
+        where: { id: codPayment.id },
+        data: {
+          status: "CAPTURED",
+          gatewayReference: ref,
+        },
+      });
+
+      const updatedOrder =
+        order.status === "PENDING" || order.status === "PAYMENT_PENDING"
+          ? await tx.order.update({ where: { id: order.id }, data: { status: "PAID" } })
+          : order;
+
+      await tx.paymentEvent.create({
+        data: {
+          paymentId: codPayment.id,
+          eventType: "COD_COLLECTED",
+          payload: {
+            amount: Number(codPayment.amount),
+            currency: codPayment.currency,
+            collectionReference: ref,
+            notes: params.notes || null,
+            collectedById: params.actor?.id || null,
+            collectedByEmail: params.actor?.email || null,
+            collectedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      await tx.businessEvent.create({
+        data: {
+          eventName: "COD_COLLECTED",
+          aggregateType: "ORDER",
+          aggregateId: order.id,
+          payload: {
+            orderNumber: order.orderNumber,
+            amount: Number(codPayment.amount),
+            currency: codPayment.currency,
+            collectionReference: ref,
+            collectedByEmail: params.actor?.email || null,
+          },
+        },
+      });
+
+      await LoyaltyService.awardOrderPoints(order.id, tx);
+
+      if (params.actor?.id) {
+        await tx.auditLog.create({
+          data: {
+            adminUserId: params.actor.id,
+            action: "COD_COLLECTION_RECORDED",
+            resourceType: "ORDER",
+            resourceId: order.id,
+            diff: {
+              paymentId: codPayment.id,
+              amount: Number(codPayment.amount),
+              collectionReference: ref,
+            } as any,
+          },
+        });
+      }
+
+      return {
+        status: "CAPTURED" as const,
+        collectionReference: ref,
+        amount: Number(codPayment.amount),
+        currency: codPayment.currency,
+        payment: updatedPayment,
+        order: updatedOrder,
+      };
+    }, { maxWait: 15000, timeout: 45000 });
+  }
+
+  /**
+   * Masked operational payment health snapshot for Admin Panel (zero secrets exposed).
+   */
+  static async getHealthSnapshot() {
+    const availability = await this.getEffectiveAvailability();
+    const secretKeyPresent = Boolean((process.env.STRIPE_SECRET_KEY || "").trim());
+    const webhookSecretPresent = Boolean((process.env.STRIPE_WEBHOOK_SECRET || "").trim());
+    const publishableKeyPresent = Boolean((process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "").trim());
+    const storefrontUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.STOREFRONT_URL || "";
+    const httpsReady = storefrontUrl.startsWith("https://");
+
+    const [latestWebhook, latestCaptured, latestFailed, latestRefund] = await Promise.all([
+      prisma.webhookEvent.findFirst({
+        where: { provider: { in: ["CREDIT_CARD", "STRIPE", "APPLE_PAY", "GOOGLE_PAY"] } },
+        orderBy: { createdAt: "desc" },
+        select: { eventId: true, processed: true, error: true, createdAt: true },
+      }).catch(() => null),
+      prisma.payment.findFirst({
+        where: { status: "CAPTURED" },
+        orderBy: { updatedAt: "desc" },
+        select: { id: true, provider: true, amount: true, currency: true, updatedAt: true },
+      }).catch(() => null),
+      prisma.payment.findFirst({
+        where: { status: "FAILED" },
+        orderBy: { updatedAt: "desc" },
+        select: { id: true, provider: true, amount: true, currency: true, updatedAt: true },
+      }).catch(() => null),
+      prisma.paymentEvent.findFirst({
+        where: { eventType: { startsWith: "REFUND_" } },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, eventType: true, createdAt: true },
+      }).catch(() => null),
+    ]);
+
+    const warnings: string[] = [];
+    if (!availability.stripeCredentialsConfigured) {
+      warnings.push("Stripe secret/webhook keys are missing or invalid in server environment variables.");
+    }
+    if (!availability.stripeDeploymentEnabled) {
+      warnings.push("Deployment safeguard PAYMENTS_ENABLED is false — online payments stay blocked at runtime.");
+    }
+    if (availability.allDisabled) {
+      warnings.push("CRITICAL: All payment methods are currently disabled. Customers cannot place any orders.");
+    }
+    if (!httpsReady) {
+      warnings.push("Storefront URL is not HTTPS — Apple Pay domain verification and real-device Apple Pay require HTTPS.");
+    }
+    warnings.push(
+      "Hosted Stripe Checkout limitation: Disabling Apple Pay or Google Pay independently in Muschio removes those Express Checkout / radio options on Muschio Checkout, while Stripe's hosted checkout.stripe.com page renders wallet options per your Stripe Dashboard Payment Method settings.",
+    );
+
+    return {
+      stripeConfigured: availability.stripeCredentialsConfigured,
+      stripeMode: availability.stripeMode,
+      deploymentPaymentsEnabled: availability.stripeDeploymentEnabled,
+      onlinePaymentsOperational: availability.stripeOperational,
+      secretKeyPresent,
+      webhookSecretPresent,
+      publishableKeyPresent,
+      webhookVerifiedOnce: Boolean(latestWebhook?.processed),
+      httpsReady,
+      applePayDomainNote: "Requires verified domain in Stripe Dashboard + HTTPS + compatible Safari/iOS device.",
+      googlePayNote: "Requires Stripe account enablement + supported Chrome/Android browser & saved card.",
+      effective: availability.effective,
+      reasons: availability.reasons,
+      allDisabled: availability.allDisabled,
+      latestWebhook,
+      latestCapturedPayment: latestCaptured
+        ? { ...latestCaptured, amount: Number(latestCaptured.amount) }
+        : null,
+      latestFailedPayment: latestFailed
+        ? { ...latestFailed, amount: Number(latestFailed.amount) }
+        : null,
+      latestRefundEvent: latestRefund,
+      refundProcessingOperational: availability.stripeCredentialsConfigured,
+      warnings,
+      version: availability.version,
+    };
   }
 }

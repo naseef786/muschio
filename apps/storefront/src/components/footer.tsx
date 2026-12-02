@@ -8,10 +8,12 @@ export function Footer({
   locale,
   brands: initialBrands,
   settings,
+  footerDesign,
 }: {
   locale: "en" | "ar";
   brands?: Array<{ name: string; slug: string; countryOfOrigin?: string | null }>;
   settings?: any;
+  footerDesign?: { showBrandCountry?: boolean };
 }) {
   const ar = locale === "ar";
   const c = (en: string, arabic: string) => {
@@ -220,14 +222,15 @@ export function Footer({
           </div>
           <ul className="pt-4 space-y-3 text-xs sm:text-[13px]">
             {displayBrands.map((b) => {
-              const country = b.countryOfOrigin ? b.countryOfOrigin.split(",")[0]?.trim() : "";
+              const showCountry = Boolean(footerDesign?.showBrandCountry);
+              const country = showCountry && b.countryOfOrigin ? b.countryOfOrigin.split(",")[0]?.trim() : "";
               return (
                 <li key={b.slug}>
                   <Link
                     href={`/brands/${b.slug}`}
                     className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block"
                   >
-                    {b.name} {country ? `(${country})` : ""}
+                    {b.name}{country ? ` (${country})` : ""}
                   </Link>
                 </li>
               );

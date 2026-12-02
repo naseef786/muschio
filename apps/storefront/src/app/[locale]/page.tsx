@@ -8,7 +8,7 @@ import { DiscoverScentSection } from "../../components/discover-scent-section";
 import { HeroBannerCarousel } from "../../components/hero-banner-carousel";
 import { muschioApi } from "../../lib/api";
 import { customerCopy } from "../../lib/customer-copy";
-import { BannerService, CatalogService, storefrontProduct, prisma } from "@muschio/api";
+import { BannerService, CatalogService, SettingsService, storefrontProduct, prisma } from "@muschio/api";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +76,7 @@ export default async function HomePage(
   let liveCollections: any = null;
   let liveJournalPost: any = null;
   let liveScentProfiles: any = null;
+  let liveDesignConfig: any = null;
 
   try {
     [
@@ -88,6 +89,7 @@ export default async function HomePage(
       liveCollections,
       liveJournalPost,
       liveScentProfiles,
+      liveDesignConfig,
     ] = await Promise.all([
       BannerService.getActiveBanners("HERO_SLIDER").catch(() => muschioApi.getActiveBanners("HERO_SLIDER")),
       BannerService.getActiveBanners("CAMPAIGN_MID").catch(() => muschioApi.getActiveBanners("CAMPAIGN_MID")),
@@ -136,6 +138,7 @@ export default async function HomePage(
         include: { category: true },
       }).catch(() => muschioApi.getBlogPosts(1, 1).then((r: any) => (Array.isArray(r) ? r[0] : (r?.items ? r.items[0] : null)))),
       CatalogService.getScentProfiles().catch(() => muschioApi.getScentProfiles?.().catch(() => [])),
+      SettingsService.getPublishedDesignConfig().catch(() => null),
     ]);
   } catch (err) {
     console.warn("In-process home fetch fell back to muschioApi:", err);
@@ -355,24 +358,51 @@ export default async function HomePage(
     </section>
   );
 
-  const renderFeaturedProducts = (sec?: any) => (
-    <section key="FEATURED_PRODUCTS" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-      <CollectionSlider
-        eyebrow={c((sec?.config as any)?.eyebrowEn || "SIGNATURE SELECTION", (sec?.config as any)?.eyebrowAr || "المختارات المميزة")}
-        title={c(sec?.titleEn || "Curated Masterpieces", sec?.titleAr || "تحف عطرية مختارة")}
-        subtitle={c(
-          sec?.subtitleEn || "Explore rare perfumes, pure oils, and private collections curated for fragrance lovers across the UAE.",
-          sec?.subtitleAr || "استكشف أنقى خلاصات العطور العالمية والأدهان المعتقة المنتقاة بعناية لصفوة عشاق العطور.",
-        )}
-        viewAllHref="/shop"
-        viewAllText={c("Shop All Fragrances", "تسوق جميع العطور")}
-        products={featuredProducts}
-        collections={formattedCollections}
-        locale={locale}
-        enableTabs={true}
-      />
-    </section>
-  );
+  const renderFeaturedProducts = (sec?: any) => {
+    const rawTitleEn = sec?.titleEn && sec.titleEn !== "Curated Masterpieces" ? sec.titleEn : "Curated Picks";
+    const rawTitleAr = sec?.titleAr && sec.titleAr !== "تحف عطرية مختارة" ? sec.titleAr : "مختارات موسكيو";
+    return (
+      <section key="FEATURED_PRODUCTS" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 space-y-10">
+        <CollectionSlider
+          eyebrow={c((sec?.config as any)?.eyebrowEn || "SIGNATURE SELECTION", (sec?.config as any)?.eyebrowAr || "المختارات المميزة")}
+          title={c(rawTitleEn, rawTitleAr)}
+          subtitle={c(
+            sec?.subtitleEn || "Explore rare perfumes, pure oils, and private collections curated across the UAE.",
+            sec?.subtitleAr || "استكشف خلاصات العطور العالمية والأدهان المعتقة المختارة بعناية.",
+          )}
+          viewAllHref="/shop"
+          viewAllText={c("View All", "عرض الكل")}
+          products={featuredProducts}
+          collections={formattedCollections}
+          locale={locale}
+          enableTabs={true}
+        />
+
+        {(formattedCollections as Array<any>)
+          .map((col: any, idx: number) => ({
+            col,
+            override: liveDesignConfig?.collectionOverrides?.[col.id] || null,
+            idx,
+          }))
+          .filter((entry: { col: any; override: any }) => entry.col.products && entry.col.products.length > 0 && entry.override?.showOnHomepage !== false)
+          .sort((a: { override: any; idx: number }, b: { override: any; idx: number }) => (a.override?.homepageOrder ?? a.idx) - (b.override?.homepageOrder ?? b.idx))
+          .map((entry: { col: any; override: any }) => (
+            <CollectionSlider
+              key={entry.col.id}
+              collectionId={entry.col.id}
+              overrideConfig={entry.override}
+              title={c(entry.col.nameEn, entry.col.nameAr || entry.col.nameEn)}
+              subtitle={c(entry.col.descriptionEn || "", entry.col.descriptionAr || "")}
+              viewAllHref={entry.override?.viewAllHref || `/shop?collection=${encodeURIComponent(entry.col.slug || entry.col.id)}`}
+              viewAllText={c("View All", "عرض الكل")}
+              products={entry.col.products}
+              locale={locale}
+              enableTabs={false}
+            />
+          ))}
+      </section>
+    );
+  };
 
   const renderHousesGrid = (sec?: any) => (
     <section
@@ -646,12 +676,12 @@ export default async function HomePage(
         <div className="flex flex-col items-center space-y-2 p-4 border-t lg:border-t-0 lg:border-s border-luxury-border">
           <RotateCcw size={24} className="text-accent" />
           <h4 className="text-xs font-sans font-medium uppercase tracking-wider text-luxury-text">
-            {c("Free Returns up to 7 Days", "إرجاع مجاني حتى ٧ أيام")}
+            {c("Return Support", "دعم الإرجاع")}
           </h4>
           <p className="text-xs text-luxury-muted leading-relaxed">
             {c(
-              "Complimentary white-glove courier returns within 7 days on all unopened, factory-sealed flacons.",
-              "استلام مجاني وإرجاع سلس خلال ٧ أيام لكافة الزجاجات المغلفة والمحفوظة بحالتها الأصلية.",
+              "Submit a return request after delivery and our team will confirm the available next steps.",
+              "قدّم طلب إرجاع بعد التوصيل وسيؤكد فريقنا الخطوات المتاحة.",
             )}
           </p>
         </div>

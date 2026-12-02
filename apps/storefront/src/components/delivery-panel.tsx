@@ -59,7 +59,7 @@ export function DeliveryPanel({
         <div className="flex items-center gap-2.5">
           <Truck size={18} className="text-luxury-text" />
           <h2 className="font-serif text-lg sm:text-xl text-luxury-text font-normal m-0 p-0">
-            {c("2. Delivery Method", "٢. طريقة التوصيل الفاخر")}
+            {c("2. Delivery Method", "٢. طريقة التوصيل")}
           </h2>
         </div>
         <span className="text-[10px] uppercase font-mono tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
@@ -83,8 +83,8 @@ export function DeliveryPanel({
       ) : !quote || quote.services.length === 0 ? (
         <div className="p-4 bg-luxury-surface2 border border-luxury-border rounded-sm text-xs text-luxury-muted">
           {c(
-            "Complimentary white-glove courier is available for this destination. Final scheduling will be confirmed upon order dispatch.",
-            "خدمة التوصيل بالقفاز الأبيض متاحة لهذه الوجهة. سيتم تأكيد الموعد النهائي فور خروج الشحنة.",
+            "Courier availability for your address will be confirmed by our team prior to dispatch.",
+            "سيتم تأكيد خيارات التوصيل المتاحة لعنوانك من قبل فريقنا قبل تجهيز الشحنة.",
           )}
         </div>
       ) : (

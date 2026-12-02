@@ -217,6 +217,7 @@ export function HeroBannerCarousel({
     <section
       key="HERO_BANNER"
       className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 pt-4 md:pt-8"
+      style={{ marginTop: 0 }}
       aria-label={c("Featured Campaigns", "الحملات المميزة")}
     >
       <HeroCarouselTrack

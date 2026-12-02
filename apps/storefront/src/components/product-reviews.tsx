@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Star, ShieldCheck, Check, Sparkles, Loader2, MessageSquare, Plus, X } from "lucide-react";
 import { customerCopy } from "../lib/customer-copy";
 import { useAuth } from "../context/auth-context";
@@ -38,16 +38,15 @@ export function ProductReviews({
   const ar = locale === "ar";
   const c = useCallback((en: string, arabic: string) => customerCopy(en, arabic, ar), [ar]);
 
-  const { user } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const [reviews, setReviews] = useState<ProductReviewItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const submissionInFlightRef = useRef(false);
 
   // Form State
   const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [longevity, setLongevity] = useState(4);
@@ -56,12 +55,6 @@ export function ProductReviews({
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submittedStatus, setSubmittedStatus] = useState<"APPROVED" | "PENDING" | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
-
-  // Pre-fill name and email if authenticated
-  useEffect(() => {
-    if (user?.name) setName((prev) => prev || user.name || "");
-    if (user?.email) setEmail((prev) => prev || user.email || "");
-  }, [user?.name, user?.email]);
 
   const fetchReviews = useCallback(async () => {
     try {
@@ -84,17 +77,53 @@ export function ProductReviews({
     fetchReviews();
   }, [fetchReviews]);
 
+  const requestReviewSignIn = () => {
+    openAuthModal({
+      mode: "LOGIN",
+      title: c("Sign in to write a review", "سجّل الدخول لكتابة تقييم"),
+      subtitle: c(
+        "Reviews are linked to a customer account to prevent duplicates.",
+        "ترتبط التقييمات بحساب العميل لمنع التكرار.",
+      ),
+    });
+  };
+
+  const openReviewComposer = () => {
+    if (!user) {
+      requestReviewSignIn();
+      return;
+    }
+
+    setErrorMessage("");
+    setShowModal(true);
+  };
+
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !body.trim()) {
-      setErrorMessage(c("Please complete your name and olfactory review.", "يرجى كتابة اسمك وانطباعك العطري."));
+    if (submissionInFlightRef.current) return;
+
+    if (!user) {
+      setShowModal(false);
+      openReviewComposer();
+      return;
+    }
+
+    if (body.trim().length < 10) {
+      setErrorMessage(c("Please write at least 10 characters about your experience.", "يرجى كتابة 10 أحرف على الأقل عن تجربتك."));
       return;
     }
 
     try {
+      submissionInFlightRef.current = true;
       setIsSubmitting(true);
       setErrorMessage("");
-      const token = typeof window !== "undefined" ? localStorage.getItem("muschio_token") : null;
+      const token = typeof window !== "undefined" ? localStorage.getItem("muschio_session_token") : null;
+      if (!token) {
+        setShowModal(false);
+        requestReviewSignIn();
+        return;
+      }
+
       const res = await fetch("/api/v1/reviews", {
         method: "POST",
         headers: {
@@ -104,8 +133,6 @@ export function ProductReviews({
         body: JSON.stringify({
           productId,
           rating,
-          name: name.trim(),
-          email: email.trim() || undefined,
           title: title.trim() || undefined,
           body: body.trim(),
           longevityRating: longevity,
@@ -121,11 +148,7 @@ export function ProductReviews({
         setTitle("");
         setBody("");
 
-        if (status === "APPROVED" && data.data) {
-          setReviews((prev) => [data.data, ...prev]);
-        } else {
-          void fetchReviews();
-        }
+        await fetchReviews();
 
         setTimeout(() => {
           setShowModal(false);
@@ -133,18 +156,24 @@ export function ProductReviews({
           setSubmittedStatus(null);
         }, 3200);
       } else {
+        if (data?.error?.code === "AUTH_REQUIRED") {
+          setShowModal(false);
+          requestReviewSignIn();
+          return;
+        }
         setErrorMessage(data?.error?.message || c("Failed to submit review. Please try again.", "تعذر إرسال التقييم، يرجى المحاولة لاحقاً."));
       }
     } catch {
       setErrorMessage(c("Network error. Please try again.", "خطأ في الشبكة، يرجى إعادة المحاولة."));
     } finally {
+      submissionInFlightRef.current = false;
       setIsSubmitting(false);
     }
   };
 
   const averageRating = reviews.length > 0
     ? (reviews.reduce((acc, r) => acc + Number(r.rating || 5), 0) / reviews.length).toFixed(1)
-    : "5.0";
+    : "0.0";
 
   const reviewsWithLongevity = reviews.filter((r) => r.longevityRating && r.longevityRating > 0);
   const avgLongevity = reviewsWithLongevity.length > 0
@@ -210,7 +239,7 @@ export function ProductReviews({
 
           <button
             type="button"
-            onClick={() => setShowModal(true)}
+            onClick={openReviewComposer}
             className="px-5 py-2.5 bg-neutral-900 hover:bg-neutral-800 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-100 text-white text-xs font-semibold uppercase tracking-[0.14em] transition-all rounded-sm shadow-sm flex items-center gap-2"
           >
             <Plus size={14} />
@@ -242,7 +271,7 @@ export function ProductReviews({
             </p>
             <button
               type="button"
-              onClick={() => setShowModal(true)}
+              onClick={openReviewComposer}
               className="mt-2 text-xs font-semibold text-accent hover:underline uppercase tracking-wider inline-block"
             >
               {c("Share Your Review →", "شارك تقييمك الآن ←")}
@@ -314,10 +343,12 @@ export function ProductReviews({
                       <span>{reviewerName}</span>
                     </div>
 
-                    <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[10px] font-mono">
-                      <ShieldCheck size={12} />
-                      <span>{c("Verified Client", "عميل مؤكد")}</span>
-                    </div>
+                    {rev.isVerifiedPurchase && (
+                      <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[10px] font-mono">
+                        <ShieldCheck size={12} />
+                        <span>{c("Verified Purchase", "عملية شراء موثقة")}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -328,8 +359,14 @@ export function ProductReviews({
 
       {/* Review Submission Modal Dialog */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn"
+          onClick={() => setShowModal(false)}
+        >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-dialog-title"
             className="w-full max-w-lg bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-sm shadow-2xl p-6 sm:p-8 space-y-5 relative max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
@@ -346,7 +383,7 @@ export function ProductReviews({
               <span className="text-[10px] uppercase font-mono tracking-widest text-accent">
                 {productName}
               </span>
-              <h3 className="font-serif text-2xl text-neutral-900 dark:text-white">
+              <h3 id="review-dialog-title" className="font-serif text-2xl text-neutral-900 dark:text-white">
                 {c("Share Your Olfactory Impression", "شارك انطباعك العطري")}
               </h3>
               <p className="text-xs text-neutral-500">
@@ -410,33 +447,8 @@ export function ProductReviews({
                   </div>
                 </div>
 
-                {/* Name & Email */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="font-medium text-neutral-800 dark:text-neutral-200 block">
-                      {c("Your Name", "الاسم")} *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder={c("e.g. Khalid Al-Mansoor", "مثال: خالد المنصور")}
-                      className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded text-xs text-neutral-900 dark:text-white focus:outline-none focus:border-neutral-900 dark:focus:border-white"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-medium text-neutral-800 dark:text-neutral-200 block">
-                      {c("Email Address", "البريد الإلكتروني")}
-                    </label>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={c("For verified buyer badge", "للحصول على شارة مشترٍ معتمد")}
-                      className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded text-xs text-neutral-900 dark:text-white focus:outline-none focus:border-neutral-900 dark:focus:border-white"
-                    />
-                  </div>
+                <div className="rounded border border-neutral-200 bg-neutral-50 px-3 py-2 text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
+                  {c("Reviewing as", "إرسال التقييم باسم")} <strong>{user?.name || user?.email}</strong>
                 </div>
 
                 {/* Headline */}
@@ -446,6 +458,7 @@ export function ProductReviews({
                   </label>
                   <input
                     type="text"
+                    maxLength={120}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder={c("e.g. Mesmerizing smoky oud with crystalline sillage", "مثال: عود دخاني ساحر مع فوحان نقي")}
@@ -460,6 +473,8 @@ export function ProductReviews({
                   </label>
                   <textarea
                     required
+                    minLength={10}
+                    maxLength={2000}
                     rows={4}
                     value={body}
                     onChange={(e) => setBody(e.target.value)}

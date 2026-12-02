@@ -56,3 +56,7 @@ pnpm run test
 pnpm run build
 ```
 
+Database-backed review integration tests are disabled by default so a normal
+developer `DATABASE_URL` cannot be polluted with test reviews. Run them only
+against an isolated test database with `RUN_DATABASE_INTEGRATION_TESTS=true`.
+

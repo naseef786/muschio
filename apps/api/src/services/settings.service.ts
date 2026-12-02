@@ -1,4 +1,16 @@
 import { prisma } from "../prisma";
+import { ApiError } from "../middleware/error-handler";
+import {
+  CollectionOverrideEntry,
+  CollectionOverrideEntrySchema,
+  DEFAULT_PAYMENT_SETTINGS,
+  DEFAULT_STOREFRONT_DESIGN_CONFIG,
+  PaymentSettingsConfig,
+  PaymentSettingsConfigSchema,
+  StorefrontDesignConfig,
+  StorefrontDesignConfigSchema,
+  resolveCollectionTemplate,
+} from "@muschio/types";
 
 export interface StoreSettingsData {
   instagramUrl: string;
@@ -151,6 +163,500 @@ export class SettingsService {
     }
 
     return updated;
+  }
+
+  /**
+   * Parses and validates partial or complete StorefrontDesignConfig payloads safely.
+   */
+  private static parseDesignConfig(raw: unknown): StorefrontDesignConfig {
+    const obj = raw && typeof raw === "object" ? (raw as Record<string, any>) : {};
+    const merged = {
+      collectionTemplate: {
+        ...DEFAULT_STOREFRONT_DESIGN_CONFIG.collectionTemplate,
+        ...(obj.collectionTemplate || {}),
+      },
+      brandDirectory: {
+        ...DEFAULT_STOREFRONT_DESIGN_CONFIG.brandDirectory,
+        ...(obj.brandDirectory || {}),
+      },
+      productGallery: {
+        ...DEFAULT_STOREFRONT_DESIGN_CONFIG.productGallery,
+        ...(obj.productGallery || {}),
+      },
+      footer: {
+        ...DEFAULT_STOREFRONT_DESIGN_CONFIG.footer,
+        ...(obj.footer || {}),
+      },
+      collectionOverrides: {
+        ...DEFAULT_STOREFRONT_DESIGN_CONFIG.collectionOverrides,
+        ...(obj.collectionOverrides || {}),
+      },
+    };
+    const parsed = StorefrontDesignConfigSchema.safeParse(merged);
+    if (!parsed.success) {
+      throw new ApiError(
+        400,
+        "INVALID_DESIGN_CONFIG",
+        parsed.error.issues[0]?.message || "Invalid storefront design configuration",
+      );
+    }
+    return parsed.data;
+  }
+
+  private static extractConfigFromPayload(payload: unknown): StorefrontDesignConfig {
+    if (!payload || typeof payload !== "object") {
+      return DEFAULT_STOREFRONT_DESIGN_CONFIG;
+    }
+    const raw = (payload as any).config ?? payload;
+    try {
+      return this.parseDesignConfig(raw);
+    } catch {
+      return DEFAULT_STOREFRONT_DESIGN_CONFIG;
+    }
+  }
+
+  /**
+   * Public storefront source of truth: ONLY returns published configuration.
+   */
+  static async getPublishedDesignConfig(): Promise<StorefrontDesignConfig> {
+    try {
+      const event = await prisma.businessEvent.findFirst({
+        where: {
+          aggregateType: "SYSTEM",
+          aggregateId: "storefront_design_config",
+          eventName: { in: ["STOREFRONT_DESIGN_PUBLISHED", "STOREFRONT_DESIGN_ROLLED_BACK", "STOREFRONT_DESIGN_RESET"] },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      if (!event) return DEFAULT_STOREFRONT_DESIGN_CONFIG;
+      return this.extractConfigFromPayload(event.payload);
+    } catch (err) {
+      console.warn("[SettingsService] Falling back to default design config:", err);
+      return DEFAULT_STOREFRONT_DESIGN_CONFIG;
+    }
+  }
+
+  /**
+   * Admin full state: draft, published, dirty indicator, and version history.
+   */
+  static async getDesignConfigState() {
+    const published = await this.getPublishedDesignConfig();
+    const [latestDraft, historyEvents] = await Promise.all([
+      prisma.businessEvent
+        .findFirst({
+          where: {
+            aggregateType: "SYSTEM",
+            aggregateId: "storefront_design_draft",
+          },
+          orderBy: { createdAt: "desc" },
+        })
+        .catch(() => null),
+      prisma.businessEvent
+        .findMany({
+          where: {
+            aggregateType: "SYSTEM",
+            aggregateId: "storefront_design_config",
+          },
+          orderBy: { createdAt: "desc" },
+          take: 25,
+        })
+        .catch(() => []),
+    ]);
+
+    const publishedAt = historyEvents[0]?.createdAt?.getTime() || 0;
+    const draftIsNewer =
+      Boolean(latestDraft) && latestDraft!.createdAt.getTime() > publishedAt;
+    const draft = draftIsNewer
+      ? this.extractConfigFromPayload(latestDraft?.payload)
+      : published;
+
+    return {
+      published,
+      draft,
+      hasDraftChanges: draftIsNewer && JSON.stringify(draft) !== JSON.stringify(published),
+      history: historyEvents.map((ev, index) => {
+        const p = (ev.payload as any) || {};
+        return {
+          id: ev.id,
+          version: historyEvents.length - index,
+          eventName: ev.eventName,
+          adminUserId: p.adminUserId || null,
+          adminEmail: p.adminEmail || null,
+          note: p.note || null,
+          createdAt: ev.createdAt,
+          config: this.extractConfigFromPayload(ev.payload),
+        };
+      }),
+    };
+  }
+
+  static async saveDesignDraft(
+    input: unknown,
+    admin?: { id?: string; email?: string; note?: string },
+  ) {
+    const validated = this.parseDesignConfig(input);
+    const event = await prisma.businessEvent.create({
+      data: {
+        eventName: "STOREFRONT_DESIGN_DRAFT_SAVED",
+        aggregateType: "SYSTEM",
+        aggregateId: "storefront_design_draft",
+        payload: {
+          config: validated,
+          adminUserId: admin?.id || null,
+          adminEmail: admin?.email || null,
+          note: admin?.note || "Draft saved",
+        } as any,
+      },
+    });
+
+    if (admin?.id) {
+      await prisma.auditLog.create({
+        data: {
+          adminUserId: admin.id,
+          action: "STOREFRONT_DESIGN_DRAFT_SAVED",
+          resourceType: "DESIGN_CONFIG",
+          resourceId: event.id,
+          diff: validated as any,
+        },
+      }).catch(() => null);
+    }
+
+    return { draft: validated, eventId: event.id };
+  }
+
+  static async publishDesignConfig(
+    input?: unknown,
+    admin?: { id?: string; email?: string; note?: string },
+  ) {
+    const previous = await this.getPublishedDesignConfig();
+    const state = input === undefined ? await this.getDesignConfigState() : null;
+    const configToPublish = input !== undefined ? this.parseDesignConfig(input) : state!.draft;
+
+    const event = await prisma.businessEvent.create({
+      data: {
+        eventName: "STOREFRONT_DESIGN_PUBLISHED",
+        aggregateType: "SYSTEM",
+        aggregateId: "storefront_design_config",
+        payload: {
+          config: configToPublish,
+          previous,
+          adminUserId: admin?.id || null,
+          adminEmail: admin?.email || null,
+          note: admin?.note || "Published configuration",
+        } as any,
+      },
+    });
+
+    // Sync latest draft pointer cleanly
+    await prisma.businessEvent.create({
+      data: {
+        eventName: "STOREFRONT_DESIGN_DRAFT_SYNC",
+        aggregateType: "SYSTEM",
+        aggregateId: "storefront_design_draft",
+        payload: { config: configToPublish } as any,
+      },
+    }).catch(() => null);
+
+    if (admin?.id) {
+      await prisma.auditLog.create({
+        data: {
+          adminUserId: admin.id,
+          action: "STOREFRONT_DESIGN_PUBLISHED",
+          resourceType: "DESIGN_CONFIG",
+          resourceId: event.id,
+          diff: { previous, published: configToPublish } as any,
+        },
+      }).catch(() => null);
+    }
+
+    return configToPublish;
+  }
+
+  static async resetDesignConfig(admin?: { id?: string; email?: string }) {
+    const previous = await this.getPublishedDesignConfig();
+    const defaults = DEFAULT_STOREFRONT_DESIGN_CONFIG;
+    const event = await prisma.businessEvent.create({
+      data: {
+        eventName: "STOREFRONT_DESIGN_RESET",
+        aggregateType: "SYSTEM",
+        aggregateId: "storefront_design_config",
+        payload: {
+          config: defaults,
+          previous,
+          adminUserId: admin?.id || null,
+          adminEmail: admin?.email || null,
+          note: "Reset to validated defaults",
+        } as any,
+      },
+    });
+
+    if (admin?.id) {
+      await prisma.auditLog.create({
+        data: {
+          adminUserId: admin.id,
+          action: "STOREFRONT_DESIGN_RESET",
+          resourceType: "DESIGN_CONFIG",
+          resourceId: event.id,
+          diff: { previous, published: defaults } as any,
+        },
+      }).catch(() => null);
+    }
+
+    return defaults;
+  }
+
+  static async rollbackDesignConfig(
+    versionEventId: string,
+    admin?: { id?: string; email?: string },
+  ) {
+    const target = await prisma.businessEvent.findUnique({
+      where: { id: versionEventId },
+    });
+    if (!target || target.aggregateId !== "storefront_design_config") {
+      throw new ApiError(404, "VERSION_NOT_FOUND", "Configuration version not found");
+    }
+    const previous = await this.getPublishedDesignConfig();
+    const restored = this.extractConfigFromPayload(target.payload);
+
+    const event = await prisma.businessEvent.create({
+      data: {
+        eventName: "STOREFRONT_DESIGN_ROLLED_BACK",
+        aggregateType: "SYSTEM",
+        aggregateId: "storefront_design_config",
+        payload: {
+          config: restored,
+          restoredFromEventId: versionEventId,
+          previous,
+          adminUserId: admin?.id || null,
+          adminEmail: admin?.email || null,
+          note: `Rolled back to snapshot ${versionEventId.slice(0, 8)}`,
+        } as any,
+      },
+    });
+
+    if (admin?.id) {
+      await prisma.auditLog.create({
+        data: {
+          adminUserId: admin.id,
+          action: "STOREFRONT_DESIGN_ROLLED_BACK",
+          resourceType: "DESIGN_CONFIG",
+          resourceId: event.id,
+          diff: { restoredFromEventId: versionEventId, previous, published: restored } as any,
+        },
+      }).catch(() => null);
+    }
+
+    return restored;
+  }
+
+  static async setCollectionOverride(
+    collectionId: string,
+    override: Partial<CollectionOverrideEntry> | null,
+    admin?: { id?: string; email?: string },
+  ) {
+    const current = await this.getPublishedDesignConfig();
+    const nextOverrides = { ...current.collectionOverrides };
+    if (!override || override.overrideEnabled === false) {
+      delete nextOverrides[collectionId];
+    } else {
+      const parsed = CollectionOverrideEntrySchema.safeParse({ ...override, overrideEnabled: true });
+      if (!parsed.success) {
+        throw new ApiError(
+          400,
+          "INVALID_COLLECTION_OVERRIDE",
+          parsed.error.issues[0]?.message || "Invalid collection design override",
+        );
+      }
+      nextOverrides[collectionId] = parsed.data;
+    }
+
+    return this.publishDesignConfig(
+      { ...current, collectionOverrides: nextOverrides },
+      {
+        id: admin?.id,
+        email: admin?.email,
+        note: `Updated collection override (${collectionId.slice(0, 8)})`,
+      },
+    );
+  }
+
+  static resolveCollectionTemplateFor(
+    design: StorefrontDesignConfig,
+    collectionId?: string | null,
+  ) {
+    const override = collectionId ? design.collectionOverrides[collectionId] : undefined;
+    return resolveCollectionTemplate(design.collectionTemplate, override);
+  }
+
+  /**
+   * Authoritative payment settings persisted in PostgreSQL BusinessEvent ledger.
+   * Controls admin-level enable/disable toggles, COD eligibility rules, ordering, and labels.
+   */
+  static async getPaymentSettings(): Promise<PaymentSettingsConfig> {
+    try {
+      const event = await prisma.businessEvent.findFirst({
+        where: {
+          aggregateType: "SYSTEM",
+          aggregateId: "payment_settings",
+          eventName: "PAYMENT_SETTINGS_UPDATED",
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      if (!event?.payload || typeof event.payload !== "object") {
+        return DEFAULT_PAYMENT_SETTINGS;
+      }
+      const raw = (event.payload as any).config ?? event.payload;
+      const parsed = PaymentSettingsConfigSchema.safeParse(raw);
+      return parsed.success ? parsed.data : DEFAULT_PAYMENT_SETTINGS;
+    } catch {
+      return DEFAULT_PAYMENT_SETTINGS;
+    }
+  }
+
+  static async updatePaymentSettings(
+    rawInput: unknown,
+    admin?: { id?: string; email?: string; reason?: string; expectedVersion?: number },
+  ): Promise<PaymentSettingsConfig> {
+    const current = await this.getPaymentSettings();
+
+    if (
+      admin?.expectedVersion !== undefined &&
+      Number.isInteger(admin.expectedVersion) &&
+      admin.expectedVersion !== current.version
+    ) {
+      throw new ApiError(
+        409,
+        "CONCURRENT_SETTINGS_CONFLICT",
+        "Payment settings were updated by another administrator. Reload current settings and try again.",
+      );
+    }
+
+    const bodyObj =
+      rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
+        ? (rawInput as Record<string, unknown>)
+        : {};
+    const mergedInput = {
+      ...current,
+      ...bodyObj,
+      codRules: {
+        ...current.codRules,
+        ...((bodyObj.codRules && typeof bodyObj.codRules === "object"
+          ? bodyObj.codRules
+          : {}) as Record<string, unknown>),
+      },
+      methods: {
+        CREDIT_CARD: {
+          ...current.methods.CREDIT_CARD,
+          ...(((bodyObj.methods as any)?.CREDIT_CARD as Record<string, unknown>) || {}),
+        },
+        APPLE_PAY: {
+          ...current.methods.APPLE_PAY,
+          ...(((bodyObj.methods as any)?.APPLE_PAY as Record<string, unknown>) || {}),
+        },
+        GOOGLE_PAY: {
+          ...current.methods.GOOGLE_PAY,
+          ...(((bodyObj.methods as any)?.GOOGLE_PAY as Record<string, unknown>) || {}),
+        },
+        CASH_ON_DELIVERY: {
+          ...current.methods.CASH_ON_DELIVERY,
+          ...(((bodyObj.methods as any)?.CASH_ON_DELIVERY as Record<string, unknown>) || {}),
+        },
+      },
+      version: current.version + 1,
+      updatedAt: new Date().toISOString(),
+      updatedByEmail: admin?.email || current.updatedByEmail,
+    };
+
+    const parsed = PaymentSettingsConfigSchema.safeParse(mergedInput);
+    if (!parsed.success) {
+      throw new ApiError(
+        400,
+        "INVALID_PAYMENT_SETTINGS",
+        parsed.error.issues[0]?.message || "Invalid payment settings configuration",
+      );
+    }
+
+    if (
+      parsed.data.codRules.minOrderAed !== null &&
+      parsed.data.codRules.maxOrderAed !== null &&
+      parsed.data.codRules.minOrderAed > parsed.data.codRules.maxOrderAed
+    ) {
+      throw new ApiError(
+        400,
+        "INVALID_COD_RANGE",
+        "COD minimum order value cannot exceed maximum order value",
+      );
+    }
+
+    const changedMethods: string[] = [];
+    if (current.stripeEnabled !== parsed.data.stripeEnabled) changedMethods.push("STRIPE_MASTER");
+    if (current.cardEnabled !== parsed.data.cardEnabled) changedMethods.push("CREDIT_CARD");
+    if (current.applePayEnabled !== parsed.data.applePayEnabled) changedMethods.push("APPLE_PAY");
+    if (current.googlePayEnabled !== parsed.data.googlePayEnabled) changedMethods.push("GOOGLE_PAY");
+    if (current.codEnabled !== parsed.data.codEnabled) changedMethods.push("CASH_ON_DELIVERY");
+
+    const event = await prisma.businessEvent.create({
+      data: {
+        eventName: "PAYMENT_SETTINGS_UPDATED",
+        aggregateType: "SYSTEM",
+        aggregateId: "payment_settings",
+        payload: {
+          config: parsed.data,
+          previousConfig: current,
+          changedMethods,
+          version: parsed.data.version,
+          adminUserId: admin?.id || null,
+          adminEmail: admin?.email || null,
+          reason: admin?.reason || null,
+        } as any,
+      },
+    });
+
+    if (admin?.id) {
+      await prisma.auditLog
+        .create({
+          data: {
+            adminUserId: admin.id,
+            action: "UPDATE_PAYMENT_SETTINGS",
+            resourceType: "PAYMENT_SETTINGS",
+            resourceId: event.id,
+            diff: {
+              changedMethods,
+              reason: admin.reason || null,
+              version: parsed.data.version,
+              previous: current,
+              updated: parsed.data,
+            } as any,
+          },
+        })
+        .catch(() => null);
+    }
+
+    return parsed.data;
+  }
+
+  static async getPaymentSettingsHistory(limit = 20) {
+    const events = await prisma.businessEvent.findMany({
+      where: {
+        aggregateType: "SYSTEM",
+        aggregateId: "payment_settings",
+      },
+      orderBy: { createdAt: "desc" },
+      take: Math.min(50, Math.max(1, limit)),
+    });
+    return events.map((ev) => {
+      const payload = (ev.payload as any) || {};
+      return {
+        id: ev.id,
+        eventName: ev.eventName,
+        version: payload.version ?? payload.config?.version ?? 1,
+        changedMethods: Array.isArray(payload.changedMethods) ? payload.changedMethods : [],
+        adminEmail: payload.adminEmail || null,
+        reason: payload.reason || null,
+        createdAt: ev.createdAt,
+        config: payload.config || null,
+      };
+    });
   }
 }
 

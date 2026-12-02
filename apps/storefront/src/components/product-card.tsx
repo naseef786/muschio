@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import Image from "next/image";
-import { Link } from "../navigation";
 import { Heart } from "lucide-react";
+import { CollectionTemplateConfig } from "@muschio/types";
 import { formatCurrency } from "@muschio/ui";
+import { Link } from "../navigation";
 import { useWishlist } from "../context/wishlist-context";
+import { useStorefrontDesign } from "../context/storefront-design-context";
 import { productCardCopy } from "../lib/customer-copy";
 
 export interface ProductCardVariant {
@@ -54,7 +56,8 @@ export interface ProductCardProps {
     isFeatured?: boolean;
   }>;
   locale?: "en" | "ar";
-  aspectRatio?: "3/4" | "square" | "4/5";
+  aspectRatio?: "3/4" | "square" | "4/5" | "1/1";
+  templateOverride?: CollectionTemplateConfig;
 }
 
 export function ProductCard({
@@ -70,10 +73,13 @@ export function ProductCard({
   image,
   images,
   locale = "en",
-  aspectRatio = "4/5",
+  aspectRatio,
+  templateOverride,
 }: ProductCardProps) {
   const isAr = locale === "ar";
   const { isInWishlist, toggleWishlist } = useWishlist();
+  const { collectionTemplate } = useStorefrontDesign();
+  const template = templateOverride || collectionTemplate;
   const isWishlisted = isInWishlist(slug);
 
   const title = isAr && nameAr ? nameAr : nameEn;
@@ -83,10 +89,10 @@ export function ProductCard({
       .filter((src): src is string => typeof src === "string" && Boolean(src.trim()))
       .map((src) => src.trim())[0] || "/product-placeholder.svg";
 
-  // Resolve variants from props
+  const [imgFailed, setImgFailed] = useState(false);
+
   const activeVariants: ProductCardVariant[] = useMemo(() => {
     const rawList = variants && variants.length > 0 ? variants : [];
-
     const fullBottles = rawList.filter(
       (v: ProductCardVariant) => !v.isSampleVial && (v.volumeMl ? v.volumeMl > 5 : true),
     );
@@ -106,86 +112,61 @@ export function ProductCard({
     });
   }, [activeVariants]);
 
-  // Determine pricing
-  const { displayPrice, displayCompareAtPrice, isDiscounted } = useMemo(() => {
-    if (activeVariants.length > 1) {
-      const parsed = activeVariants.map((v) => {
-        const regular = Number(
-          v.basePrice ??
+  const { displayPrice, displayCompareAtPrice, isDiscounted, discountPercent } = useMemo(() => {
+    const pickPricing = (v: ProductCardVariant) => {
+      const regular = Number(
+        v.basePrice ??
           v.regularPrice ??
           v.originalPrice ??
           (v.compareAtPrice && v.compareAtPrice > v.price ? v.compareAtPrice : v.price),
-        );
-        const rawDisc =
-          v.salePrice !== null && v.salePrice !== undefined
-            ? Number(v.salePrice)
-            : v.discountPrice !== null && v.discountPrice !== undefined
-              ? Number(v.discountPrice)
-              : v.compareAtPrice && v.compareAtPrice > v.price
-                ? Number(v.price)
-                : null;
+      );
+      const rawDisc =
+        v.salePrice !== null && v.salePrice !== undefined
+          ? Number(v.salePrice)
+          : v.discountPrice !== null && v.discountPrice !== undefined
+            ? Number(v.discountPrice)
+            : v.compareAtPrice && v.compareAtPrice > v.price
+              ? Number(v.price)
+              : null;
+      const hasDisc = rawDisc !== null && rawDisc > 0 && rawDisc < regular;
+      const sellingPrice = hasDisc ? rawDisc! : v.price || regular;
+      const comparePrice = hasDisc ? regular : null;
+      return { sellingPrice, comparePrice, hasDisc };
+    };
 
-        const hasDisc = rawDisc !== null && rawDisc > 0 && rawDisc < regular;
-        const sellingPrice = hasDisc ? rawDisc! : v.price || regular;
-        const comparePrice = hasDisc ? regular : null;
-
-        return { sellingPrice, comparePrice, hasDisc };
-      });
-
-      parsed.sort((a, b) => a.sellingPrice - b.sellingPrice);
+    if (activeVariants.length > 0) {
+      const parsed = activeVariants.map(pickPricing).sort((a, b) => a.sellingPrice - b.sellingPrice);
       const lowest = parsed[0] || { sellingPrice: price || 0, comparePrice: null, hasDisc: false };
-
+      const pct =
+        lowest.hasDisc && lowest.comparePrice
+          ? Math.round(((lowest.comparePrice - lowest.sellingPrice) / lowest.comparePrice) * 100)
+          : 0;
       return {
         displayPrice: lowest.sellingPrice,
         displayCompareAtPrice: lowest.comparePrice,
         isDiscounted: lowest.hasDisc,
-      };
-    }
-
-    const firstVar = activeVariants[0];
-    if (activeVariants.length === 1 && firstVar) {
-      const regular = Number(
-        firstVar.regularPrice ??
-        firstVar.originalPrice ??
-        (firstVar.compareAtPrice && firstVar.compareAtPrice > firstVar.price
-          ? firstVar.compareAtPrice
-          : firstVar.price),
-      );
-      const rawDisc =
-        firstVar.salePrice !== null && firstVar.salePrice !== undefined
-          ? Number(firstVar.salePrice)
-          : firstVar.discountPrice !== null && firstVar.discountPrice !== undefined
-            ? Number(firstVar.discountPrice)
-            : firstVar.compareAtPrice && firstVar.compareAtPrice > firstVar.price
-              ? Number(firstVar.price)
-              : null;
-
-      const hasDisc = rawDisc !== null && rawDisc > 0 && rawDisc < regular;
-      const sellingPrice = hasDisc ? rawDisc! : firstVar.price || regular;
-      const comparePrice = hasDisc ? regular : null;
-
-      return {
-        displayPrice: sellingPrice,
-        displayCompareAtPrice: comparePrice,
-        isDiscounted: hasDisc,
+        discountPercent: pct,
       };
     }
 
     const basePrice = price || 0;
     const baseCompare = compareAtPrice || null;
     const hasDisc = Boolean(baseCompare && baseCompare > basePrice);
-
+    const pct =
+      hasDisc && baseCompare
+        ? Math.round(((baseCompare - basePrice) / baseCompare) * 100)
+        : 0;
     return {
       displayPrice: basePrice,
       displayCompareAtPrice: hasDisc ? baseCompare : null,
       isDiscounted: hasDisc,
+      discountPercent: pct,
     };
   }, [activeVariants, price, compareAtPrice]);
 
   const handleToggleWishlist = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-
     toggleWishlist({
       slug,
       nameEn,
@@ -195,58 +176,114 @@ export function ProductCard({
       concentration: concentration || "Extrait de Parfum",
       price: displayPrice,
       compareAtPrice: displayCompareAtPrice,
-      image: image || "/product-placeholder.svg",
+      image: primaryImage,
       variantId: activeVariants[0]?.id || "",
     });
   };
 
+  const resolvedRatio = aspectRatio || template.imageRatio || "1/1";
   const aspectClass =
-    aspectRatio === "square"
+    resolvedRatio === "1/1" || resolvedRatio === "square"
       ? "aspect-square"
-      : aspectRatio === "4/5"
-        ? "aspect-[4/5]"
-        : "aspect-[3/4]";
+      : resolvedRatio === "3/4"
+        ? "aspect-[3/4]"
+        : "aspect-[4/5]";
+
+  const fitClass =
+    template.imageFit === "cover"
+      ? "object-cover object-center transition-transform duration-500 ease-out group-hover/cover:scale-[1.03]"
+      : "object-contain object-center p-2 sm:p-3 transition-transform duration-500 ease-out group-hover/cover:scale-[1.03]";
+
+  const lineClampClass =
+    template.nameMaxLines === 1
+      ? "line-clamp-1"
+      : template.nameMaxLines === 3
+        ? "line-clamp-3"
+        : "line-clamp-2";
+
+  const surfaceClasses = [
+    "group relative flex flex-col h-full select-none font-sans rounded-sm transition-colors",
+    template.cardBorders ? "border border-luxury-border bg-luxury-surface" : "",
+    template.cardShadows ? "shadow-xs hover:shadow-sm" : "",
+    template.cardBorders
+      ? template.cardSize === "spacious"
+        ? "p-3"
+        : template.cardSize === "standard"
+          ? "p-2.5"
+          : "p-2"
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const bottleSizesText = useMemo(() => {
+    if (!template.showBottleSize || activeVariants.length === 0) return "";
+    const labels = activeVariants
+      .map((v) => {
+        const num =
+          v.volumeMl ??
+          (typeof v.volume === "number"
+            ? v.volume
+            : parseInt(String(v.volume || "").replace(/[^0-9]/g, "")) || "");
+        return num ? `${num}ml` : "";
+      })
+      .filter(Boolean);
+    return Array.from(new Set(labels)).slice(0, 3).join(" · ");
+  }, [activeVariants, template.showBottleSize]);
 
   return (
-    <div className="group relative flex flex-col h-full select-none font-sans">
-      {/* Image navigation is button-driven; the image and title remain product links. */}
+    <article
+      data-testid="product-card"
+      data-card-size={template.cardSize}
+      data-image-ratio={resolvedRatio}
+      className={surfaceClasses}
+    >
       <div
-        className={`relative ${aspectClass} w-full bg-luxury-surface2 overflow-hidden rounded-none select-none`}
+        className={`relative ${aspectClass} w-full bg-luxury-surface2 overflow-hidden rounded-sm select-none`}
       >
-        {/* Out of Stock Indicator */}
         {isOutOfStock && (
-          <div className="absolute top-2.5 start-2.5 z-30 pointer-events-none">
-            <span className="px-2 py-0.5 text-[10px] uppercase font-sans tracking-wider bg-white/95 dark:bg-black/90 text-neutral-600 dark:text-neutral-400 border border-neutral-200 dark:border-neutral-800">
-              {isAr ? "غير متوفر" : "Out of Stock"}
+          <div className="absolute top-2 start-2 z-20 pointer-events-none">
+            <span className="px-1.5 py-0.5 text-[10px] uppercase font-sans tracking-wider bg-white/95 dark:bg-black/90 text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800 rounded-sm">
+              {isAr ? "نفذت الكمية" : "Out of Stock"}
             </span>
           </div>
         )}
 
-        {/* Keep the wishlist button outside the product link. */}
-        <button
-          type="button"
-          onClick={handleToggleWishlist}
-          aria-label={
-            isWishlisted
-              ? isAr
-                ? "إزالة من المفضلة"
-                : "Remove from Wishlist"
-              : isAr
-                ? "إضافة إلى المفضلة"
-                : "Add to Wishlist"
-          }
-          aria-pressed={isWishlisted}
-          className="absolute top-2 end-2 sm:top-2.5 sm:end-2.5 z-30 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border border-white/60 bg-white/70 text-neutral-900 shadow-xs backdrop-blur-xs transition-colors hover:bg-white/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-900 dark:border-white/20 dark:bg-neutral-950/70 dark:text-white dark:hover:bg-neutral-950/90 dark:focus-visible:ring-white"
-        >
-          <Heart
-            size={14}
-            strokeWidth={1.4}
-            className={`transition-colors duration-200 ${isWishlisted
-              ? "fill-black text-black dark:fill-white dark:text-white"
-              : "text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white"
-              }`}
-          />
-        </button>
+        {!isOutOfStock && template.showDiscountBadge && isDiscounted && discountPercent > 0 && (
+          <div className="absolute top-2 start-2 z-20 pointer-events-none">
+            <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 rounded-sm">
+              -{discountPercent}%
+            </span>
+          </div>
+        )}
+
+        {template.showWishlist && (
+          <button
+            type="button"
+            onClick={handleToggleWishlist}
+            aria-label={
+              isWishlisted
+                ? isAr
+                  ? "إزالة من المفضلة"
+                  : "Remove from Wishlist"
+                : isAr
+                  ? "إضافة إلى المفضلة"
+                  : "Add to Wishlist"
+            }
+            aria-pressed={isWishlisted}
+            className="absolute top-1.5 end-1.5 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-white/70 bg-white/80 text-neutral-900 backdrop-blur-xs transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-900 dark:border-white/15 dark:bg-neutral-950/75 dark:text-white dark:hover:bg-neutral-950 dark:focus-visible:ring-white"
+          >
+            <Heart
+              size={14}
+              strokeWidth={1.5}
+              className={
+                isWishlisted
+                  ? "fill-black text-black dark:fill-white dark:text-white"
+                  : "text-neutral-700 dark:text-neutral-300"
+              }
+            />
+          </button>
+        )}
 
         <Link
           href={`/product/${slug}`}
@@ -254,62 +291,53 @@ export function ProductCard({
           className="group/cover relative block h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-900 dark:focus-visible:ring-white"
         >
           <Image
-            src={primaryImage}
+            src={imgFailed ? "/product-placeholder.svg" : primaryImage}
             alt={title}
             fill
-            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
-            className="object-cover object-center transition-transform duration-500 ease-out group-hover/cover:scale-[1.03]"
+            sizes="(max-width: 640px) 46vw, (max-width: 1024px) 32vw, 20vw"
+            className={fitClass}
             draggable={false}
+            onError={() => setImgFailed(true)}
           />
         </Link>
       </div>
 
-      {/* 2. Text / Information (Exact Level Shoes Hierarchy) */}
-      <Link href={`/product/${slug}`} className="pt-3 pb-1 flex flex-col flex-1 justify-between text-start rtl:text-right font-sans focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 dark:focus-visible:ring-white">
-        <div>
-          {/* Line 1: Brand Name (DOLCE&GABBANA style) */}
-          <p className="text-xs sm:text-[13px] font-semibold tracking-wider uppercase text-black dark:text-white truncate">
-            {brand}
-          </p>
+      <Link
+        href={`/product/${slug}`}
+        className={`${template.cardSize === "spacious" ? "pt-3" : "pt-2"} pb-0.5 flex flex-col flex-1 justify-between text-start font-sans focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 dark:focus-visible:ring-white`}
+      >
+        <div className="space-y-0.5">
+          {template.showBrandName && (
+            <p className="text-[11px] font-semibold tracking-wider uppercase text-luxury-text truncate">
+              {brand}
+            </p>
+          )}
 
-          {/* Line 2: Product Title (DG logo flat sandals style) */}
-          <h3 className="text-sm font-normal text-neutral-800 dark:text-neutral-200 leading-snug line-clamp-1 group-hover:text-black dark:group-hover:text-white transition-colors mt-0.5">
+          <h3
+            className={`text-xs sm:text-[13px] font-normal text-luxury-text leading-snug ${lineClampClass} group-hover:text-accent transition-colors`}
+          >
             {title}
           </h3>
 
-          {/* Line 3: Price (Level Shoes style, e.g. 2,900 AED or From 570 AED) */}
-          <div className="mt-1.5 flex items-baseline gap-2 font-sans flex-wrap">
-            <span className="text-sm font-semibold text-black dark:text-white">
-              {activeVariants.length > 1
-                ? `${isAr ? "من " : "From "}${formatCurrency(displayPrice, "AED", locale)}`
-                : formatCurrency(displayPrice, "AED", locale)}
+          {bottleSizesText && (
+            <p className="text-[11px] text-luxury-muted truncate">{bottleSizesText}</p>
+          )}
+        </div>
+
+        <div className="pt-1 flex items-baseline gap-1.5 flex-wrap">
+          <span className="text-xs sm:text-[13px] font-semibold text-luxury-text">
+            {activeVariants.length > 1
+              ? `${isAr ? "من " : "From "}${formatCurrency(displayPrice, "AED", locale)}`
+              : formatCurrency(displayPrice, "AED", locale)}
+          </span>
+
+          {isDiscounted && displayCompareAtPrice && (
+            <span className="text-[11px] text-luxury-muted line-through font-normal">
+              {formatCurrency(displayCompareAtPrice, "AED", locale)}
             </span>
-
-            {isDiscounted && displayCompareAtPrice && (
-              <span className="text-xs text-neutral-400 dark:text-neutral-500 line-through font-normal">
-                {formatCurrency(displayCompareAtPrice, "AED", locale)}
-              </span>
-            )}
-          </div>
-
-          {/* Line 3.5: Available Sizes indicator if multiple sizes */}
-          {activeVariants.length > 1 && (
-            <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400 font-sans tracking-wide">
-              {activeVariants
-                .map((v) => {
-                  const num =
-                    v.volumeMl ??
-                    (typeof v.volume === "number"
-                      ? v.volume
-                      : parseInt(String(v.volume || "").replace(/[^0-9]/g, "")) || "");
-                  return num ? `${num}ml` : "";
-                })
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
           )}
         </div>
       </Link>
-    </div>
+    </article>
   );
 }

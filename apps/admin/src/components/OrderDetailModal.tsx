@@ -97,6 +97,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   const [noteInput, setNoteInput] = useState<string>("");
   const [noteIsInternal, setNoteIsInternal] = useState<boolean>(true);
   const [noteBusy, setNoteBusy] = useState(false);
+  const [codCollectRef, setCodCollectRef] = useState<string>("");
+  const [codCollectBusy, setCodCollectBusy] = useState(false);
 
   const orderNum = activeOrder.orderNumber || activeOrder.number || activeOrder.id;
   const clientName =
@@ -183,6 +185,32 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
       if (json.success && json.data) {
         setDetailedOrder(json.data);
       }
+    }
+  };
+
+  const handleRecordCodCollection = async () => {
+    if (codCollectBusy || !activeOrder?.id) return;
+    setCodCollectBusy(true);
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${activeOrder.id}/cod-collect`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          collectionReference: codCollectRef.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Failed to record COD collection");
+      }
+      setActionSuccess(`COD payment collected (${json.data?.collectionReference || "Settled"}).`);
+      setCodCollectRef("");
+      await refreshDetailedOrder();
+    } catch (err: any) {
+      setRefundFeedback(`Refund error: ${err?.message || "COD collection failed"}`);
+    } finally {
+      setCodCollectBusy(false);
     }
   };
 
@@ -395,6 +423,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              aria-label="Close modal"
+              title="Close modal"
               className="p-2 text-neutral-400 hover:text-neutral-900 dark:hover:text-white rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
             >
               <X size={18} />
@@ -737,13 +767,45 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   </div>
                 )}
 
-                {/* Cash on Delivery Delivery Note */}
+                {/* Cash on Delivery Delivery Note & Settlement */}
                 {primaryPayment?.provider === "CASH_ON_DELIVERY" && (
-                  <div className="py-1 px-2 rounded bg-neutral-100 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700/60 text-xs flex items-center justify-between">
-                    <span className="text-neutral-600 dark:text-neutral-400">Collection:</span>
-                    <span className="font-medium text-amber-700 dark:text-amber-400">
-                      Collect {currency} {totalAmount.toLocaleString()} upon client handover
-                    </span>
+                  <div className="p-2.5 rounded bg-neutral-100 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700/60 text-xs space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-neutral-600 dark:text-neutral-400">COD Collection:</span>
+                      <span
+                        className={`font-medium ${
+                          primaryPayment.status === "CAPTURED"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-amber-700 dark:text-amber-400"
+                        }`}
+                      >
+                        {primaryPayment.status === "CAPTURED"
+                          ? `Collected (${primaryPayment.gatewayReference || "Settled"})`
+                          : `Collect ${currency} ${totalAmount.toLocaleString()} upon client handover`}
+                      </span>
+                    </div>
+                    {primaryPayment.status !== "CAPTURED" &&
+                      !["CANCELLED", "REFUNDED"].includes(activeOrder.status) && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            data-testid="admin-cod-collect-ref"
+                            value={codCollectRef}
+                            onChange={(e) => setCodCollectRef(e.target.value)}
+                            placeholder="Courier POS / Cash Receipt Ref (optional)"
+                            className="flex-1 px-2 py-1 text-xs bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded font-mono"
+                          />
+                          <button
+                            type="button"
+                            data-testid="admin-cod-collect-btn"
+                            disabled={codCollectBusy}
+                            onClick={handleRecordCodCollection}
+                            className="px-2.5 py-1 bg-black text-white dark:bg-white dark:text-black rounded text-[11px] font-semibold disabled:opacity-50"
+                          >
+                            {codCollectBusy ? "Saving..." : "Record COD Collection"}
+                          </button>
+                        </div>
+                      )}
                   </div>
                 )}
 

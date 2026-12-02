@@ -104,6 +104,46 @@ export default function MyOrdersPage(
     void loadOrders();
   }, [loadOrders, isLoggedIn]);
 
+  // Real-time visibility-aware polling (<= 4s) & focus/online catch-up when signed in
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    let active = true;
+    let inFlight = false;
+    const syncOrders = async () => {
+      if (!active || inFlight || (typeof document !== "undefined" && document.visibilityState !== "visible")) return;
+      inFlight = true;
+      try {
+        const fresh = await muschioApi.getMyOrders();
+        if (active && fresh) {
+          setOrders(fresh);
+        }
+      } catch {
+        // retain current orders on transient failure
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void syncOrders();
+    }, 4000);
+    const onResume = () => {
+      if (document.visibilityState === "visible") {
+        void syncOrders();
+      }
+    };
+    window.addEventListener("focus", onResume);
+    window.addEventListener("online", onResume);
+    document.addEventListener("visibilitychange", onResume);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onResume);
+      window.removeEventListener("online", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, [isLoggedIn]);
+
   const handleCopyOrderNumber = (orderNum: string) => {
     try {
       navigator.clipboard.writeText(orderNum);
@@ -585,7 +625,7 @@ export default function MyOrdersPage(
                       <Button asChild variant="ghost" size="sm">
                         <Link href={`/track?order=${encodeURIComponent(order.orderNumber)}#returns`}>
                           <RotateCcw size={13} />
-                          <span>{c("7-Day Return", "طلب استرجاع")}</span>
+                          <span>{c("Request Return", "طلب إرجاع")}</span>
                         </Link>
                       </Button>
                     )}
@@ -619,8 +659,8 @@ export default function MyOrdersPage(
             </h4>
             <p className="text-xs text-luxury-muted">
               {c(
-                "Our customer support team is available 7 days a week to help with orders, delivery tracking, and returns.",
-                "فريق خدمة العملاء متاح ٧ أيام في الأسبوع لمساعدتك في أي استفسار حول الطلبات، والتتبع، والاسترجاع."
+                "Send us a message about orders, delivery tracking, or returns. The chat shows when staff are online.",
+                "أرسل لنا رسالة حول الطلبات أو تتبع التوصيل أو الاسترجاع. تعرض المحادثة متى يكون فريق الدعم متاحاً."
               )}
             </p>
           </div>

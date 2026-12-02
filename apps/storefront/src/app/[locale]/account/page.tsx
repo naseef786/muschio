@@ -6,6 +6,7 @@ import { PriceDisplay, Button } from "@muschio/ui";
 import { Link } from "../../../navigation";
 import { muschioApi } from "../../../lib/api";
 import { customerCopy } from "../../../lib/customer-copy";
+import { CustomerNotificationsHistory } from "../../../components/customer-notifications";
 import { useCart } from "../../../context/cart-context";
 import { useWishlist } from "../../../context/wishlist-context";
 import { useAuth } from "../../../context/auth-context";
@@ -112,6 +113,38 @@ export default function AccountPage(
   useEffect(() => {
     void loadOrders();
   }, [loadOrders, isLoggedIn]);
+
+  // Real-time visibility-aware order sync + focus/online recovery
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    let active = true;
+    let inFlight = false;
+    const syncAccountOrders = async () => {
+      if (!active || inFlight || (typeof document !== "undefined" && document.visibilityState !== "visible")) return;
+      inFlight = true;
+      try {
+        const fresh = await muschioApi.getMyOrders();
+        if (active && fresh) setOrders(fresh);
+      } catch {
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(() => void syncAccountOrders(), 4000);
+    const onResume = () => {
+      if (document.visibilityState === "visible") void syncAccountOrders();
+    };
+    window.addEventListener("focus", onResume);
+    window.addEventListener("online", onResume);
+    document.addEventListener("visibilitychange", onResume);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onResume);
+      window.removeEventListener("online", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, [isLoggedIn]);
 
   const resetAddressForm = () => {
     setEditingAddressId(null);
@@ -261,8 +294,8 @@ export default function AccountPage(
                       "شحن مبرد مجاني داخل الإمارات لكافة الطلبات، وأولوية حجز الدفعات الخاصة، ودعم مخصص.",
                     )
                   : c(
-                      "Earn 5% Olfactory Loyalty credits on every order, complimentary 7-day returns, and priority dispatch.",
-                      "كسب ٥٪ رصيد ولاء عطري على كل عملية شراء، وإرجاع مجاني حتى ٧ أيام، وأولوية في التجهيز.",
+                      "Earn 5% Olfactory Loyalty credits on every order, request return support, and receive priority dispatch.",
+                      "اكسب ٥٪ رصيد ولاء عطري على كل طلب، واطلب دعم الإرجاع، واحصل على أولوية في التجهيز.",
                     )}
               </p>
             </div>
@@ -700,6 +733,9 @@ export default function AccountPage(
           </div>
         )}
       </div>
+
+      {/* 3a. Real-Time Customer Notifications History */}
+      {isLoggedIn && <CustomerNotificationsHistory isAr={isAr} />}
 
       {/* 4. Quick Vault Navigation Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">

@@ -151,6 +151,9 @@ export function SupportInboxTab({
   const [updatingMeta, setUpdatingMeta] = useState(false);
 
   const threadEndRef = useRef<HTMLDivElement>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const detailReqSeqRef = useRef(0);
+  selectedIdRef.current = selectedId;
 
   const authHeaders = useCallback(
     () => ({
@@ -224,7 +227,7 @@ export function SupportInboxTab({
         const totalUnread = items.reduce((acc, item) => acc + (item.unreadForAdmin || 0), 0);
         onUnreadCountChange?.(totalUnread);
 
-        if (!selectedId && items.length > 0 && items[0]) {
+        if (!selectedIdRef.current && items.length > 0 && items[0]) {
           setSelectedId(items[0].id);
         }
       } catch (err: any) {
@@ -233,17 +236,21 @@ export function SupportInboxTab({
         if (!silent) setListLoading(false);
       }
     },
-    [token, statusFilter, searchQuery, onUnreadCountChange, selectedId]
+    [token, statusFilter, searchQuery, onUnreadCountChange]
   );
 
   const fetchConversationDetail = useCallback(
     async (conversationId: string, silent = false) => {
+      const seq = ++detailReqSeqRef.current;
       if (!silent) setDetailLoading(true);
       try {
         const res = await fetch(`/api/v1/admin/support/conversations/${conversationId}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         const json = await res.json();
+        if (seq !== detailReqSeqRef.current || selectedIdRef.current !== conversationId) {
+          return;
+        }
         if (res.ok && json.success && json.data) {
           setActiveConversation(json.data);
           setOrderLinkDraft(json.data.orderNumber || "");
@@ -252,7 +259,7 @@ export function SupportInboxTab({
           );
         }
       } finally {
-        if (!silent) setDetailLoading(false);
+        if (seq === detailReqSeqRef.current && !silent) setDetailLoading(false);
       }
     },
     [token]
@@ -271,6 +278,7 @@ export function SupportInboxTab({
       setActiveConversation(null);
       return;
     }
+    setActiveConversation((prev) => (prev?.id === selectedId ? prev : null));
     fetchConversationDetail(selectedId);
   }, [selectedId, fetchConversationDetail]);
 
@@ -400,11 +408,13 @@ export function SupportInboxTab({
                 : "bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-black"
             } disabled:opacity-50`}
           >
-            {availabilitySaving
-              ? "Updating..."
-              : availabilityOnline
-                ? "Switch Offline"
-                : "Go Online"}
+            {availabilityLoading
+              ? "Checking..."
+              : availabilitySaving
+                ? "Updating..."
+                : availabilityOnline
+                  ? "Switch Offline"
+                  : "Go Online"}
           </button>
         </div>
 
@@ -554,7 +564,7 @@ export function SupportInboxTab({
                       <h3 className="text-sm font-semibold text-neutral-900 dark:text-white">
                         {customerLabel(activeConversation)}
                       </h3>
-                      <span className="text-[11px] font-mono text-neutral-500">
+                      <span data-testid="support-active-code" className="text-[11px] font-mono text-neutral-500">
                         {activeConversation.conversationCode}
                       </span>
                       <span
@@ -794,6 +804,7 @@ export function SupportInboxTab({
                 <div className="flex items-end gap-2">
                   <textarea
                     rows={2}
+                    data-testid="support-reply-input"
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     placeholder={

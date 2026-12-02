@@ -1,6 +1,7 @@
 import { prisma } from "../prisma";
 import { Decimal } from "@prisma/client/runtime/library";
 import { ReviewStatus } from "@prisma/client";
+import { ApiError } from "../middleware/error-handler";
 
 export class ReviewsService {
   /**
@@ -17,49 +18,79 @@ export class ReviewsService {
     sillageRating?: number;
     imageUrls?: string[];
   }) {
-    // Check if customer purchased this product
-    let isVerifiedPurchase = false;
-    if (params.orderItemId) {
-      const orderItem = await prisma.orderItem.findFirst({
-        where: {
-          id: params.orderItemId,
-          order: { customerId: params.customerId, status: "DELIVERED" },
-        },
-      });
-      if (orderItem) isVerifiedPurchase = true;
-    } else {
-      const pastDelivered = await prisma.orderItem.findFirst({
-        where: {
-          variant: { productId: params.productId },
-          order: { customerId: params.customerId, status: "DELIVERED" },
-        },
-      });
-      if (pastDelivered) isVerifiedPurchase = true;
-    }
+    const review = await prisma.$transaction(async (tx) => {
+      // Serialize submissions for the same customer/product pair. This closes the
+      // rapid double-submit race without requiring destructive cleanup of legacy rows.
+      const submissionLock = `${params.customerId}:${params.productId}`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${submissionLock}))`;
 
-    const review = await prisma.review.create({
-      data: {
-        customerId: params.customerId,
-        productId: params.productId,
-        orderItemId: params.orderItemId,
-        rating: Math.min(5, Math.max(1, Math.round(params.rating))),
-        title: params.title,
-        body: params.body,
-        longevityRating: params.longevityRating,
-        sillageRating: params.sillageRating,
-        isVerifiedPurchase,
-        status: isVerifiedPurchase ? "APPROVED" : "PENDING",
-        images: params.imageUrls && params.imageUrls.length > 0
-          ? {
-              create: params.imageUrls.map((url) => ({ imageUrl: url })),
-            }
-          : undefined,
-      },
-      include: {
-        customer: true,
-        images: true,
-        product: { select: { id: true, nameEn: true, nameAr: true, brand: true } },
-      },
+      const productExists = await tx.product.findUnique({
+        where: { id: params.productId },
+        select: { id: true },
+      });
+      if (!productExists) {
+        throw new ApiError(404, "PRODUCT_NOT_FOUND", "This product is no longer available for review.");
+      }
+
+      const existingReview = await tx.review.findFirst({
+        where: {
+          customerId: params.customerId,
+          productId: params.productId,
+        },
+        select: { id: true },
+      });
+      if (existingReview) {
+        throw new ApiError(409, "REVIEW_ALREADY_EXISTS", "You have already reviewed this product.");
+      }
+
+      // Verified-purchase status must belong to this customer and this product.
+      // An order item for another fragrance must never grant a verified badge.
+      let isVerifiedPurchase = false;
+      if (params.orderItemId) {
+        const orderItem = await tx.orderItem.findFirst({
+          where: {
+            id: params.orderItemId,
+            variant: { productId: params.productId },
+            order: { customerId: params.customerId, status: "DELIVERED" },
+          },
+          select: { id: true },
+        });
+        isVerifiedPurchase = Boolean(orderItem);
+      } else {
+        const pastDelivered = await tx.orderItem.findFirst({
+          where: {
+            variant: { productId: params.productId },
+            order: { customerId: params.customerId, status: "DELIVERED" },
+          },
+          select: { id: true },
+        });
+        isVerifiedPurchase = Boolean(pastDelivered);
+      }
+
+      return tx.review.create({
+        data: {
+          customerId: params.customerId,
+          productId: params.productId,
+          orderItemId: params.orderItemId,
+          rating: Math.min(5, Math.max(1, Math.round(params.rating))),
+          title: params.title,
+          body: params.body,
+          longevityRating: params.longevityRating,
+          sillageRating: params.sillageRating,
+          isVerifiedPurchase,
+          status: isVerifiedPurchase ? "APPROVED" : "PENDING",
+          images: params.imageUrls && params.imageUrls.length > 0
+            ? {
+                create: params.imageUrls.map((url) => ({ imageUrl: url })),
+              }
+            : undefined,
+        },
+        include: {
+          customer: true,
+          images: true,
+          product: { select: { id: true, nameEn: true, nameAr: true, brand: true } },
+        },
+      });
     });
 
     if (review.status === "APPROVED") {
@@ -73,29 +104,35 @@ export class ReviewsService {
    * Recalculates product average rating and rating count
    */
   static async recalculateProductRating(productId: string) {
-    const aggregates = await prisma.review.aggregate({
+    const approvedReviews = await prisma.review.findMany({
       where: { productId, status: "APPROVED" },
-      _avg: { rating: true },
-      _count: { rating: true },
+      orderBy: { createdAt: "desc" },
+      select: { customerId: true, rating: true },
     });
 
-    if (aggregates._avg.rating !== null) {
-      await prisma.product.update({
-        where: { id: productId },
-        data: {
-          ratingAverage: new Decimal(aggregates._avg.rating.toFixed(2)),
-          ratingCount: aggregates._count.rating,
-        },
-      });
-    }
+    // Legacy test runs created repeated rows. Count the newest approved review
+    // per customer so storefront aggregates are correct without deleting data.
+    const uniqueReviews = approvedReviews.filter(
+      (review, index, rows) => rows.findIndex((candidate) => candidate.customerId === review.customerId) === index,
+    );
+    const average = uniqueReviews.length > 0
+      ? uniqueReviews.reduce((sum, review) => sum + review.rating, 0) / uniqueReviews.length
+      : 0;
+
+    await prisma.product.update({
+      where: { id: productId },
+      data: {
+        ratingAverage: new Decimal(average.toFixed(2)),
+        ratingCount: uniqueReviews.length,
+      },
+    });
   }
 
   /**
    * Get approved reviews with customer metadata and ratings distribution for storefront PDP
    */
   static async getProductReviews(productId: string) {
-    await this.ensureDefaultReviews().catch(() => null);
-    return prisma.review.findMany({
+    const reviews = await prisma.review.findMany({
       where: { productId, status: "APPROVED" },
       orderBy: { createdAt: "desc" },
       include: {
@@ -103,14 +140,21 @@ export class ReviewsService {
         images: true,
       },
     });
+
+    // Preserve the newest legitimate review for each customer while suppressing
+    // legacy duplicate rows created by the old database-backed test suite.
+    const seenCustomers = new Set<string>();
+    return reviews.filter((review) => {
+      if (seenCustomers.has(review.customerId)) return false;
+      seenCustomers.add(review.customerId);
+      return true;
+    });
   }
 
   /**
    * Get all reviews across the store for admin moderation
    */
   static async getAllReviews(status?: ReviewStatus) {
-    await this.ensureDefaultReviews();
-
     const reviews = await prisma.review.findMany({
       where: status ? { status } : undefined,
       orderBy: { createdAt: "desc" },
@@ -183,85 +227,4 @@ export class ReviewsService {
     return updated;
   }
 
-  /**
-   * Ensures default authentic luxury reviews exist if the database has none
-   */
-  static async ensureDefaultReviews() {
-    const count = await prisma.review.count();
-    if (count > 0) return;
-
-    // Find first few products
-    const products = await prisma.product.findMany({
-      take: 4,
-      orderBy: { createdAt: "asc" },
-    });
-
-    if (products.length === 0) return;
-
-    // Find or create a default client
-    let customer = await prisma.customer.findFirst();
-    if (!customer) {
-      customer = await prisma.customer.create({
-        data: {
-          email: "collector@muschio.luxury",
-          firstName: "Fatima",
-          lastName: "Al Nuaimi",
-          phone: "+971501234567",
-        },
-      });
-    }
-
-    const sampleReviews = [
-      {
-        rating: 5,
-        title: "Transcendent Olfactory Masterpiece",
-        body: "The longevity on silk and cashmere exceeds 14 hours. The amber and saffron drydown evokes the utmost refinement of Dubai evenings. Truly exceptional flacon craftsmanship.",
-        longevityRating: 5,
-        sillageRating: 5,
-        status: "APPROVED" as ReviewStatus,
-        isVerifiedPurchase: true,
-      },
-      {
-        rating: 5,
-        title: "Distinctive Sillage & Saffron Notes",
-        body: "Received compliments from the very first wear in DIFC. The presentation box and personalized monogramming set a new benchmark for niche perfumery.",
-        longevityRating: 5,
-        sillageRating: 4,
-        status: "APPROVED" as ReviewStatus,
-        isVerifiedPurchase: true,
-      },
-      {
-        rating: 4,
-        title: "Exquisite Opening, Dries to Warm Vanilla",
-        body: "Rich and enveloping. Highly recommended for special occasions and cooler evenings. Delivery was impeccably packaged with white-glove courier care.",
-        longevityRating: 4,
-        sillageRating: 4,
-        status: "PENDING" as ReviewStatus,
-        isVerifiedPurchase: false,
-      },
-    ];
-
-    for (let i = 0; i < sampleReviews.length; i++) {
-      const p = products[i % products.length];
-      const r = sampleReviews[i];
-      if (!p || !r) continue;
-
-      await prisma.review.create({
-        data: {
-          customerId: customer.id,
-          productId: p.id,
-          rating: r.rating,
-          title: r.title,
-          body: r.body,
-          longevityRating: r.longevityRating,
-          sillageRating: r.sillageRating,
-          status: r.status,
-          isVerifiedPurchase: r.isVerifiedPurchase,
-        },
-      });
-      if (r.status === "APPROVED") {
-        await this.recalculateProductRating(p.id);
-      }
-    }
-  }
 }

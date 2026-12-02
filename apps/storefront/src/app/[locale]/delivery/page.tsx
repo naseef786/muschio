@@ -45,8 +45,8 @@ export default function DeliveryPage(
         </h1>
         <p className="text-xs sm:text-sm text-luxury-muted font-sans leading-relaxed">
           {c(
-            "Every fragrance dispatched from Muschio is handled with care. Shipped in temperature-protected packaging to protect delicate natural perfume oils, accompanied by free 7-day returns and express door-to-door tracking.",
-            "تُعامل كل زجاجة عطر في موسكيو كتحفة فنية أصيلة. تُشحن في عبوات مبردة تحمي الزيوت العطرية النقية من حرارة الطقس، مرفقة بضمان إرجاع مجاني حتى 7 أيام مع تتبع فوري مباشر.",
+            "Every fragrance dispatched from Muschio is handled with care. Available delivery services, charges, and estimates are shown at checkout from the current delivery configuration.",
+            "نتعامل مع كل عطر بعناية. تظهر خدمات التوصيل المتاحة ورسومها والمدة التقديرية عند الدفع وفق إعدادات التوصيل الحالية.",
           )}
         </p>
       </div>
@@ -129,12 +129,12 @@ export default function DeliveryPage(
                 </div>
                 <div className="space-y-1">
                   <h4 className="font-serif text-base text-luxury-text font-normal">
-                    {c("Free Return Up to 7 Days", "إرجاع مجاني حتى 7 أيام")}
+                    {c("Return Request Support", "دعم طلب الإرجاع")}
                   </h4>
                   <p className="text-xs text-luxury-muted leading-relaxed">
                     {c(
-                      "Every full bottle arrives with our complimentary 7-day return guarantee. Returns and exchanges are seamlessly arranged on unopened, sealed bottles.",
-                      "تصل كل زجاجة كاملة مع ضمان إرجاع مجاني لمدة 7 أيام. نوفر خدمة استلام وإرجاع مجانية وميسرة للزجاجات المغلفة وغير المفتوحة.",
+                      "You can submit a return request after delivery. Our team reviews each request under the current return policy and confirms the available next steps.",
+                      "يمكنك تقديم طلب إرجاع بعد التوصيل. يراجع فريقنا كل طلب وفق سياسة الإرجاع الحالية ويؤكد الخطوات المتاحة.",
                     )}
                   </p>
                 </div>

@@ -8,7 +8,7 @@ import { randomInt } from "node:crypto";
 import { InventoryService } from "./inventory.service";
 import { LoyaltyService } from "./loyalty.service";
 import { PromotionService } from "./promotion.service";
-import { SettingsService } from "./settings.service";
+import { PaymentService } from "./payment.service";
 
 export function effectiveVariantPrice(variant: {
   price: Prisma.Decimal;
@@ -78,6 +78,29 @@ export class CheckoutService {
       );
     }
 
+    const rawPaymentMethod = payload.paymentMethod as string | undefined;
+    const normalizedPaymentMethod: PaymentMethodType =
+      rawPaymentMethod === "CASH_ON_DELIVERY" || rawPaymentMethod === "COD"
+        ? PaymentMethodType.CASH_ON_DELIVERY
+        : rawPaymentMethod === "APPLE_PAY"
+          ? PaymentMethodType.APPLE_PAY
+          : rawPaymentMethod === "GOOGLE_PAY"
+            ? PaymentMethodType.GOOGLE_PAY
+            : rawPaymentMethod === "TABBY"
+              ? PaymentMethodType.TABBY
+              : rawPaymentMethod === "TAMARA"
+                ? PaymentMethodType.TAMARA
+                : PaymentMethodType.CREDIT_CARD;
+
+    const paymentAvailability = await PaymentService.assertMethodAvailableAsync(
+      normalizedPaymentMethod,
+      {
+        country: shippingAddress.country,
+        stateOrEmirate: shippingAddress.stateOrEmirate,
+        deliveryServiceId: payload.deliveryServiceId,
+      },
+    );
+
     if (!payload.deliveryServiceId && shippingAddress.country !== "AE") {
       throw new ApiError(
         400,
@@ -86,12 +109,9 @@ export class CheckoutService {
       );
     }
 
-    const [storeSettings, loyaltyConfig] = await Promise.all([
-      SettingsService.getSettings().catch(() => null),
-      loyaltyCreditsRedeemed > 0
-        ? LoyaltyService.getProgramConfig().catch(() => null)
-        : Promise.resolve(null),
-    ]);
+    const loyaltyConfig = loyaltyCreditsRedeemed > 0
+      ? await LoyaltyService.getProgramConfig().catch(() => null)
+      : null;
 
     return prisma.$transaction(async (tx) => {
       await LoyaltyService.releaseExpiredReservations(tx);
@@ -165,28 +185,26 @@ export class CheckoutService {
         });
       }
 
-      const freeThreshold = storeSettings?.freeShippingThreshold ?? 500;
-      let shippingAmount = subtotal.greaterThanOrEqualTo(freeThreshold) ? 0 : 35;
-      if (payload.deliveryServiceId) {
-        const input = DeliveryRequestSchema.parse({
-          country: shippingAddress.country,
-          subtotal: subtotal.toNumber(),
-          currency,
-        });
-        const quote = DeliveryService.quote(input);
-        const service = quote.services.find(
-          (service) => service.id === payload.deliveryServiceId,
-        ) || quote.services[0];
-        if (service) {
-          shippingAmount = service.feeFils / 100;
-        } else if (!quote.enabled) {
-          throw new ApiError(
-            409,
-            "DELIVERY_UNAVAILABLE",
-            "Selected delivery service is unavailable",
-          );
-        }
+      const deliveryInput = DeliveryRequestSchema.parse({
+        country: shippingAddress.country,
+        subtotal: subtotal.toNumber(),
+        currency,
+      });
+      const deliveryQuote = DeliveryService.quote(deliveryInput);
+      if (!deliveryQuote.enabled || deliveryQuote.services.length === 0) {
+        throw new ApiError(
+          409,
+          "DELIVERY_UNAVAILABLE",
+          "Delivery is not currently configured for this address",
+        );
       }
+      const deliveryService = payload.deliveryServiceId
+        ? deliveryQuote.services.find((service) => service.id === payload.deliveryServiceId)
+        : deliveryQuote.services[0];
+      if (!deliveryService) {
+        throw new ApiError(409, "DELIVERY_UNAVAILABLE", "Selected delivery service is unavailable");
+      }
+      const shippingAmount = deliveryService.feeFils / 100;
 
       // Loyalty redemption is held against the order and only deducted after
       // verified payment. Active holds are included to prevent concurrent
@@ -292,8 +310,32 @@ export class CheckoutService {
         ? taxableBase.minus(taxableBase.dividedBy(1 + vatRate)).toDecimalPlaces(2)
         : new Prisma.Decimal(0);
 
+      let codServiceFee = new Prisma.Decimal(0);
+      if (normalizedPaymentMethod === PaymentMethodType.CASH_ON_DELIVERY) {
+        const netOrderValue = Math.max(0, taxableBase.toNumber());
+        const { minOrderAed, maxOrderAed, serviceChargeAed } = paymentAvailability.codRules;
+        if (minOrderAed !== null && netOrderValue < minOrderAed) {
+          throw new ApiError(
+            400,
+            "COD_MINIMUM_NOT_MET",
+            `Cash on Delivery requires a minimum order of AED ${minOrderAed}.`,
+          );
+        }
+        if (maxOrderAed !== null && netOrderValue > maxOrderAed) {
+          throw new ApiError(
+            400,
+            "COD_MAXIMUM_EXCEEDED",
+            `Cash on Delivery is limited to orders up to AED ${maxOrderAed}.`,
+          );
+        }
+        if (serviceChargeAed > 0) {
+          codServiceFee = new Prisma.Decimal(serviceChargeAed).toDecimalPlaces(2);
+        }
+      }
+
       const totalAmount = subtotal
         .plus(shippingAmount)
+        .plus(codServiceFee)
         .minus(discountAmount);
 
       // Generate Short & Pro Luxury Order Reference: MSC-YYYY-XXXXXX (e.g. MSC-2026-849201)
@@ -353,7 +395,7 @@ export class CheckoutService {
       });
 
       // 3. Create Order (PENDING for COD, PAYMENT_PENDING for online card payments)
-      const isCod = payload.paymentMethod === "CASH_ON_DELIVERY" || (payload as any).paymentMethod === "COD";
+      const isCod = normalizedPaymentMethod === PaymentMethodType.CASH_ON_DELIVERY;
       const initialStatus = isCod ? OrderStatus.PENDING : OrderStatus.PAYMENT_PENDING;
 
       const order = await tx.order.create({
@@ -406,22 +448,9 @@ export class CheckoutService {
       }
 
       // 3b. Create initial Payment record in DB (Guarantees every order has an immutable payment ledger entry)
-      const isTabby = payload.paymentMethod === "TABBY";
-      const isTamara = payload.paymentMethod === "TAMARA";
-      const isApplePay = payload.paymentMethod === "APPLE_PAY";
-      const isGooglePay = payload.paymentMethod === "GOOGLE_PAY";
-
-      const initialProvider = isCod
-        ? PaymentMethodType.CASH_ON_DELIVERY
-        : isTabby
-          ? PaymentMethodType.TABBY
-          : isTamara
-            ? PaymentMethodType.TAMARA
-            : isApplePay
-              ? PaymentMethodType.APPLE_PAY
-              : isGooglePay
-                ? PaymentMethodType.GOOGLE_PAY
-                : PaymentMethodType.CREDIT_CARD;
+      const isTabby = normalizedPaymentMethod === PaymentMethodType.TABBY;
+      const isTamara = normalizedPaymentMethod === PaymentMethodType.TAMARA;
+      const initialProvider = normalizedPaymentMethod;
 
       const initialPaymentStatus = PaymentStatus.INITIATED;
 
