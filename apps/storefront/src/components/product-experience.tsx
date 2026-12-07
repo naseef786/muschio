@@ -322,7 +322,7 @@ export function ProductExperience({
   };
 
   return (
-    <div className="w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6 md:py-10 pb-36 md:pb-16 bg-white dark:bg-neutral-950 overflow-x-hidden">
+    <div className="w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6 md:py-10 pb-36 md:pb-16 bg-white dark:bg-neutral-950 overflow-x-clip">
       {/* 1. Breadcrumbs (Level Shoes Compact Pattern) */}
       <nav aria-label="Breadcrumb" className="w-full text-xs text-neutral-400 mb-6 md:mb-8 font-sans overflow-hidden">
         <ol className="flex items-center gap-2 flex-wrap">
@@ -360,7 +360,7 @@ export function ProductExperience({
             locale={locale}
             config={designConfig.productGallery}
             overlayActions={
-              <div className="absolute top-3.5 end-3.5 z-20 flex flex-col items-center gap-1.5 p-1.5 rounded-full bg-white/95 dark:bg-neutral-800/95 backdrop-blur-md border border-neutral-100 dark:border-neutral-700/60 shadow-sm">
+              <div className="absolute top-3.5 end-3.5 z-20 hidden md:flex flex-col items-center gap-1.5 p-1.5 rounded-full bg-white/95 dark:bg-neutral-800/95 backdrop-blur-md border border-neutral-100 dark:border-neutral-700/60 shadow-sm">
                 {/* Wishlist Action */}
                 <button
                   type="button"

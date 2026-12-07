@@ -445,7 +445,7 @@ export function CollectionSlider({
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUpOrLeave}
             onMouseLeave={handleMouseUpOrLeave}
-            className={`flex overflow-x-auto no-scrollbar scroll-smooth snap-x snap-mandatory touch-pan-y py-1 ${
+            className={`flex overflow-x-auto no-scrollbar scroll-smooth snap-x snap-mandatory touch-auto py-1 ${
               isMouseDown ? "cursor-grabbing select-none" : "cursor-grab"
             }`}
             style={{

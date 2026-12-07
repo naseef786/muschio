@@ -96,7 +96,7 @@ export default async function HomePage(
       BannerService.getActiveBanners("PROMO_STRIP").catch(() => muschioApi.getActiveBanners("PROMO_STRIP")),
       BannerService.getVisibleSections().catch(() => muschioApi.getHomepageSections()),
       prisma.product.findMany({
-        where: { isPublished: true },
+        where: { isPublished: true, isFeatured: true },
         include: {
           brand: true,
           scentFamily: true,

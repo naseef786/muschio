@@ -156,7 +156,7 @@ export function ProductImageGallery({
             dir={isAr ? "rtl" : "ltr"}
             className={`flex h-full w-full no-scrollbar scroll-smooth overscroll-x-contain ${
               config.mobileSwipe && images.length > 1
-                ? "overflow-x-auto snap-x snap-mandatory touch-pan-y"
+                ? "overflow-x-auto snap-x snap-mandatory touch-auto"
                 : "overflow-x-hidden"
             }`}
             style={{ WebkitOverflowScrolling: "touch" }}
@@ -248,11 +248,11 @@ export function ProductImageGallery({
       </div>
 
       {/* Horizontal Thumbnail Strip */}
-      {config.showThumbnails && images.length > 1 && (
+      {config.showThumbnails && !isSideThumbs && images.length > 1 && (
         <div
           ref={thumbStripRef}
           data-testid="pdp-gallery-thumbnails"
-          className={`${isSideThumbs ? "flex md:hidden" : "flex"} gap-2.5 overflow-x-auto no-scrollbar pb-1`}
+          className="hidden md:flex gap-2.5 overflow-x-auto no-scrollbar pb-1"
         >
           {images.map((src, idx) => (
             <button
