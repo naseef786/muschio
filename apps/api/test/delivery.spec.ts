@@ -1,30 +1,27 @@
-import { describe, expect, it } from "vitest";
-import { DeliveryRequestSchema } from "@muschio/types";
+import { describe, expect, it, vi, afterEach } from "vitest";
+import { DeliveryRequestSchema, DeliverySettingsSchema } from "@muschio/types";
 import { DeliveryService, quoteDelivery } from "../src/services/delivery.service";
+import { prisma } from "../src/prisma";
 const rule = { id: "uae-standard", country: "AE", name: "Standard", nameAr: "عادي", feeFils: 3500, freeAboveFils: 50000, minBusinessDays: 2, maxBusinessDays: 4 };
 describe("delivery policies", () => {
+  afterEach(() => vi.restoreAllMocks());
   it("keeps unconfigured delivery inactive", () => {
     expect(quoteDelivery({ country: "AE", subtotal: 600, currency: "AED" }, false, [rule])).toEqual({ enabled: false, currency: "AED", services: [] });
   });
-  it("requires both an explicit enable flag and valid configured rules", () => {
-    const previousEnabled = process.env.DELIVERY_ENABLED;
-    const previousRules = process.env.DELIVERY_RULES_JSON;
-    try {
-      delete process.env.DELIVERY_ENABLED;
-      delete process.env.DELIVERY_RULES_JSON;
-      expect(DeliveryService.quote({ country: "AE", subtotal: 600, currency: "AED" }).enabled).toBe(false);
-
-      process.env.DELIVERY_ENABLED = "true";
-      expect(DeliveryService.quote({ country: "AE", subtotal: 600, currency: "AED" }).enabled).toBe(false);
-
-      process.env.DELIVERY_RULES_JSON = JSON.stringify([rule]);
-      expect(DeliveryService.quote({ country: "AE", subtotal: 600, currency: "AED" }).services[0]?.id).toBe(rule.id);
-    } finally {
-      if (previousEnabled === undefined) delete process.env.DELIVERY_ENABLED;
-      else process.env.DELIVERY_ENABLED = previousEnabled;
-      if (previousRules === undefined) delete process.env.DELIVERY_RULES_JSON;
-      else process.env.DELIVERY_RULES_JSON = previousRules;
-    }
+  it("quotes using saved admin settings and fails closed when unavailable", async () => {
+    const lookup = vi.spyOn(prisma.businessEvent, "findFirst");
+    lookup.mockResolvedValueOnce(null);
+    expect((await DeliveryService.quote({ country: "AE", subtotal: 600, currency: "AED" })).enabled).toBe(false);
+    lookup.mockResolvedValueOnce({ payload: { enabled: true, rules: [rule] } } as any);
+    expect((await DeliveryService.quote({ country: "AE", subtotal: 600, currency: "AED" })).services[0]?.id).toBe(rule.id);
+    lookup.mockRejectedValueOnce(new Error("unavailable"));
+    expect((await DeliveryService.quote({ country: "AE", subtotal: 600, currency: "AED" })).enabled).toBe(false);
+  });
+  it("validates enabled settings, UAE coverage, and unique service IDs", () => {
+    expect(DeliverySettingsSchema.safeParse({ enabled: true, rules: [] }).success).toBe(false);
+    expect(DeliverySettingsSchema.safeParse({ enabled: true, rules: [rule, rule] }).success).toBe(false);
+    expect(DeliverySettingsSchema.safeParse({ enabled: true, rules: [{ ...rule, country: "SA" }] }).success).toBe(false);
+    expect(DeliverySettingsSchema.safeParse({ enabled: true, rules: [rule] }).success).toBe(true);
   });
   it("isolates country coverage", () => {
     expect(quoteDelivery({ country: "SA", subtotal: 100, currency: "AED" }, true, [rule]).services).toEqual([]);

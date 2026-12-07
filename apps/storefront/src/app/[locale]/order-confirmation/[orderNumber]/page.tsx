@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, use } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { StorefrontOrder } from "@muschio/types";
+import { StorefrontOrder, StorefrontPolicyConfig } from "@muschio/types";
 import { PriceDisplay } from "@muschio/ui";
 import { Link } from "../../../../navigation";
 import { muschioApi } from "../../../../lib/api";
@@ -27,6 +27,7 @@ import {
   AlertCircle,
   ExternalLink,
   Printer,
+  Download,
   MapPin,
   Calendar,
   ShoppingBag,
@@ -48,55 +49,115 @@ export default function OrderStatusPage(
   const c = useCallback((en: string, ar: string) => customerCopy(en, ar, isAr), [isAr]);
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("session_id");
+  const urlAccessToken = searchParams.get("access") || searchParams.get("token") || undefined;
   const [order, setOrder] = useState<StorefrontOrder | null>(null);
+  const [policy, setPolicy] = useState<StorefrontPolicyConfig | null>(null);
   const [loading, setLoading] = useState(true);
+  const [accessFailureCode, setAccessFailureCode] = useState<string | null>(null);
   const [paymentError, setPaymentError] = useState("");
   const [paymentSuccess, setPaymentSuccess] = useState("");
   const [copied, setCopied] = useState(false);
-  const cart = useCart();
+  const { clearCart } = useCart();
   const { isLoggedIn, openAuthModal } = useAuth();
 
   const [processingCard, setProcessingCard] = useState(false);
   const [paymentVerificationPending, setPaymentVerificationPending] = useState(Boolean(sessionId));
+  const [paymentStillSettling, setPaymentStillSettling] = useState(false);
 
-  const getStoredOrderEmail = useCallback(() => {
-    try {
-      const pending = localStorage.getItem("muschio_pending_order");
-      if (pending) {
-        const parsed = JSON.parse(pending);
-        if (typeof parsed?.contactEmail === "string") return parsed.contactEmail;
-      }
-      const storedEmail = localStorage.getItem("muschio_last_order_email");
-      return storedEmail || undefined;
-    } catch {
-      return undefined;
-    }
+  useEffect(() => {
+    void muschioApi.getPolicies().then((p) => {
+      if (p) setPolicy(p);
+    });
   }, []);
 
-  // Automatic Stripe Checkout Session Verification
+  // Exchange and scrub any explicit URL access/tracking token into HttpOnly cookie immediately
+  useEffect(() => {
+    if (!urlAccessToken) return;
+    let cancelled = false;
+    async function exchangeLink() {
+      try {
+        const res = await muschioApi.exchangeOrderAccessToken({
+          token: urlAccessToken!,
+          orderNumber,
+        });
+        if (!cancelled && res?.order) {
+          setOrder(res.order);
+          setAccessFailureCode(null);
+          setLoading(false);
+        }
+      } catch (err: any) {
+        if (!cancelled && err?.code) {
+          setAccessFailureCode(err.code);
+        }
+      } finally {
+        if (!cancelled && typeof window !== "undefined") {
+          const clean = new URL(window.location.href);
+          clean.searchParams.delete("token");
+          clean.searchParams.delete("access");
+          window.history.replaceState(null, "", `${clean.pathname}${clean.search}`);
+        }
+      }
+    }
+    void exchangeLink();
+    return () => {
+      cancelled = true;
+    };
+  }, [orderNumber, urlAccessToken]);
+
+  // Automatic Stripe Checkout Session Verification (handles instant capture and webhook-delayed settlement)
   useEffect(() => {
     if (!sessionId) return;
     let isCancelled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
 
     async function verifyStripePayment() {
       try {
         const res = await muschioApi.verifyPaymentSession(sessionId!);
-        if (!isCancelled && res?.paid && res?.order) {
+        if (isCancelled) return;
+        if (res?.order) {
           setOrder(res.order);
+          setAccessFailureCode(null);
+        }
+        if (res?.paid && res?.order) {
+          setPaymentStillSettling(false);
+          setPaymentError("");
           try {
-            cart.clearCart();
+            clearCart();
             localStorage.removeItem("muschio_pending_order");
           } catch { }
           setPaymentSuccess(
             c(
-              "Payment successfully confirmed via Stripe! Your order is now in Atelier preparation.",
-              "تم تأكيد الدفع بنجاح عبر Stripe! طلبك الآن قيد التجهيز الملكي في المشغل.",
+              "Payment confirmed via Stripe. Your order is now being prepared.",
+              "تم تأكيد الدفع بنجاح عبر Stripe، وطلبك قيد التجهيز الآن.",
             ),
           );
+          setPaymentVerificationPending(false);
+          return;
+        }
+
+        if (res?.paymentState === "EXPIRED" || res?.paymentState === "FAILED") {
+          setPaymentStillSettling(false);
+          setPaymentError(
+            c(
+              "Your payment was not completed or expired. You can retry payment below.",
+              "لم تكتمل عملية الدفع أو انتهت صلاحيتها. يمكنك إعادة المحاولة أدناه.",
+            ),
+          );
+          setPaymentVerificationPending(false);
+          return;
+        }
+
+        attempts += 1;
+        setPaymentStillSettling(true);
+        setPaymentVerificationPending(false);
+        if (attempts < 12 && !isCancelled) {
+          pollTimer = setTimeout(() => {
+            void verifyStripePayment();
+          }, 2500);
         }
       } catch (err) {
         console.warn("Stripe session verification error:", err);
-      } finally {
         if (!isCancelled) setPaymentVerificationPending(false);
       }
     }
@@ -104,8 +165,9 @@ export default function OrderStatusPage(
     void verifyStripePayment();
     return () => {
       isCancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
     };
-  }, [sessionId, cart, c]);
+  }, [sessionId, clearCart, c]);
 
   const handleLaunchStripeCheckout = async () => {
     if (!order || processingCard) return;
@@ -113,15 +175,20 @@ export default function OrderStatusPage(
     setPaymentError("");
     try {
       const origin = window.location.origin;
+      const chosenMethod =
+        order.paymentMethod &&
+        ["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY"].includes(order.paymentMethod)
+          ? order.paymentMethod
+          : "CREDIT_CARD";
       const session = await muschioApi.initiatePaymentSession({
         orderId: order.id,
         amount: Number(order.totalAmount),
         currency: order.currency || "AED",
-        method: "CREDIT_CARD",
+        method: chosenMethod,
         returnUrl: `${origin}/${locale}/order-confirmation/${encodeURIComponent(order.orderNumber)}?session_id={CHECKOUT_SESSION_ID}`,
         cancelUrl: `${origin}/${locale}/order-confirmation/${encodeURIComponent(order.orderNumber)}`,
-        customerEmail: order.shippingAddress?.email || (order as any).customer?.email,
-        customerPhone: order.shippingAddress?.phone || (order as any).customer?.phone,
+        customerEmail: order.customerEmail || order.shippingAddress?.email || (order as any).customer?.email,
+        customerPhone: order.customerPhone || order.shippingAddress?.phone || (order as any).customer?.phone,
       });
 
       if (session && session.redirectUrl) {
@@ -140,40 +207,46 @@ export default function OrderStatusPage(
     async (isSilent = false) => {
       if (!isSilent) setLoading(true);
       try {
-        const result = await muschioApi.getOrder(orderNumber, {
-          email: getStoredOrderEmail(),
+        const result = await muschioApi.fetchOrderStrict(orderNumber, {
+          token: urlAccessToken,
         });
         if (result) {
           setOrder(result);
+          setAccessFailureCode(null);
         }
-      } catch {
-        if (!isSilent) setOrder(null);
+      } catch (err: any) {
+        if (!isSilent) {
+          setAccessFailureCode(err?.code || "ORDER_NOT_FOUND");
+        }
       } finally {
         if (!isSilent) setLoading(false);
       }
     },
-    [getStoredOrderEmail, orderNumber],
+    [orderNumber, urlAccessToken],
   );
 
   useEffect(() => {
-    if (orderNumber && !sessionId) {
+    if (orderNumber && !sessionId && !urlAccessToken) {
       try {
         localStorage.setItem("muschio_last_order", orderNumber);
       } catch { }
       void refresh(false);
     }
-  }, [orderNumber, refresh, sessionId]);
+  }, [orderNumber, refresh, sessionId, urlAccessToken]);
 
   useEffect(() => {
     if (orderNumber && sessionId && !paymentVerificationPending) {
-      void refresh(false);
+      void refresh(true);
+      setLoading(false);
     }
   }, [orderNumber, paymentVerificationPending, refresh, sessionId]);
 
   // Real-time automatic background synchronization every 3.5 seconds
+  const hasOrderLoaded = Boolean(order);
+  const currentOrderStatus = order?.status;
   useEffect(() => {
-    if (!orderNumber) return;
-    const isTerminal = order?.status === "DELIVERED" || order?.status === "CANCELLED";
+    if (!orderNumber || !hasOrderLoaded) return;
+    const isTerminal = currentOrderStatus === "DELIVERED" || currentOrderStatus === "CANCELLED";
     if (isTerminal) return;
 
     const interval = setInterval(() => {
@@ -183,7 +256,7 @@ export default function OrderStatusPage(
     }, 3500);
 
     return () => clearInterval(interval);
-  }, [orderNumber, order?.status, refresh]);
+  }, [orderNumber, hasOrderLoaded, currentOrderStatus, refresh]);
 
   const status = order?.status || "PENDING";
   const isPaid =
@@ -201,11 +274,11 @@ export default function OrderStatusPage(
   useEffect(() => {
     if (!isPaid || !order) return;
     try {
-      cart.clearCart();
+      clearCart();
       localStorage.removeItem("muschio_pending_order");
       localStorage.setItem("muschio_last_order", order.orderNumber);
     } catch { }
-  }, [isPaid, order, cart]);
+  }, [isPaid, order, clearCart]);
 
   useEffect(() => {
     if (!cancelled || !order) return;
@@ -268,9 +341,18 @@ export default function OrderStatusPage(
         : `Hello Muschio Concierge, I would like to inquire regarding my order #${order?.orderNumber || orderNumber}`,
     );
 
-  const vatAmount = order?.totalAmount
-    ? (Number(order.totalAmount) - Number(order.totalAmount) / 1.05).toFixed(2)
-    : "0.00";
+  const subtotalAmount = order?.subtotal ?? order?.totalAmount ?? 0;
+  const discountAmount = order?.discountAmount ?? 0;
+  const shippingAmount = order?.shippingAmount ?? 0;
+  const codFeeAmount = order?.codFeeAmount ?? 0;
+  const vatAmount = order?.taxAmount !== undefined
+    ? Number(order.taxAmount).toFixed(2)
+    : order?.totalAmount
+      ? (Number(order.totalAmount) - Number(order.totalAmount) / 1.05).toFixed(2)
+      : "0.00";
+  const emailNotifState = order?.notificationStatus?.state || "NOT_QUEUED";
+  const emailSentOk = emailNotifState === "DELIVERED" || emailNotifState === "PROVIDER_ACCEPTED";
+  const emailQueued = emailNotifState === "QUEUED" || emailNotifState === "SENDING";
 
   return (
     <div className="w-full min-w-0 max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-14 space-y-8 font-sans">
@@ -310,10 +392,10 @@ export default function OrderStatusPage(
             <span className="text-[10px] uppercase font-mono tracking-widest text-neutral-400">
               {c("HAUTE PARFUMERIE · OFFICIAL CLIENT RECEIPT", "دار العطور الراقية · إيصال العميل المعتمد")}
             </span>
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-none bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 text-[10px] font-mono">
+            {order && <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-none bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 text-[10px] font-mono">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping shrink-0" />
               {c("LIVE SYNC ACTIVE", "تحديث مباشر نشط")}
-            </span>
+            </span>}
           </div>
 
           {order && (
@@ -361,7 +443,7 @@ export default function OrderStatusPage(
               {loading
                 ? c("Checking your order…", "جاري مراجعة طلبك…")
                 : !order
-                  ? c("Order not found.", "لم يتم العثور على الطلب.")
+                  ? c("We couldn't open this order.", "تعذر فتح هذا الطلب.")
                   : cancelled
                     ? c("This order was cancelled.", "تم إلغاء هذا الطلب.")
                     : status === "DELIVERED"
@@ -375,16 +457,48 @@ export default function OrderStatusPage(
                             : c("Order Placed Successfully", "تم استلام طلبك بنجاح")}
             </h1>
             <p className="max-w-prose text-xs sm:text-sm text-neutral-500 leading-relaxed">
-              {isPaid
+              {!loading && !order
+                ? accessFailureCode === "ORDER_LINK_EXPIRED" || accessFailureCode === "ORDER_LINK_REVOKED"
+                  ? c(
+                    "Your access link has expired or is no longer active. Verify your order number and checkout email below to regain instant access.",
+                    "انتهت صلاحية رابط الوصول أو لم يعد نشطاً. تحقق من رقم الطلب والبريد الإلكتروني أدناه لاستعادة الوصول فوراً.",
+                  )
+                  : c(
+                    "Verify your order number and checkout email on the Order Lookup page to open this order from any device.",
+                    "تحقق من رقم الطلب والبريد الإلكتروني في صفحة تتبع الطلبات لفتح تفاصيل طلبك من أي جهاز.",
+                  )
+                : paymentStillSettling && !isPaid
+                  ? c(
+                    "Your payment is being finalized with Stripe. This page updates automatically once confirmation arrives.",
+                    "جاري تأكيد دفعتك عبر Stripe. سيتم تحديث هذه الصفحة تلقائياً فور اكتمال التأكيد.",
+                  )
+                : isPaid
                 ? c(
-                  "We have received your payment and our master perfumers are packaging your fragrances for temperature-regulated delivery.",
-                  "تم استلام الدفعة بنجاح ونقوم الآن بتجهيز وفحص عطورك للتوصيل المبرد.",
+                  "We have received your payment and our team is preparing your bottles for temperature-regulated delivery.",
+                  "تم استلام الدفعة بنجاح ونقوم الآن بتجهيز طلبك للتوصيل المبرد.",
                 )
                 : c(
-                  "We have received your order details and will notify you at every milestone of dispatch.",
+                  "We have received your order details and will notify you at every delivery step.",
                   "تم تسجيل طلبك بنجاح وسنوافيك بالتحديثات المباشرة عند كل مرحلة.",
                 )}
             </p>
+            {!loading && !order && (
+              <div className="pt-3 flex flex-wrap gap-3">
+                <Link
+                  href={`/track?order=${encodeURIComponent(orderNumber)}`}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs uppercase tracking-wider font-medium rounded-sm"
+                >
+                  <span>{c("Verify Order Number & Email", "التحقق برقم الطلب والبريد الإلكتروني")}</span>
+                  <ArrowRight size={13} className="rtl:rotate-180" />
+                </Link>
+                <Link
+                  href="/orders"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 border border-neutral-300 dark:border-neutral-700 text-xs uppercase tracking-wider font-medium text-neutral-800 dark:text-neutral-200 rounded-sm"
+                >
+                  <span>{c("Go to My Orders", "الانتقال إلى طلباتي")}</span>
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -437,20 +551,29 @@ export default function OrderStatusPage(
         </div>
       )}
 
-      {/* Real-Time Dispatch Notice (Email & WhatsApp Active) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {/* Notification Status & Concierge Notice */}
+      {order && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="p-4 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 flex items-center gap-3.5 rounded-sm">
           <div className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center text-neutral-800 dark:text-neutral-200 shrink-0">
             <Mail size={15} />
           </div>
           <div className="min-w-0">
             <div className="text-xs font-semibold text-neutral-900 dark:text-white">
-              {c("Email Confirmation Dispatched", "تم إرسال إشعار التأكيد عبر البريد")}
+              {emailSentOk
+                ? c("Confirmation Email Sent", "تم إرسال بريد التأكيد")
+                : emailQueued
+                  ? c("Confirmation Email Queued", "رسالة التأكيد قيد الإرسال")
+                  : c("Confirmation Email Pending / Skipped", "إشعار البريد غير مكتمل حالياً")}
             </div>
             <div className="text-[11px] text-neutral-400 truncate">
-              {order?.customerEmail
-                ? `${c("Sent to", "أرسل إلى")} ${order.customerEmail}`
-                : c("Receipt and order breakdown sent to your inbox", "تم إرسال الفاتورة وتفاصيل العطور إلى بريدك")}
+              {emailSentOk && (order.notificationStatus?.recipientEmail || order.customerEmail)
+                ? `${c("Sent to", "أُرسل إلى")} ${order.notificationStatus?.recipientEmail || order.customerEmail}`
+                : emailQueued
+                  ? c("Your confirmation email is queued for dispatch.", "رسالة التأكيد في طابور الإرسال الآن.")
+                  : c(
+                      "Download your receipt below or view live status anytime in Track Order.",
+                      "يمكنك تنزيل الإيصال أدناه أو متابعة الطلب مباشرة في أي وقت.",
+                    )}
             </div>
           </div>
         </div>
@@ -479,16 +602,16 @@ export default function OrderStatusPage(
             <ArrowRight size={11} className="rtl:rotate-180" />
           </a>
         </div>
-      </div>
+      </div>}
 
       {/* 3. Level Shoes Style Connected Progress Stepper */}
-      <div className="bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8 rounded-sm shadow-sm">
+      {order && <div className="bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8 rounded-sm shadow-sm">
         <div className="flex flex-col items-start gap-3 mb-5 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs uppercase font-sans tracking-[0.16em] font-medium text-neutral-400">
             {c("FULFILLMENT PROGRESS", "مراحل تنفيذ وتسليم الطلب")}
           </span>
           <Link
-            href={`/track?ref=${encodeURIComponent(order?.orderNumber || orderNumber)}`}
+            href={`/track?order=${encodeURIComponent(order?.orderNumber || orderNumber)}`}
             className="text-xs font-sans text-neutral-900 dark:text-white hover:underline underline-offset-4 flex items-center gap-1.5 font-medium"
           >
             <span>{c("Open Live Tracker", "فتح شاشة التتبع المباشر")}</span>
@@ -545,7 +668,7 @@ export default function OrderStatusPage(
             })}
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* 4. Order Items Breakdown & Financial Summary */}
       {order && (
@@ -680,7 +803,7 @@ export default function OrderStatusPage(
                       month: "short",
                       year: "numeric",
                     })
-                    : c("Next 24–48 Hours", "خلال ٢٤ إلى ٤٨ ساعة")}
+                    : c("Confirmed at dispatch", "يؤكد عند الشحن")}
                 </div>
                 <div className="text-[10px] text-neutral-400 pt-0.5">
                   {c("White-Glove UAE Delivery", "توصيل فاخر للباب")}
@@ -717,20 +840,37 @@ export default function OrderStatusPage(
               <div className="space-y-3 break-words text-xs text-neutral-500">
                 <div className="flex items-start justify-between gap-3">
                   <span>{c("Subtotal", "المجموع الفرعي")}</span>
-                  <PriceDisplay price={order.totalAmount} locale={locale} size="sm" />
+                  <PriceDisplay price={subtotalAmount} locale={locale} size="sm" />
                 </div>
+                {discountAmount > 0 && (
+                  <div className="flex items-start justify-between gap-3 text-emerald-700 dark:text-emerald-400">
+                    <span>
+                      {c("Discount / Voucher", "الخصم / القسيمة")}
+                      {order.appliedPromotions && order.appliedPromotions[0]?.code
+                        ? ` (${order.appliedPromotions[0].code})`
+                        : ""}
+                    </span>
+                    <span className="font-mono font-medium">
+                      -AED {Number(discountAmount).toFixed(2)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-start justify-between gap-3">
-                  <span>{c("White-Glove UAE Express Shipping", "الشحن السريع المبرد")}</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                    {c("Complimentary", "مجاني")}
-                  </span>
+                  <span>{c("Shipping", "الشحن")}</span>
+                  {shippingAmount === 0 ? (
+                    <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                      {c("Free", "مجاني")}
+                    </span>
+                  ) : (
+                    <PriceDisplay price={shippingAmount} locale={locale} size="sm" />
+                  )}
                 </div>
-                <div className="flex items-start justify-between gap-3">
-                  <span>{c("Authenticity Vault Inspection", "فحص الأختام الرسمية")}</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                    {c("Included", "مشمول")}
-                  </span>
-                </div>
+                {codFeeAmount > 0 && (
+                  <div className="flex items-start justify-between gap-3">
+                    <span>{c("Cash on Delivery Fee", "رسوم الدفع عند الاستلام")}</span>
+                    <PriceDisplay price={codFeeAmount} locale={locale} size="sm" />
+                  </div>
+                )}
               </div>
 
               <div className="border-t border-neutral-100 dark:border-neutral-800 pt-4 flex items-end justify-between gap-3">
@@ -743,8 +883,8 @@ export default function OrderStatusPage(
                   </span>
                   <span className="text-[9px] font-mono text-neutral-400 block mt-0.5">
                     {c(
-                      `Includes 5% UAE VAT (AED ${vatAmount}) · TRN: 100492817200003`,
-                      `شامل 5% ضريبة القيمة المضافة (${vatAmount} د.إ) · الرقم الضريبي: 100492817200003`,
+                      `Includes 5% UAE VAT (AED ${vatAmount})${policy?.companyTrn ? ` · TRN: ${policy.companyTrn}` : ""}`,
+                      `شامل 5% ضريبة القيمة المضافة (${vatAmount} د.إ)${policy?.companyTrn ? ` · الرقم الضريبي: ${policy.companyTrn}` : ""}`,
                     )}
                   </span>
                 </div>
@@ -770,12 +910,12 @@ export default function OrderStatusPage(
               {(() => {
                 const primaryPayment = ((order as any).payments && (order as any).payments[0]) || null;
                 const paymentDetails = (order as any).paymentDetails || null;
-                const provider = paymentDetails?.provider || primaryPayment?.provider || (isPaid ? "CREDIT_CARD" : "CASH_ON_DELIVERY");
+                const provider = paymentDetails?.provider || primaryPayment?.provider || order.paymentMethod || (isPaid ? "CREDIT_CARD" : "CASH_ON_DELIVERY");
                 const isCod = provider === "CASH_ON_DELIVERY";
                 const isTabby = provider === "TABBY";
                 const isTamara = provider === "TAMARA";
-                const cardBrand = paymentDetails?.brand || (primaryPayment?.gatewayReference?.toLowerCase().includes("visa") ? "VISA" : primaryPayment?.gatewayReference?.toLowerCase().includes("mastercard") ? "MASTERCARD" : primaryPayment?.gatewayReference?.toLowerCase().includes("amex") ? "AMEX" : "VISA");
-                const cardLast4 = paymentDetails?.last4 || primaryPayment?.gatewayReference?.match(/_(\d{4})_/)?.[1] || "4242";
+                const cardBrand = paymentDetails?.brand || null;
+                const cardLast4 = paymentDetails?.last4 || null;
                 const cardHolder = paymentDetails?.cardHolder || order.customerName || null;
                 const transactionId = paymentDetails?.gatewayReference || primaryPayment?.gatewayReference || null;
 
@@ -794,7 +934,7 @@ export default function OrderStatusPage(
                       </span>
                     </div>
 
-                    {isPaid && !isCod && (
+                    {isPaid && !isCod && (cardBrand || cardLast4) && (
                       <div className="flex items-start justify-between gap-3 text-[11px] pt-1.5 border-t border-neutral-200/60 dark:border-neutral-800">
                         <span className="text-neutral-500 font-sans">{c("Card Acquired", "البطاقة المستخدمة")}:</span>
                         <div className="flex shrink-0 items-center gap-1.5 font-mono">
@@ -804,9 +944,11 @@ export default function OrderStatusPage(
                               {cardBrand}
                             </span>
                           )}
-                          <span className="text-neutral-900 dark:text-white font-semibold">
-                            •••• •••• •••• {cardLast4}
-                          </span>
+                          {cardLast4 && (
+                            <span className="text-neutral-900 dark:text-white font-semibold">
+                              •••• •••• •••• {cardLast4}
+                            </span>
+                          )}
                         </div>
                       </div>
                     )}
@@ -895,17 +1037,26 @@ export default function OrderStatusPage(
               </div>
             </div>
 
-            {/* Print Receipt Action */}
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== "undefined") window.print();
-              }}
-              className="w-full py-2.5 px-4 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-xs text-neutral-700 dark:text-neutral-300 font-sans uppercase tracking-wider flex items-center justify-center gap-2 rounded-sm transition-colors"
-            >
-              <Printer size={13} />
-              <span>{c("Print Official Receipt", "طباعة الإيصال الرسمي")}</span>
-            </button>
+            {/* Download & Print Receipt Actions */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <a
+                href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale, download: true })}
+                className="w-full py-2.5 px-3 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-xs text-neutral-700 dark:text-neutral-300 font-sans uppercase tracking-wider flex items-center justify-center gap-2 rounded-sm transition-colors"
+              >
+                <Download size={13} />
+                <span>{c("Download Receipt", "تنزيل الإيصال")}</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== "undefined") window.print();
+                }}
+                className="w-full py-2.5 px-3 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-xs text-neutral-700 dark:text-neutral-300 font-sans uppercase tracking-wider flex items-center justify-center gap-2 rounded-sm transition-colors"
+              >
+                <Printer size={13} />
+                <span>{c("Print Receipt", "طباعة الإيصال")}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -919,7 +1070,7 @@ export default function OrderStatusPage(
       )}
 
       {/* Bottom Action CTAs */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pt-6 border-t border-neutral-200 dark:border-neutral-800">
+      {order && <div className="flex flex-wrap items-center justify-between gap-4 pt-6 border-t border-neutral-200 dark:border-neutral-800">
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -932,12 +1083,21 @@ export default function OrderStatusPage(
           </button>
 
           <Link
-            href={`/track?ref=${encodeURIComponent(order?.orderNumber || orderNumber)}`}
+            href={`/track?order=${encodeURIComponent(order?.orderNumber || orderNumber)}`}
             className="py-2.5 px-4 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-neutral-100 text-xs uppercase tracking-wider font-medium inline-flex items-center gap-2 rounded-sm transition-colors"
           >
             <Truck size={13} />
             <span>{c("Live Tracking Page", "صفحة التتبع المباشر")}</span>
           </Link>
+          {policy?.allowGuestCancellationBeforeDispatch !== false &&
+            ["PENDING", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "FULFILLING", "AUTHORIZED"].includes(order.status) && (
+              <Link
+                href={`/track?order=${encodeURIComponent(order.orderNumber)}`}
+                className="py-2.5 px-4 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs uppercase tracking-wider font-medium inline-flex items-center gap-2 rounded-sm transition-colors"
+              >
+                <span>{c(["PAID", "FULFILLING", "AUTHORIZED"].includes(order.status) ? "Request Cancellation" : "Cancel Order", "طلب إلغاء الطلب")}</span>
+              </Link>
+            )}
         </div>
 
         <Link
@@ -948,7 +1108,7 @@ export default function OrderStatusPage(
           <span>{c("Explore More Fragrances", "استكشاف المزيد من العطور")}</span>
           <span>↗</span>
         </Link>
-      </div>
+      </div>}
     </div>
   );
 }

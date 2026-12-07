@@ -5,6 +5,9 @@
   "description": "Muschio — Luxury Niche & Designer Fragrance E-Commerce Platform",
   "scripts": {
     "dev": "turbo run dev",
+    "env:prepare": "node scripts/prepare-local-env.mjs",
+    "env:check": "node scripts/env-check.mjs",
+    "env:bundle-check": "node scripts/check-public-bundles.mjs",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",

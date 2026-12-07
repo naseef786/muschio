@@ -18,7 +18,7 @@ export { CheckoutService } from "./services/checkout.service";
 export { OrderLifecycleService } from "./services/order-lifecycle.service";
 export { PaymentService } from "./services/payment.service";
 export { SupportService } from "./services/support.service";
-export { storefrontOrder } from "./services/storefront-order";
+export { storefrontOrder, storefrontCheckoutOrder } from "./services/storefront-order";
 export { CloudinaryService } from "./services/cloudinary.service";
 export { AdminService } from "./services/admin.service";
 export { SearchService } from "./services/search.service";
@@ -42,4 +42,11 @@ export {
   verifyStorefrontToken,
   signingSecret,
 } from "./middleware/storefront-auth";
+export {
+  GuestOrderAccessService,
+  ORDER_ACCESS_COOKIE_NAME,
+  GUEST_SESSION_COOKIE_NAME,
+  parseCookies,
+  isTrustedMutationOrigin,
+} from "./services/guest-order-access.service";
 export { ApiError } from "./middleware/error-handler";

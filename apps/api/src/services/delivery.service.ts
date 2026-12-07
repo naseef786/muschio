@@ -1,4 +1,6 @@
-import { DeliveryRequest, DeliveryResponse, DeliveryRulesSchema } from "@muschio/types";
+import { DEFAULT_DELIVERY_SETTINGS, DeliveryRequest, DeliveryResponse, DeliveryRulesSchema, DeliverySettingsSchema } from "@muschio/types";
+import { prisma } from "../prisma";
+import { ApiError } from "../middleware/error-handler";
 
 export function quoteDelivery(
   input: DeliveryRequest,
@@ -45,18 +47,32 @@ export function quoteDelivery(
 }
 
 export class DeliveryService {
-  static quote(input: DeliveryRequest) {
-    if (process.env.DELIVERY_ENABLED !== "true" || !process.env.DELIVERY_RULES_JSON) {
-      return { enabled: false, currency: "AED", services: [] };
-    }
-
-    let rules: unknown;
+  static async getSettings() {
     try {
-      rules = JSON.parse(process.env.DELIVERY_RULES_JSON);
+      const event = await prisma.businessEvent.findFirst({
+        where: { aggregateType: "SYSTEM", aggregateId: "delivery_settings", eventName: "DELIVERY_SETTINGS_UPDATED" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      });
+      if (!event) return DEFAULT_DELIVERY_SETTINGS;
+      const parsed = DeliverySettingsSchema.safeParse(event.payload);
+      return parsed.success ? parsed.data : { ...DEFAULT_DELIVERY_SETTINGS, enabled: false };
     } catch {
-      return { enabled: false, currency: "AED", services: [] };
+      return { ...DEFAULT_DELIVERY_SETTINGS, enabled: false };
     }
+  }
 
-    return quoteDelivery(input, true, rules);
+  static async updateSettings(input: unknown, adminId?: string) {
+    const parsed = DeliverySettingsSchema.safeParse(input);
+    if (!parsed.success) throw new ApiError(400, "INVALID_DELIVERY_SETTINGS", parsed.error.issues[0]?.message || "Invalid delivery settings");
+    await prisma.businessEvent.create({ data: { eventName: "DELIVERY_SETTINGS_UPDATED", aggregateType: "SYSTEM", aggregateId: "delivery_settings", payload: parsed.data } });
+    if (adminId) {
+      await prisma.auditLog.create({ data: { adminUserId: adminId, action: "DELIVERY_SETTINGS_UPDATED", resourceType: "SETTINGS", resourceId: "delivery_settings", diff: parsed.data } }).catch(() => null);
+    }
+    return parsed.data;
+  }
+
+  static async quote(input: DeliveryRequest) {
+    const settings = await this.getSettings();
+    return quoteDelivery(input, settings.enabled, settings.rules);
   }
 }

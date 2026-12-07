@@ -1,9 +1,4 @@
 import { PrismaClient } from "@prisma/client";
-import dotenv from "dotenv";
-
-if (!process.env.DATABASE_URL) {
-  dotenv.config();
-}
 
 declare global {
   // eslint-disable-next-line no-var
@@ -11,7 +6,10 @@ declare global {
 }
 
 const dbUrl = process.env.DATABASE_URL;
-export const isDatabaseConfigured = Boolean(dbUrl);
+const databaseIntegrationAllowed = !process.env.VITEST || process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
+// Database-backed specs must opt in explicitly; a local shared DATABASE_URL must
+// never make the ordinary test command write customer/order data.
+export const isDatabaseConfigured = Boolean(dbUrl) && databaseIntegrationAllowed;
 const allowPlaceholderForTestOrBuild = Boolean(
   process.env.VITEST || process.env.NEXT_PHASE === "phase-production-build",
 );
@@ -23,7 +21,7 @@ if (!dbUrl && !allowPlaceholderForTestOrBuild) {
 }
 
 const effectiveDbUrl =
-  dbUrl || "postgresql://vitest:vitest@localhost:5432/muschio_vitest?schema=public";
+  (databaseIntegrationAllowed && dbUrl) || "postgresql://vitest:vitest@localhost:5432/muschio_vitest?schema=public";
 
 export const prisma =
   global.prisma ||

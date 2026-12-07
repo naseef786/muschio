@@ -84,6 +84,8 @@ import { NotificationsOutboxTab } from "./components/NotificationsOutboxTab";
 import { ReturnsWorkflowTab, AdminReturnRow } from "./components/ReturnsWorkflowTab";
 import { StorefrontDesignStudio } from "./components/StorefrontDesignStudio";
 import { AdminPaymentSettings } from "./components/AdminPaymentSettings";
+import { AdminDeliverySettings } from "./components/AdminDeliverySettings";
+import { AdminPolicySettings } from "./components/AdminPolicySettings";
 import {
   DEFAULT_STOREFRONT_DESIGN_CONFIG,
   ScentProfile,
@@ -646,6 +648,7 @@ export function App() {
     metaTitle: "",
     metaDescription: "",
     status: "PUBLISHED" as const,
+    isFeatured: false,
     tagIds: [] as string[],
     scentProfileIds: [] as string[],
     variants: [
@@ -880,6 +883,7 @@ export function App() {
             images: Array.isArray(p.images) && p.images.length > 0 ? p.images : (p.imageUrl ? [p.imageUrl] : []),
             imageAlt: p.nameEn,
             status: p.isPublished ? "PUBLISHED" : "DRAFT",
+            isFeatured: Boolean(p.isFeatured),
             tags: Array.isArray(p.tags) ? p.tags.map((pt: any) => pt.tag || pt) : [],
             tagIds: Array.isArray(p.tags) ? p.tags.map((pt: any) => (pt.tag ? pt.tag.id : pt.id)) : [],
             scentProfiles: Array.isArray(p.scentProfiles) ? p.scentProfiles.map((psp: any) => psp.scentProfile || psp) : [],
@@ -1916,6 +1920,7 @@ export function App() {
       metaTitle: "",
       metaDescription: "",
       status: "PUBLISHED",
+      isFeatured: false,
       tagIds: [] as string[],
       scentProfileIds: [] as string[],
       variants: [
@@ -2115,6 +2120,7 @@ export function App() {
         p.metaDescription ||
         generateProductMetaDescription(pName || "Fragrance", pBrand, pConcentration, topNotesArr),
       status: (p.status as any) || "PUBLISHED",
+      isFeatured: Boolean(p.isFeatured),
       tagIds: p.tags?.map((t: any) => t.id) || p.tagIds || [],
       scentProfileIds: p.scentProfiles?.map((sp: any) => sp.id) || p.scentProfileIds || [],
       variants: initialVariants,
@@ -2261,6 +2267,7 @@ export function App() {
       images: productImages,
       imageAlt: `${productForm.name} by ${productForm.brand} fragrance`,
       status: productForm.status,
+      isFeatured: productForm.isFeatured,
       tags: tags.filter((t) => (productForm.tagIds || []).includes(t.id)),
       tagIds: productForm.tagIds || [],
       scentProfiles: scentProfiles.filter((sp) => (productForm.scentProfileIds || []).includes(sp.id)),
@@ -2403,6 +2410,7 @@ export function App() {
       metaTitle: "",
       metaDescription: "",
       status: "PUBLISHED",
+      isFeatured: false,
       tagIds: [] as string[],
       scentProfileIds: [] as string[],
       variants: [
@@ -2426,7 +2434,7 @@ export function App() {
       itemType: "Product",
       itemId: id,
       itemName: name,
-      warning: "This fragrance product and all associated variants will be permanently deleted or unpublished from the live database.",
+      warning: "This permanently deletes the product and its catalog data. Products linked to order or purchase history cannot be deleted; unpublish those instead.",
       isDeleting: false,
       onConfirm: async () => {
         setDeleteConfirm((prev) => ({ ...prev, isDeleting: true }));
@@ -2842,19 +2850,28 @@ export function App() {
   const handleToggleFeaturedCollection = async (collection: CollectionItem) => {
     try {
       const token = authSession?.token;
-      await fetch(`/api/v1/admin/collections/${collection.id}/toggle`, {
+      const response = await fetch(`/api/v1/admin/collections/${collection.id}/toggle`, {
         method: "POST",
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
+
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.error?.message || "Unable to update collection visibility.");
+      }
+
+      const nextFeatured = Boolean(payload.data?.isFeatured);
+      setCollections((prev) =>
+        prev.map((c) => (c.id === collection.id ? { ...c, isFeatured: nextFeatured } : c))
+      );
+      addAuditLog("COLLECTION_FEATURED_TOGGLED", `Collection "${collection.nameEn}" featured: ${nextFeatured}`);
+      return;
     } catch (err) {
       console.warn("DB collection toggle failed:", err);
+      addToast("cancel", "Collection Visibility Error", err instanceof Error ? err.message : "Unable to update collection visibility.");
     }
-    setCollections((prev) =>
-      prev.map((c) => (c.id === collection.id ? { ...c, isFeatured: !c.isFeatured } : c))
-    );
-    addAuditLog("COLLECTION_FEATURED_TOGGLED", `Collection "${collection.nameEn}" featured: ${!collection.isFeatured}`);
   };
 
   // Brand Actions
@@ -3216,61 +3233,6 @@ export function App() {
     carrier?: string,
     reason?: string
   ) => {
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId || o.number === orderId
-          ? {
-            ...o,
-            status: nextStatus,
-            ...(trackingNumber
-              ? {
-                fulfillments: [
-                  {
-                    ...(o.fulfillments?.[0] || {}),
-                    shipments: [
-                      {
-                        carrier: carrier || "DHL_EXPRESS",
-                        trackingNumber,
-                        status: "IN_TRANSIT",
-                      },
-                    ],
-                  },
-                ],
-              }
-              : {}),
-          }
-          : o
-      )
-    );
-
-    if (
-      selectedOrderForDetail &&
-      (selectedOrderForDetail.id === orderId || selectedOrderForDetail.number === orderId)
-    ) {
-      setSelectedOrderForDetail((prev: any) => ({
-        ...prev,
-        status: nextStatus,
-        ...(trackingNumber
-          ? {
-            fulfillments: [
-              {
-                ...(prev?.fulfillments?.[0] || {}),
-                shipments: [
-                  {
-                    carrier: carrier || "DHL_EXPRESS",
-                    trackingNumber,
-                    status: "IN_TRANSIT",
-                  },
-                ],
-              },
-            ],
-          }
-          : {}),
-      }));
-    }
-
-    addAuditLog("ORDER_STATUS_UPDATE", `${orderId} -> ${nextStatus}`);
-
     try {
       const token = authSession?.token;
       const targetOrder = orders.find((o) => o.id === orderId || o.number === orderId);
@@ -3289,21 +3251,36 @@ export function App() {
           reason: reason || (nextStatus === "CANCELLED" ? "Admin cancelled via control panel" : undefined),
         }),
       });
-      if (res.ok) {
+      const payload = await res.json().catch(() => null);
+      if (res.ok && payload?.success && payload?.data?.order?.status) {
+        const confirmedOrder = payload.data.order;
+        setOrders((prev) => prev.map((o) =>
+          o.id === orderId || o.number === orderId
+            ? { ...o, status: confirmedOrder.status, fulfillments: confirmedOrder.fulfillments, payments: confirmedOrder.payments }
+            : o
+        ));
+        setSelectedOrderForDetail((prev: any) =>
+          prev && (prev.id === orderId || prev.number === orderId)
+            ? { ...prev, ...confirmedOrder }
+            : prev
+        );
+        addAuditLog("ORDER_STATUS_UPDATE", `${orderId} -> ${confirmedOrder.status}`);
         void refreshDashboardMetrics();
         const displayOrderRef = targetOrder?.orderNumber || targetOrder?.number || orderId;
-        if (nextStatus === "CANCELLED") {
+        if (confirmedOrder.status === "CANCELLED") {
           playLuxuryChime("cancel");
           addToast("cancel", "Order Cancelled", `Order ${displayOrderRef} status set to CANCELLED.`);
         } else {
-          addToast("order", "Status Updated", `Order ${displayOrderRef} set to ${nextStatus}`);
+          addToast("order", "Status Updated", `Order ${displayOrderRef} set to ${confirmedOrder.status}`);
         }
+        return confirmedOrder;
       } else {
-        const errJson = await res.json().catch(() => null);
-        console.warn("Server responded with error on order status update:", errJson);
+        throw new Error(payload?.error?.message || "The order status could not be updated.");
       }
     } catch (err) {
-      console.warn("Could not sync order status to server:", err);
+      const message = err instanceof Error ? err.message : "The order status could not be updated.";
+      addToast("cancel", "Status Update Failed", message);
+      throw err;
     }
   };
 
@@ -4756,6 +4733,19 @@ export function App() {
                       />
                     </div>
 
+                    <label className="flex items-center gap-2.5 p-3 rounded border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={productForm.isFeatured}
+                        onChange={(e) => setProductForm({ ...productForm, isFeatured: e.target.checked })}
+                        className="h-4 w-4 rounded border-neutral-300 text-amber-600 focus:ring-amber-500"
+                      />
+                      <span>
+                        <span className="block font-semibold text-neutral-900 dark:text-white">Show in Curated Picks</span>
+                        <span className="block text-xs text-neutral-600 dark:text-neutral-400">Include this published product in the storefront featured-products section.</span>
+                      </span>
+                    </label>
+
                     {/* Olfactory Scent Family & Concentration */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
@@ -5439,7 +5429,8 @@ export function App() {
                         />
                       </div>
 
-                      {/* Live Google Search Preview Box */}
+                      {false && (
+                      <>
                       <div className="p-3 bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded space-y-1 font-sans">
                         <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
                           <Globe size={11} />
@@ -5466,6 +5457,8 @@ export function App() {
                             )}
                         </p>
                       </div>
+                      </>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-neutral-200 dark:border-neutral-800">
@@ -7093,7 +7086,7 @@ export function App() {
                     >
                       <select
                         value={o.status}
-                        onChange={(e) => updateOrderStatus(o.id, e.target.value)}
+                        onChange={(e) => { void updateOrderStatus(o.id, e.target.value).catch(() => undefined); }}
                         className="bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white text-xs px-2.5 py-1.5 rounded focus:outline-none font-medium flex-1 max-w-[130px]"
                       >
                         <option value="PENDING">PENDING</option>
@@ -7207,7 +7200,7 @@ export function App() {
                         <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
                           <select
                             value={o.status}
-                            onChange={(e) => updateOrderStatus(o.id, e.target.value)}
+                            onChange={(e) => { void updateOrderStatus(o.id, e.target.value).catch(() => undefined); }}
                             className="bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white text-xs px-2.5 py-1 rounded focus:outline-none font-medium"
                           >
                             <option value="PENDING">PENDING</option>
@@ -7788,6 +7781,10 @@ export function App() {
               token={authSession?.token}
               onToast={(type, title, message) => addToast(type, title, message)}
             />
+
+            <AdminDeliverySettings token={authSession?.token} />
+
+            <AdminPolicySettings token={authSession?.token} />
 
           <form onSubmit={handleSaveSettings} className="space-y-8 max-w-4xl">
             {settingsFeedback && (

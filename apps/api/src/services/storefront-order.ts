@@ -1,3 +1,5 @@
+import { NotificationService } from "./notification.service";
+
 export function storefrontOrder(order: any) {
   const toFiniteNumber = (value: unknown, fallback = 0) => {
     const number = typeof value === "number" ? value : Number(value);
@@ -18,14 +20,12 @@ export function storefrontOrder(order: any) {
         ? "MASTERCARD"
         : payment?.gatewayReference?.toLowerCase().includes("amex")
           ? "AMEX"
-          : payment?.provider === "CREDIT_CARD"
-            ? "VISA"
-            : null);
+          : null);
 
   const cardLast4 =
     paymentEvent?.cardLast4 ||
     payment?.gatewayReference?.match(/_(\d{4})_/)?.[1] ||
-    (payment?.provider === "CREDIT_CARD" ? "4242" : null);
+    null;
 
   const shipment = order.fulfillments?.[0]?.shipments?.[0];
   const trackingNumber = shipment?.trackingNumber || order.trackingNumber || null;
@@ -62,16 +62,29 @@ export function storefrontOrder(order: any) {
     .filter((r: any) => r.status === "PENDING")
     .reduce((sum: number, r: any) => sum + r.amount, 0);
 
+  const subtotalNum = toFiniteNumber(order.subtotal, toFiniteNumber(order.totalAmount));
+  const discountNum = toFiniteNumber(order.discountAmount, 0);
+  const shippingNum = toFiniteNumber(order.shippingAmount, 0);
+  const totalNum = toFiniteNumber(order.totalAmount);
+  const rawCodFee = Number((totalNum - (subtotalNum - discountNum + shippingNum)).toFixed(2));
+  const codFeeAmount =
+    payment?.provider === "CASH_ON_DELIVERY" && rawCodFee > 0.01 ? rawCodFee : 0;
+
   return {
     id: order.id,
     orderNumber: order.orderNumber,
     status: order.status,
     currency: order.currency || "AED",
-    subtotal: toFiniteNumber(order.subtotal),
-    discountAmount: toFiniteNumber(order.discountAmount),
+    subtotal: subtotalNum,
+    discountAmount: discountNum,
     taxAmount: toFiniteNumber(order.taxAmount),
-    shippingAmount: toFiniteNumber(order.shippingAmount),
-    totalAmount: toFiniteNumber(order.totalAmount),
+    shippingAmount: shippingNum,
+    codFeeAmount,
+    totalAmount: totalNum,
+    ...(Array.isArray(order.appliedPromotions) ? { appliedPromotions: order.appliedPromotions } : {}),
+    ...(order.notificationStatus !== undefined ? { notificationStatus: order.notificationStatus } : {}),
+    ...(order.accessMode ? { accessMode: order.accessMode } : {}),
+    receiptUrl: `/api/v1/orders/${encodeURIComponent(order.orderNumber)}/receipt`,
     paymentStatus: payment?.status || (["PAID", "FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status) ? "CAPTURED" : "PENDING"),
     paymentMethod: payment?.provider || (order.status === "PAID" ? "CREDIT_CARD" : null),
     paymentDetails: payment
@@ -149,5 +162,22 @@ export function storefrontOrder(order: any) {
       brandName: item.brandName || item.product?.brand?.nameEn || null,
       unitPrice: item.unitPrice == null ? null : toFiniteNumber(item.unitPrice),
     })),
+  };
+}
+
+export function storefrontCheckoutOrder(order: any) {
+  const email = order.guestEmail || order.customer?.email;
+  return {
+    ...storefrontOrder(order),
+    ...(email
+      ? {
+          trackingToken: NotificationService.signGuestTrackToken(
+            order.id,
+            order.orderNumber,
+            email,
+            order.guestAccessEpoch ?? 1,
+          ),
+        }
+      : {}),
   };
 }

@@ -2,16 +2,21 @@ import express, { Express } from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
-import dotenv from "dotenv";
+import "./config/load-env";
 import { timingSafeEqual } from "node:crypto";
 import { ApiError } from "./middleware/error-handler";
 import { apiRouter } from "./routes";
 import { requestIdMiddleware } from "./middleware/request-id";
 import { errorHandler } from "./middleware/error-handler";
 import { InventoryService } from "./services/inventory.service";
+import { EmailService } from "./services/email.service";
 import { prisma } from "./prisma";
+import { assertRuntimeEnvironment } from "./config/runtime-env";
 
-dotenv.config();
+if (!process.env.VITEST && !process.env.NEXT_PHASE) assertRuntimeEnvironment({ requireCors: true });
+if (process.env.NODE_ENV !== "test" && !process.env.NEXT_PHASE && require.main === module) {
+  console.log(`[Muschio API] mode=${process.env.APP_ENV || process.env.VERCEL_ENV || "local"}; payment=${process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_") ? "TEST" : process.env.STRIPE_SECRET_KEY?.startsWith("sk_live_") ? "LIVE" : "UNCONFIGURED"}; email=${EmailService.deliveryMode()}; jobs=${process.env.ENABLE_BACKGROUND_JOBS === "true" ? "enabled" : "disabled"}; database=shared-configured`);
+}
 
 const app: Express = express();
 if (process.env.VERCEL) app.set("trust proxy", 1);
@@ -95,7 +100,7 @@ app.get("/internal/reconcile-inventory", async (req, res, next) => {
 app.use(errorHandler);
 
 // Background reconciliation for expired 15-minute inventory reservations
-if (process.env.NODE_ENV !== "test" && !process.env.VERCEL && !process.env.NEXT_PHASE && require.main === module)
+if (process.env.ENABLE_BACKGROUND_JOBS === "true" && process.env.NODE_ENV !== "test" && !process.env.VERCEL && !process.env.NEXT_PHASE && require.main === module)
   setInterval(async () => {
     try {
       const result = await InventoryService.reconcileExpiredReservations();

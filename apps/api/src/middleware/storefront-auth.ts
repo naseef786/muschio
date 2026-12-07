@@ -61,6 +61,23 @@ export function createGuestSession() {
   });
 }
 
+function parseGuestSessionCookie(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key !== "muschio_guest_session") continue;
+    const val = part.slice(idx + 1).trim();
+    try {
+      return val ? decodeURIComponent(val) : null;
+    } catch {
+      return val || null;
+    }
+  }
+  return null;
+}
+
 function extractToken(req: Request): string | null {
   const header = req.headers["x-storefront-session"];
   if (typeof header === "string" && header.trim()) {
@@ -70,7 +87,7 @@ function extractToken(req: Request): string | null {
   if (typeof auth === "string" && auth.startsWith("Bearer ")) {
     return auth.slice(7).trim();
   }
-  return null;
+  return parseGuestSessionCookie(req.headers.cookie);
 }
 
 export function requireGuestSession(

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
 import { EmailService } from "./email.service";
+import { applicationEnvironment } from "../config/runtime-env";
 import { ApiError } from "../middleware/error-handler";
 import { signingSecret } from "../middleware/storefront-auth";
 
@@ -19,6 +20,7 @@ export type NotificationEventType =
   | "ORDER_CANCELLED"
   | "CANCELLATION_REJECTED"
   | "RETURN_REQUESTED"
+  | "RETURN_APPROVED"
   | "RETURN_PICKUP_SCHEDULED"
   | "RETURN_PICKUP_RESCHEDULED"
   | "RETURN_PICKUP_FAILED"
@@ -29,7 +31,8 @@ export type NotificationEventType =
   | "REFUND_PENDING"
   | "REFUND_COMPLETED"
   | "REFUND_FAILED"
-  | "SUPPORT_HUMAN_REPLY";
+  | "SUPPORT_HUMAN_REPLY"
+  | "GUEST_ORDER_ACCESS_VERIFICATION";
 
 export interface NotificationTemplateContext {
   orderId?: string | null;
@@ -59,6 +62,10 @@ export interface NotificationTemplateContext {
   actionPath?: string | null;
   staffName?: string | null;
   messagePreview?: string | null;
+  otpCode?: string | null;
+  magicLinkUrl?: string | null;
+  expiryMinutes?: number | null;
+  guestAccessEpoch?: number | null;
 }
 
 interface EventTemplateDef {
@@ -334,6 +341,24 @@ export const NOTIFICATION_MATRIX: Record<NotificationEventType, EventTemplateDef
       ctaLabelAr: "تتبع الاسترجاع",
     }),
   },
+  RETURN_APPROVED: {
+    sendEmail: true,
+    sendInAccount: true,
+    render: (c) => ({
+      subjectEn: `Return Approved: ${c.returnNumber || c.orderNumber} — Muschio`,
+      subjectAr: `تمت الموافقة على الاسترجاع ${c.returnNumber || c.orderNumber} — مسكيو`,
+      titleEn: `Return Approved (${c.returnNumber || c.orderNumber})`,
+      titleAr: `تمت الموافقة على الاسترجاع (${c.returnNumber || c.orderNumber})`,
+      bodyEn: `Your return request ${cleanPublicText(c.returnNumber)} for order ${c.orderNumber} has been approved.${c.customerNote ? ` Note: ${cleanPublicText(c.customerNote)}` : ""}`,
+      bodyAr: `تمت الموافقة على طلب الاسترجاع ${cleanPublicText(c.returnNumber)} للطلب رقم ${c.orderNumber}.${c.customerNote ? ` ملاحظة: ${cleanPublicText(c.customerNote)}` : ""}`,
+      stateBadgeEn: "Return Approved",
+      stateBadgeAr: "تمت الموافقة على الاسترجاع",
+      nextStepEn: "Return collection details and inspection status can be followed from your order tracking page.",
+      nextStepAr: "يمكنك متابعة تفاصيل استلام المرتجع والفحص عبر صفحة تتبع الطلب.",
+      ctaLabelEn: "Track Return",
+      ctaLabelAr: "متابعة الاسترجاع",
+    }),
+  },
   RETURN_PICKUP_SCHEDULED: {
     sendEmail: true,
     sendInAccount: true,
@@ -556,42 +581,130 @@ export const NOTIFICATION_MATRIX: Record<NotificationEventType, EventTemplateDef
       ctaLabelAr: "فتح المحادثة",
     }),
   },
+  GUEST_ORDER_ACCESS_VERIFICATION: {
+    sendEmail: true,
+    sendInAccount: false,
+    render: (c) => ({
+      subjectEn: `Verification Code to Access Order ${c.orderNumber} — Muschio`,
+      subjectAr: `رمز التحقق للوصول إلى الطلب ${c.orderNumber} — مسكيو`,
+      titleEn: `Verify Access for Order ${c.orderNumber}`,
+      titleAr: `تأكيد الوصول إلى الطلب ${c.orderNumber}`,
+      bodyEn: `Enter verification code ${cleanPublicText(c.otpCode, "------")} or open the one-click verification link below to manage order ${c.orderNumber}. This code expires in ${Number(c.expiryMinutes || 15)} minutes.`,
+      bodyAr: `أدخل رمز التحقق ${cleanPublicText(c.otpCode, "------")} أو افتح رابط التحقق أدناه لإدارة طلبك رقم ${c.orderNumber}. ينتهي هذا الرمز خلال ${Number(c.expiryMinutes || 15)} دقيقة.`,
+      stateBadgeEn: "One-Time Verification Code",
+      stateBadgeAr: "رمز تحقق لمرة واحدة",
+      nextStepEn: "If you did not request access to this order, you may safely ignore this email.",
+      nextStepAr: "إذا لم تطلب الوصول إلى هذا الطلب، يمكنك تجاهل هذه الرسالة بأمان.",
+      ctaLabelEn: "Verify & Open Order",
+      ctaLabelAr: "تأكيد وفتح الطلب",
+    }),
+  },
 };
 
 export class NotificationService {
-  static signGuestTrackToken(orderId: string, orderNumber: string, email: string): string {
+  private static hmacSecret(): string {
+    return process.env.VITEST && !process.env.JWT_SECRET
+      ? "vitest-local-guest-tracking-secret-32chars"
+      : signingSecret("JWT_SECRET");
+  }
+
+  static signGuestTrackToken(
+    orderId: string,
+    orderNumber: string,
+    email: string,
+    epoch = 1,
+    ttlHours = 168,
+  ): string {
     const normalizedEmail = String(email || "").trim().toLowerCase();
-    const payload = `${orderId}:${orderNumber}:${normalizedEmail}`;
-    const secret =
-      process.env.VITEST && !process.env.JWT_SECRET
-        ? "vitest-local-guest-tracking-secret-32chars"
-        : signingSecret("JWT_SECRET");
-    return crypto.createHmac("sha256", secret).update(payload).digest("hex");
+    const hourBucketSec = Math.floor(Date.now() / 3600_000) * 3600;
+    const expSec = hourBucketSec + Math.max(1, ttlHours) * 3600;
+    const payload = `v2:${orderId}:${orderNumber}:${normalizedEmail}:${epoch}:${expSec}`;
+    const sigHex = crypto.createHmac("sha256", this.hmacSecret()).update(payload).digest("hex");
+    return `v2.${epoch}.${expSec}.${sigHex}`;
   }
 
   static verifyGuestTrackToken(
     token: string | undefined | null,
-    order: { id: string; orderNumber: string; guestEmail?: string | null; customer?: { email?: string | null } | null; customerId?: string | null },
+    order: { id: string; orderNumber: string; guestEmail?: string | null; guestAccessEpoch?: number | null; customer?: { email?: string | null } | null; customerId?: string | null },
   ): boolean {
     if (!token || typeof token !== "string") return false;
+    const trimmed = token.trim();
     const candidateEmail = (order.guestEmail || order.customer?.email || "").trim().toLowerCase();
     if (!candidateEmail) return false;
-    const expected = this.signGuestTrackToken(order.id, order.orderNumber, candidateEmail);
-    const a = Buffer.from(token.trim(), "utf8");
-    const b = Buffer.from(expected, "utf8");
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
+    const currentEpoch = Number(order.guestAccessEpoch ?? 1);
+
+    if (trimmed.startsWith("v2.")) {
+      const parts = trimmed.split(".");
+      if (parts.length !== 4) return false;
+      const tokEpoch = Number(parts[1]);
+      const tokExp = Number(parts[2]);
+      const tokSig = parts[3] || "";
+      if (!Number.isSafeInteger(tokEpoch) || !Number.isSafeInteger(tokExp) || tokEpoch !== currentEpoch) {
+        return false;
+      }
+      if (tokExp < Math.floor(Date.now() / 1000)) {
+        return false;
+      }
+      const payload = `v2:${order.id}:${order.orderNumber}:${candidateEmail}:${tokEpoch}:${tokExp}`;
+      const expectedSig = crypto.createHmac("sha256", this.hmacSecret()).update(payload).digest("hex");
+      const a = Buffer.from(tokSig, "utf8");
+      const b = Buffer.from(expectedSig, "utf8");
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
+
+    // Legacy static HMAC support (epoch 1 only, rejected once epoch incremented/revoked)
+    if (currentEpoch === 1) {
+      const expectedLegacy = crypto
+        .createHmac("sha256", this.hmacSecret())
+        .update(`${order.id}:${order.orderNumber}:${candidateEmail}`)
+        .digest("hex");
+      const a = Buffer.from(trimmed, "utf8");
+      const b = Buffer.from(expectedLegacy, "utf8");
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  static inspectGuestTrackToken(
+    token: string | undefined | null,
+    order: { id: string; orderNumber: string; guestEmail?: string | null; guestAccessEpoch?: number | null; customer?: { email?: string | null } | null },
+  ): { valid: boolean; reason?: "EXPIRED" | "REVOKED" | "INVALID" } {
+    if (!token || typeof token !== "string") return { valid: false, reason: "INVALID" };
+    const trimmed = token.trim();
+    if (trimmed.startsWith("v2.")) {
+      const parts = trimmed.split(".");
+      if (parts.length !== 4) return { valid: false, reason: "INVALID" };
+      const tokEpoch = Number(parts[1]);
+      const tokExp = Number(parts[2]);
+      const currentEpoch = Number(order.guestAccessEpoch ?? 1);
+      if (Number.isSafeInteger(tokEpoch) && tokEpoch !== currentEpoch) {
+        return { valid: false, reason: "REVOKED" };
+      }
+      if (Number.isSafeInteger(tokExp) && tokExp < Math.floor(Date.now() / 1000)) {
+        return { valid: false, reason: "EXPIRED" };
+      }
+    }
+    return this.verifyGuestTrackToken(trimmed, order)
+      ? { valid: true }
+      : { valid: false, reason: "INVALID" };
   }
 
   static buildStorefrontBaseUrl(): string {
     const raw =
       process.env.NEXT_PUBLIC_STOREFRONT_URL ||
       process.env.STOREFRONT_URL ||
+      process.env.NEXT_PUBLIC_SITE_URL ||
       "https://www.muschio.ae";
     return raw.replace(/\/+$/, "");
   }
 
   static buildCustomerActionUrl(ctx: NotificationTemplateContext, absolute = true): string {
+    if (ctx.magicLinkUrl) {
+      return ctx.magicLinkUrl;
+    }
     const loc = ctx.locale === "ar" ? "ar" : "en";
     const path = ctx.actionPath
       ? ctx.actionPath.startsWith("/")
@@ -602,7 +715,15 @@ export class NotificationService {
           const qs = new URLSearchParams();
           qs.set("order", ctx.orderNumber);
           if (!ctx.customerId && ctx.orderId && ctx.recipientEmail) {
-            qs.set("token", this.signGuestTrackToken(ctx.orderId, ctx.orderNumber, ctx.recipientEmail));
+            qs.set(
+              "access",
+              this.signGuestTrackToken(
+                ctx.orderId,
+                ctx.orderNumber,
+                ctx.recipientEmail,
+                ctx.guestAccessEpoch ?? 1,
+              ),
+            );
           }
           return `/${loc}/track?${qs.toString()}`;
         })()
@@ -624,12 +745,18 @@ export class NotificationService {
     voucherCode?: string | null;
     trackingNumber?: string | null;
     manualConfirmationReference?: string | null;
+    otpCode?: string | null;
   }): string {
     const e = EmailService.escapeHtml;
     const isAr = params.locale === "ar";
     const dir = isAr ? "rtl" : "ltr";
     const align = isAr ? "right" : "left";
     const safeRefRows: string[] = [];
+    if (params.otpCode) {
+      safeRefRows.push(
+        `<tr><td style="padding:8px 0;color:#8D867C;font-size:12px;">${isAr ? "رمز التحقق" : "Verification Code"}</td><td style="padding:8px 0;color:#111111;font-family:monospace;font-size:20px;letter-spacing:0.25em;font-weight:700;text-align:${isAr ? "left" : "right"};">${e(params.otpCode)}</td></tr>`,
+      );
+    }
     if (params.orderNumber) {
       safeRefRows.push(
         `<tr><td style="padding:6px 0;color:#8D867C;font-size:12px;">${isAr ? "رقم الطلب" : "Order Reference"}</td><td style="padding:6px 0;color:#111111;font-family:monospace;font-weight:700;text-align:${isAr ? "left" : "right"};">${e(params.orderNumber)}</td></tr>`,
@@ -794,6 +921,7 @@ export class NotificationService {
         voucherCode: ctx.voucherCode,
         trackingNumber: ctx.trackingNumber,
         manualConfirmationReference: ctx.manualConfirmationReference,
+        otpCode: ctx.otpCode,
       });
       const textBody = `${title}\n\n${body}\n\n${isAr ? "الخطوة التالية" : "Next Step"}: ${nextStep}\n${ctaLabel}: ${absoluteActionUrl}`;
 
@@ -923,6 +1051,7 @@ export class NotificationService {
    * Processes due retry jobs in strict per-order chronological order.
    */
   static async processPendingOutbox(limit = 20) {
+    if (applicationEnvironment() !== "production" && !process.env.VITEST) return [];
     const due = await prisma.notificationOutbox.findMany({
       where: {
         state: "QUEUED",
@@ -940,6 +1069,9 @@ export class NotificationService {
   }
 
   static async adminRetryOutboxJob(jobId: string) {
+    if (EmailService.deliveryMode() === "disabled" && !process.env.VITEST) {
+      throw new ApiError(403, "LOCAL_OUTBOX_DISABLED", "Email delivery is disabled in this environment.");
+    }
     const existing = await prisma.notificationOutbox.findUnique({ where: { id: jobId } });
     if (!existing) throw new ApiError(404, "NOTIFICATION_NOT_FOUND", "Notification job not found");
     if (existing.state === "DELIVERED") {
@@ -1137,6 +1269,7 @@ export class NotificationService {
         recipientEmail,
         amount: ord.totalAmount,
         currency: ord.currency || "AED",
+        guestAccessEpoch: ord.guestAccessEpoch ?? 1,
         ...(params.extra || {}),
       },
     });

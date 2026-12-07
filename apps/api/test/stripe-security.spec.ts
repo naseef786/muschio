@@ -191,4 +191,48 @@ describe("Stripe payment boundary", () => {
     });
     expect(inventory.commit).not.toHaveBeenCalled();
   });
+  it("does not recapture or move a fulfilling order back to paid on return-page verification", async () => {
+    const capturedPayment = {
+      id: "pay",
+      provider: "CREDIT_CARD",
+      gatewayReference: "cs_test_return",
+      currency: "AED",
+      amount: new Prisma.Decimal(510),
+      status: "CAPTURED",
+    };
+    const order = { id: orderId, status: "FULFILLING", payments: [capturedPayment] };
+    const tx = {
+      $queryRaw: vi.fn(),
+      order: {
+        findFirst: vi.fn().mockResolvedValue(order),
+        findUnique: vi.fn().mockResolvedValue(order),
+        update: vi.fn(),
+      },
+      payment: { update: vi.fn() },
+      paymentEvent: { create: vi.fn() },
+    };
+    db.transaction.mockImplementation((fn: any) => fn(tx));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      metadata: { orderId },
+      payment_intent: { id: "pi_test_return" },
+      payment_status: "paid",
+      currency: "aed",
+      amount_total: 51000,
+    }), { status: 200 })));
+
+    try {
+      await expect(PaymentService.verifyPaymentSession("cs_test_return")).resolves.toMatchObject({
+        paid: true,
+        isNewlyPaid: false,
+        order,
+      });
+      expect(tx.$queryRaw).toHaveBeenCalled();
+      expect(inventory.commit).not.toHaveBeenCalled();
+      expect(tx.order.update).not.toHaveBeenCalled();
+      expect(tx.payment.update).not.toHaveBeenCalled();
+      expect(tx.paymentEvent.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

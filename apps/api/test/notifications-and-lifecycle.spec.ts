@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NOTIFICATION_MATRIX, NotificationEventType, NotificationService } from "../src/services/notification.service";
+import { storefrontCheckoutOrder, storefrontOrder } from "../src/services/storefront-order";
 import { EmailService } from "../src/services/email.service";
 import { CloudinaryService } from "../src/services/cloudinary.service";
 import { OrderLifecycleService } from "../src/services/order-lifecycle.service";
@@ -69,6 +70,8 @@ describe("Notifications Matrix, Durable Outbox, Signed Guest Tokens & Webhooks",
       guestEmail: "Client@Example.com",
     };
     const token = NotificationService.signGuestTrackToken(order.id, order.orderNumber, order.guestEmail);
+    expect(storefrontCheckoutOrder({ ...order, status: "PENDING", items: [] }).trackingToken).toBe(token);
+    expect(storefrontOrder({ ...order, status: "PENDING", items: [] })).not.toHaveProperty("trackingToken");
     expect(NotificationService.verifyGuestTrackToken(token, order)).toBe(true);
     expect(NotificationService.verifyGuestTrackToken(token.slice(0, -2) + "xx", order)).toBe(false);
     expect(NotificationService.verifyGuestTrackToken(token, { ...order, orderNumber: "MSC-2026-999999" })).toBe(false);
@@ -186,6 +189,7 @@ describe("Notifications Matrix, Durable Outbox, Signed Guest Tokens & Webhooks",
 
   it("allows PENDING -> FULFILLING in state table while blocking terminal regressions", () => {
     expect(OrderLifecycleService.canTransition("PENDING", "FULFILLING")).toBe(true);
+    expect(OrderLifecycleService.canTransition("SHIPPED", "CANCELLED")).toBe(false);
     expect(OrderLifecycleService.canTransition("DELIVERED", "CANCELLED")).toBe(false);
     expect(OrderLifecycleService.canTransition("CANCELLED", "PAID")).toBe(false);
   });

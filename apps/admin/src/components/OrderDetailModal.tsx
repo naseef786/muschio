@@ -15,13 +15,14 @@ import {
   AlertCircle,
   Phone,
   RotateCcw,
+  ShieldCheck,
 } from "lucide-react";
 
 export interface OrderDetailModalProps {
   order: any | null;
   isOpen: boolean;
   onClose: () => void;
-  onUpdateStatus: (orderId: string, status: string, trackingNumber?: string, carrier?: string, reason?: string) => Promise<void>;
+  onUpdateStatus: (orderId: string, status: string, trackingNumber?: string, carrier?: string, reason?: string) => Promise<any>;
   onResendNotification: (orderId: string, channel: "whatsapp" | "email") => Promise<void>;
   onOrderRefunded?: (orderId: string, refundData: any) => void;
 }
@@ -34,6 +35,16 @@ const ORDER_STEPS = [
   { key: "DELIVERED", label: "Delivered", desc: "Handover completed" },
 ];
 
+const getStoredAdminToken = (): string | undefined => {
+  const stored = localStorage.getItem("muschio_admin_auth") || sessionStorage.getItem("muschio_admin_auth");
+  if (!stored) return undefined;
+  try {
+    return JSON.parse(stored)?.token;
+  } catch {
+    return undefined;
+  }
+};
+
 export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   order,
   isOpen,
@@ -42,16 +53,12 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   onResendNotification,
   onOrderRefunded,
 }) => {
-  if (!isOpen || !order) return null;
-
   const [detailedOrder, setDetailedOrder] = useState<any>(order);
 
   useEffect(() => {
     setDetailedOrder(order);
-    if (!order?.id) return;
-    const token = localStorage.getItem("muschio_admin_auth")
-      ? JSON.parse(localStorage.getItem("muschio_admin_auth") || "{}")?.token
-      : undefined;
+    if (!isOpen || !order?.id) return;
+    const token = getStoredAdminToken();
 
     fetch(`/api/v1/admin/orders/${order.id}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -63,12 +70,15 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
         }
       })
       .catch(() => null);
-  }, [order?.id]);
+  }, [isOpen, order?.id]);
 
-  const activeOrder = detailedOrder || order;
+  const activeOrder = detailedOrder || order || {};
 
   const [copiedId, setCopiedId] = useState(false);
   const [selectedStatus, setSelectedStatus] = useState<string>(activeOrder.status || "PENDING");
+  useEffect(() => {
+    if (isOpen && activeOrder.status) setSelectedStatus(activeOrder.status);
+  }, [isOpen, order?.id, activeOrder.status]);
   const [carrier, setCarrier] = useState<string>(
     activeOrder.fulfillments?.[0]?.shipments?.[0]?.carrier || "DHL_EXPRESS"
   );
@@ -78,6 +88,14 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   const [adminNote, setAdminNote] = useState<string>("");
   const [isUpdating, setIsUpdating] = useState(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [customerLink, setCustomerLink] = useState("");
+  const [customerLinkError, setCustomerLinkError] = useState("");
+  const [customerLinkBusy, setCustomerLinkBusy] = useState(false);
+  useEffect(() => {
+    setCustomerLink("");
+    setCustomerLinkError("");
+  }, [order?.id, isOpen]);
 
   // Refund Management State
   const [showRefundSection, setShowRefundSection] = useState(false);
@@ -163,20 +181,67 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   };
 
   const getAuthHeaders = (): Record<string, string> => {
-    const token = localStorage.getItem("muschio_admin_auth")
-      ? JSON.parse(localStorage.getItem("muschio_admin_auth") || "{}")?.token
-      : undefined;
+    const token = getStoredAdminToken();
     return {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
   };
 
+  const [revokingAccess, setRevokingAccess] = useState(false);
+
+  const handleGetCustomerLink = async () => {
+    if (!activeOrder?.id || customerLinkBusy) return;
+    setCustomerLinkBusy(true);
+    setCustomerLinkError("");
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${encodeURIComponent(activeOrder.id)}/customer-link`, {
+        headers: getAuthHeaders(),
+        cache: "no-store",
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.data?.token) {
+        throw new Error(json.error?.message || "Could not create the secure order link");
+      }
+      const origin = new URL(window.location.href);
+      if (origin.port === "5173") origin.port = "3000";
+      const url = new URL(`/en/order-confirmation/${encodeURIComponent(json.data.orderNumber)}`, origin.origin);
+      url.searchParams.set("access", json.data.token);
+      setCustomerLink(url.toString());
+    } catch (err: any) {
+      setCustomerLinkError(err?.message || "Could not create the secure order link");
+    } finally {
+      setCustomerLinkBusy(false);
+    }
+  };
+
+  const handleRevokeGuestAccess = async () => {
+    if (!activeOrder?.id || revokingAccess) return;
+    setRevokingAccess(true);
+    setCustomerLinkError("");
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${encodeURIComponent(activeOrder.id)}/revoke-access`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || "Could not revoke active guest order links");
+      }
+      setCustomerLink("");
+      setActionSuccess(`All prior guest links & recovery cookies revoked (access epoch v${json.data?.guestAccessEpoch ?? "?"}).`);
+      await refreshDetailedOrder();
+    } catch (err: any) {
+      setCustomerLinkError(err?.message || "Failed to revoke guest access");
+    } finally {
+      setRevokingAccess(false);
+    }
+  };
+
   const refreshDetailedOrder = async () => {
     if (!activeOrder?.id) return;
-    const token = localStorage.getItem("muschio_admin_auth")
-      ? JSON.parse(localStorage.getItem("muschio_admin_auth") || "{}")?.token
-      : undefined;
+    const token = getStoredAdminToken();
     const res = await fetch(`/api/v1/admin/orders/${activeOrder.id}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     }).catch(() => null);
@@ -349,12 +414,15 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
     e.preventDefault();
     setIsUpdating(true);
     setActionSuccess(null);
+    setStatusError(null);
     try {
-      await onUpdateStatus(order.id, selectedStatus, trackingNumber, carrier, adminNote);
+      const updatedOrder = await onUpdateStatus(order.id, selectedStatus, trackingNumber, carrier, adminNote);
+      setDetailedOrder(updatedOrder);
       setActionSuccess("Order workflow successfully updated.");
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err: any) {
-      console.error("Failed to update status:", err);
+      setStatusError(err instanceof Error ? err.message : "The order status could not be updated.");
+      setSelectedStatus(activeOrder.status || "PENDING");
     } finally {
       setIsUpdating(false);
     }
@@ -364,7 +432,9 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
     window.print();
   };
 
-  const currentStepIdx = ORDER_STEPS.findIndex((s) => s.key === order.status);
+  const currentStepIdx = ORDER_STEPS.findIndex((s) => s.key === activeOrder.status);
+
+  if (!isOpen || !order) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
@@ -413,6 +483,27 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => void handleGetCustomerLink()}
+              disabled={customerLinkBusy}
+              title="Create an expiring, audited support link for the customer order view"
+              className="p-2 text-xs border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-neutral-700 dark:text-neutral-300 rounded transition-colors flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <ExternalLink size={14} />
+              <span className="hidden sm:inline">Customer Link</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRevokeGuestAccess()}
+              disabled={revokingAccess}
+              data-testid="admin-revoke-access-btn"
+              title="Invalidate all prior emailed links and guest recovery cookies for this order"
+              className="p-2 text-xs border border-rose-200 dark:border-rose-900 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-700 dark:text-rose-300 rounded transition-colors flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <ShieldCheck size={14} />
+              <span className="hidden sm:inline">{revokingAccess ? "Revoking..." : "Revoke Access"}</span>
+            </button>
+            <button
+              type="button"
               onClick={handlePrint}
               title="Print Order Packing Slip / Invoice"
               className="p-2 text-xs border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-neutral-700 dark:text-neutral-300 rounded transition-colors flex items-center gap-1.5"
@@ -432,12 +523,29 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           </div>
         </div>
 
+        {(customerLink || customerLinkError) && (
+          <div className="px-5 sm:px-6 py-3 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 space-y-2">
+            {customerLinkError && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{customerLinkError}</p>}
+            {customerLink && (
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input aria-label="Secure customer order link" readOnly value={customerLink} onFocus={(event) => event.currentTarget.select()} className="min-w-0 flex-1 px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 text-neutral-900 dark:text-white" />
+                <a href={customerLink} target="_blank" rel="noopener noreferrer" className="px-3 py-2 text-xs bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-center">Open Customer View</a>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Modal Scrollable Body */}
         <div className="overflow-y-auto p-5 sm:p-6 space-y-6 flex-1 text-xs font-sans">
           {actionSuccess && (
             <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center gap-2 rounded-none">
               <Check size={14} />
               <span>{actionSuccess}</span>
+            </div>
+          )}
+          {statusError && (
+            <div role="alert" className="p-3 border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400">
+              {statusError}
             </div>
           )}
 
@@ -487,7 +595,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             </div>
           )}
 
-          {/* Linked 7-Day Guarantee Return Requests */}
+          {/* Linked Return Requests */}
           {Array.isArray(activeOrder.returnRequests) && activeOrder.returnRequests.length > 0 && (
             <div className="p-4 border border-amber-500/40 bg-amber-500/5 space-y-3">
               <div className="flex items-center justify-between">

@@ -77,6 +77,24 @@ describe("Shared Zod API Contracts & Trust Boundaries", () => {
       expect(payload.paymentMethod).toBe("TABBY");
     });
 
+    it("accepts the deterministic key sent by storefront checkout", () => {
+      const payload = CheckoutPayloadSchema.parse({
+        cartId: "22222222-2222-4222-8222-222222222222",
+        shippingAddress: {
+          fullName: "Test Customer",
+          phone: "+971501234567",
+          email: "test@example.com",
+          addressLine1: "123 Street",
+          city: "Dubai",
+          stateOrEmirate: "Dubai",
+          country: "AE",
+        },
+        paymentMethod: "CASH_ON_DELIVERY",
+        idempotencyKey: "chk-0123456789abcdef0123456789abcdef",
+      });
+      expect(payload.idempotencyKey).toBe("chk-0123456789abcdef0123456789abcdef");
+    });
+
     it("rejects invalid emails and empty item lists", () => {
       expect(() => {
         CheckoutPayloadSchema.parse({

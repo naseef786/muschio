@@ -1,14 +1,18 @@
 import { prisma } from "../prisma";
+import { applicationEnvironment } from "../config/runtime-env";
 import { ApiError } from "../middleware/error-handler";
 import {
   CollectionOverrideEntry,
   CollectionOverrideEntrySchema,
   DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_STOREFRONT_DESIGN_CONFIG,
+  DEFAULT_STOREFRONT_POLICY,
   PaymentSettingsConfig,
   PaymentSettingsConfigSchema,
   StorefrontDesignConfig,
   StorefrontDesignConfigSchema,
+  StorefrontPolicyConfig,
+  StorefrontPolicyConfigSchema,
   resolveCollectionTemplate,
 } from "@muschio/types";
 
@@ -492,12 +496,17 @@ export class SettingsService {
    * Authoritative payment settings persisted in PostgreSQL BusinessEvent ledger.
    * Controls admin-level enable/disable toggles, COD eligibility rules, ordering, and labels.
    */
+  private static paymentSettingsAggregateId() {
+    const environment = applicationEnvironment();
+    return environment === "production" ? "payment_settings" : `payment_settings:${environment}`;
+  }
+
   static async getPaymentSettings(): Promise<PaymentSettingsConfig> {
     try {
       const event = await prisma.businessEvent.findFirst({
         where: {
           aggregateType: "SYSTEM",
-          aggregateId: "payment_settings",
+          aggregateId: this.paymentSettingsAggregateId(),
           eventName: "PAYMENT_SETTINGS_UPDATED",
         },
         orderBy: { createdAt: "desc" },
@@ -599,7 +608,7 @@ export class SettingsService {
       data: {
         eventName: "PAYMENT_SETTINGS_UPDATED",
         aggregateType: "SYSTEM",
-        aggregateId: "payment_settings",
+        aggregateId: this.paymentSettingsAggregateId(),
         payload: {
           config: parsed.data,
           previousConfig: current,
@@ -639,7 +648,7 @@ export class SettingsService {
     const events = await prisma.businessEvent.findMany({
       where: {
         aggregateType: "SYSTEM",
-        aggregateId: "payment_settings",
+        aggregateId: this.paymentSettingsAggregateId(),
       },
       orderBy: { createdAt: "desc" },
       take: Math.min(50, Math.max(1, limit)),
@@ -657,6 +666,92 @@ export class SettingsService {
         config: payload.config || null,
       };
     });
+  }
+
+  private static policySettingsAggregateId(): string {
+    return "policy_settings";
+  }
+
+  static async getPolicySettings(): Promise<StorefrontPolicyConfig> {
+    try {
+      const event = await prisma.businessEvent.findFirst({
+        where: {
+          aggregateType: "SYSTEM",
+          aggregateId: this.policySettingsAggregateId(),
+          eventName: "POLICY_SETTINGS_UPDATED",
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      if (!event || !event.payload || typeof event.payload !== "object") {
+        return DEFAULT_STOREFRONT_POLICY;
+      }
+      const raw = (event.payload as any).config ?? event.payload;
+      const parsed = StorefrontPolicyConfigSchema.safeParse(raw);
+      return parsed.success ? parsed.data : DEFAULT_STOREFRONT_POLICY;
+    } catch {
+      return DEFAULT_STOREFRONT_POLICY;
+    }
+  }
+
+  static async updatePolicySettings(
+    input: Partial<StorefrontPolicyConfig>,
+    admin?: { id?: string; email?: string; reason?: string; expectedVersion?: number },
+  ): Promise<StorefrontPolicyConfig> {
+    const current = await this.getPolicySettings();
+    if (admin?.expectedVersion !== undefined && admin.expectedVersion !== current.version) {
+      throw new ApiError(
+        409,
+        "CONCURRENT_SETTINGS_CONFLICT",
+        "Policy settings were modified by another administrator. Reload and retry.",
+      );
+    }
+
+    const parsed = StorefrontPolicyConfigSchema.safeParse({
+      ...current,
+      ...input,
+      version: current.version + 1,
+      updatedAt: new Date().toISOString(),
+      updatedByEmail: admin?.email || current.updatedByEmail,
+    });
+    if (!parsed.success) {
+      throw new ApiError(400, "INVALID_POLICY_SETTINGS", parsed.error.issues[0]?.message || "Invalid policy settings");
+    }
+
+    const event = await prisma.businessEvent.create({
+      data: {
+        eventName: "POLICY_SETTINGS_UPDATED",
+        aggregateType: "SYSTEM",
+        aggregateId: this.policySettingsAggregateId(),
+        payload: {
+          config: parsed.data,
+          previousConfig: current,
+          version: parsed.data.version,
+          adminUserId: admin?.id || null,
+          adminEmail: admin?.email || null,
+          reason: admin?.reason || null,
+        } as any,
+      },
+    });
+
+    if (admin?.id) {
+      await prisma.auditLog
+        .create({
+          data: {
+            adminUserId: admin.id,
+            action: "UPDATE_POLICY_SETTINGS",
+            resourceType: "POLICY_SETTINGS",
+            resourceId: event.id,
+            diff: {
+              version: parsed.data.version,
+              reason: admin.reason || null,
+              updated: parsed.data,
+            } as any,
+          },
+        })
+        .catch(() => null);
+    }
+
+    return parsed.data;
   }
 }
 

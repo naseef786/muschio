@@ -6,11 +6,13 @@ import { useSearchParams } from "next/navigation";
 import { Link } from "../../../navigation";
 import { useCart } from "../../../context/cart-context";
 import { useAuth } from "../../../context/auth-context";
-import { muschioApi } from "../../../lib/api";
+import { muschioApi, saveOrderAccessToken } from "../../../lib/api";
+import { prepareCheckoutCart } from "../../../lib/checkout-cart";
 import { customerCopy } from "../../../lib/customer-copy";
 import { DeliveryPanel } from "../../../components/delivery-panel";
 import { PriceDisplay } from "@muschio/ui";
 import { StorefrontOrderSchema } from "@muschio/types";
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
   Sparkles,
   ShieldCheck,
@@ -164,6 +166,10 @@ export default function CheckoutPage(
   const [appliedPromo, setAppliedPromo] = useState<{ code: string; discount: number } | null>(null);
   const [promoError, setPromoError] = useState("");
   const [promoLoading, setPromoLoading] = useState(false);
+  const [promotionQuote, setPromotionQuote] = useState<{
+    key: string;
+    totalDiscount: number;
+  } | null>(null);
 
   const handleExpressCheckout = (method: "APPLE_PAY" | "GOOGLE_PAY") => {
     setPaymentMethod(method);
@@ -272,7 +278,14 @@ export default function CheckoutPage(
   // Loyalty & Promotion calculations
   const maxAvailableCredits = user?.loyaltyCreditsAed || 0;
   const activeLoyaltyDiscount = applyCredits && isLoggedIn ? Math.min(subtotal, maxAvailableCredits) : 0;
-  const promoDiscount = appliedPromo?.discount || 0;
+  const promotionQuoteKey = JSON.stringify({
+    items: items.map((item) => [item.variantId, item.quantity, item.price]),
+    subtotal,
+    loyaltyDiscount: activeLoyaltyDiscount,
+    couponCode: appliedPromo?.code || null,
+  });
+  const currentPromotionQuote = promotionQuote?.key === promotionQuoteKey ? promotionQuote : null;
+  const promoDiscount = currentPromotionQuote?.totalDiscount ?? appliedPromo?.discount ?? 0;
   const totalDiscount = Math.min(subtotal, activeLoyaltyDiscount + promoDiscount);
   const netSubtotal = Math.max(0, subtotal - totalDiscount);
   const codServiceCharge =
@@ -282,6 +295,28 @@ export default function CheckoutPage(
       ? Number(paymentAvailability.codRules.serviceChargeAed)
       : 0;
   const estimatedTotal = Math.max(0, subtotal + shipping + codServiceCharge - totalDiscount);
+
+  useEffect(() => {
+    if (!items.length) return;
+    let active = true;
+    muschioApi.quotePromotions({
+      items: items.map((item) => ({
+        productId: item.id,
+        variantId: item.variantId,
+        quantity: item.quantity,
+        price: item.price,
+      })),
+      subtotal: Math.max(0, subtotal - activeLoyaltyDiscount),
+      couponCode: appliedPromo?.code,
+    }).then((quote) => {
+      if (active && quote) {
+        setPromotionQuote({ key: promotionQuoteKey, totalDiscount: quote.totalDiscount });
+      }
+    }).catch(() => {
+      if (active) setPromotionQuote(null);
+    });
+    return () => { active = false; };
+  }, [items, subtotal, activeLoyaltyDiscount, appliedPromo?.code, promotionQuoteKey]);
 
   useEffect(() => {
     let active = true;
@@ -347,6 +382,10 @@ export default function CheckoutPage(
     event.preventDefault();
     if (loading || !items.length) return;
     setError("");
+    if (!currentPromotionQuote) {
+      setError(c("Your order total is still updating. Please wait a moment and try again.", "لا يزال إجمالي طلبك قيد التحديث. يرجى الانتظار قليلاً والمحاولة مرة أخرى."));
+      return;
+    }
 
     // Strict Field Validation
     const cleanName = (form.fullName || "").trim();
@@ -440,8 +479,30 @@ export default function CheckoutPage(
       const signature = JSON.stringify(
         items.map((item) => ({ id: item.variantId, quantity: item.quantity })),
       );
-      const digest = await crypto.subtle.digest(
-        "SHA-256",
+      let attemptId = "";
+      try {
+        const storedAttempt = sessionStorage.getItem("muschio_checkout_attempt");
+        if (storedAttempt) {
+          const parsedAttempt = JSON.parse(storedAttempt);
+          if (parsedAttempt?.signature === signature && typeof parsedAttempt.id === "string") {
+            attemptId = parsedAttempt.id;
+          }
+        }
+        if (!attemptId) {
+          attemptId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          sessionStorage.setItem(
+            "muschio_checkout_attempt",
+            JSON.stringify({ signature, id: attemptId }),
+          );
+        }
+      } catch {
+        attemptId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+      const sessionScope =
+        user?.id ||
+        (typeof window !== "undefined" ? localStorage.getItem("muschio_session_token") : null) ||
+        "guest";
+      const digest = sha256(
         new TextEncoder().encode(
           JSON.stringify({
             signature,
@@ -450,16 +511,18 @@ export default function CheckoutPage(
             paymentMethod,
             couponCode: appliedPromo?.code || null,
             loyaltyCredits: requestedLoyaltyCredits,
-            customerId: user?.id || "guest",
+            customerId: sessionScope,
+            attemptId,
           }),
         ),
       );
-      const fingerprint = Array.from(new Uint8Array(digest))
+      const fingerprint = Array.from(digest)
         .map((byte) => byte.toString(16).padStart(2, "0"))
         .join("");
       const idempotencyKey = `chk-${fingerprint.slice(0, 32)}`;
       const saved = localStorage.getItem("muschio_pending_order");
       let order = null;
+      let trackingToken: string | undefined;
 
       if (saved) {
         try {
@@ -467,8 +530,10 @@ export default function CheckoutPage(
           if (
             pending.fingerprint === fingerprint &&
             typeof pending.orderNumber === "string"
-          )
-            order = await muschioApi.getOrder(pending.orderNumber);
+          ) {
+            trackingToken = typeof pending.trackingToken === "string" ? pending.trackingToken : undefined;
+            order = await muschioApi.getOrder(pending.orderNumber, { token: trackingToken });
+          }
           if (order && !["PENDING", "PAYMENT_PENDING"].includes(order.status))
             throw new Error("Existing order cannot accept payment");
         } catch {
@@ -477,46 +542,17 @@ export default function CheckoutPage(
       }
 
       if (!order) {
-        let serverCart = await muschioApi.getCart();
-        const isCartInSync =
-          serverCart &&
-          serverCart.items &&
-          serverCart.items.length === items.length &&
-          items.every((i) =>
-            serverCart!.items.some(
-              (si: any) =>
-                (si.variantId === i.variantId || si.variant?.id === i.variantId) &&
-                si.quantity === i.quantity,
-            ),
-          );
+        const prepareServerCart = () => prepareCheckoutCart(
+          items,
+          muschioApi,
+          c(
+            "Your bag could not be synchronized for checkout. Please refresh and try again.",
+            "تعذر مزامنة حقيبة التسوق لإتمام الطلب. يرجى تحديث الصفحة والمحاولة مرة أخرى.",
+          ),
+        );
 
-        if (!isCartInSync) {
-          if (serverCart && serverCart.items?.length) {
-            for (const item of serverCart.items) {
-              await muschioApi.updateCartItem(item.id, 0).catch(() => null);
-            }
-          }
-          for (const item of items) {
-            const addedCart = await muschioApi.addToCart({
-              variantId: item.variantId,
-              quantity: item.quantity,
-            });
-            if (addedCart) serverCart = addedCart;
-          }
-        }
-
-        if (!serverCart?.id) {
-          setError(
-            c(
-              "Unable to initialize your checkout bag. Please refresh the page and try again.",
-              "تعذر تجهيز حقيبة التسوق لإتمام الطلب. يرجى تحديث الصفحة والمحاولة مرة أخرى.",
-            ),
-          );
-          return;
-        }
-
-        const result = await muschioApi.submitCheckout({
-          cartId: serverCart.id,
+        const checkoutPayload = {
+          cartId: await prepareServerCart(),
           shippingAddress: {
             ...form,
             fullName: cleanName,
@@ -527,13 +563,26 @@ export default function CheckoutPage(
           },
           deliveryServiceId: delivery.id,
           paymentMethod: paymentMethod,
-          currency: "AED",
+          currency: "AED" as const,
           customerId: user?.id,
           saveAddressToProfile: saveToProfile && isEnteringNewAddress,
           loyaltyCreditsRedeemed: requestedLoyaltyCredits,
           couponCode: appliedPromo?.code || undefined,
           idempotencyKey,
-        });
+        };
+
+        let result;
+        try {
+          result = await muschioApi.submitCheckout(checkoutPayload);
+        } catch (checkoutError: any) {
+          if (checkoutError?.code !== "EMPTY_CART") throw checkoutError;
+          // A cart sync or session change can invalidate the cart between the
+          // final read and checkout. Rebuild it once under the current session.
+          result = await muschioApi.submitCheckout({
+            ...checkoutPayload,
+            cartId: await prepareServerCart(),
+          });
+        }
 
         if (!result) {
           setError(
@@ -557,6 +606,10 @@ export default function CheckoutPage(
           return;
         }
         order = parsed.data;
+        trackingToken = order.trackingToken;
+        if (order.orderAccessToken) {
+          saveOrderAccessToken(order.orderNumber, order.orderAccessToken);
+        }
 
         localStorage.setItem(
           "muschio_pending_order",
@@ -565,8 +618,13 @@ export default function CheckoutPage(
             contactEmail: cleanEmail,
             fingerprint,
             signature,
+            trackingToken,
           }),
         );
+      }
+
+      if (order.orderAccessToken) {
+        saveOrderAccessToken(order.orderNumber, order.orderAccessToken);
       }
 
       const origin = window.location.origin;
@@ -613,6 +671,9 @@ export default function CheckoutPage(
       if (paymentMethod === "CASH_ON_DELIVERY") {
         clearCart();
         localStorage.removeItem("muschio_pending_order");
+        try {
+          sessionStorage.removeItem("muschio_checkout_attempt");
+        } catch { }
         window.location.assign(confirmationUrl);
         return;
       }
@@ -625,7 +686,7 @@ export default function CheckoutPage(
           currency: "AED",
           method: paymentMethod,
           returnUrl: `${origin}/${locale}/order-confirmation/${encodeURIComponent(order.orderNumber)}?session_id={CHECKOUT_SESSION_ID}`,
-          cancelUrl: `${origin}/${locale}/checkout?cancelled=true`,
+          cancelUrl: `${origin}/${locale}/checkout?cancelled=true&order=${encodeURIComponent(order.orderNumber)}`,
           customerEmail: cleanEmail,
           customerPhone: cleanPhone,
         });
@@ -1548,10 +1609,10 @@ export default function CheckoutPage(
               </div>
             )}
 
-            {appliedPromo && (
+            {promoDiscount > 0 && (
               <div className="flex justify-between items-center text-emerald-600 dark:text-emerald-400 font-medium">
-                <span>{c(`Voucher (${appliedPromo.code})`, `قسيمة خصم (${appliedPromo.code})`)}</span>
-                <span className="font-mono">-AED {appliedPromo.discount}</span>
+                <span>{appliedPromo ? c(`Promotions (${appliedPromo.code})`, `العروض (${appliedPromo.code})`) : c("Promotion", "عرض ترويجي")}</span>
+                <span className="font-mono">-AED {promoDiscount}</span>
               </div>
             )}
           </div>

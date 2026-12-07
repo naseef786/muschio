@@ -11,6 +11,7 @@
  */
 
 import nodemailer, { Transporter } from "nodemailer";
+import { applicationEnvironment } from "../config/runtime-env";
 
 export interface SendEmailParams {
   to: string | string[];
@@ -33,6 +34,21 @@ export interface EmailServiceStatus {
 export class EmailService {
   private static cachedTransporter: Transporter | null = null;
   private static cachedTransporterConfig: string | null = null;
+
+  public static deliveryMode(): "disabled" | "allowlist" | "live" {
+    if (applicationEnvironment() === "production") return "live";
+    return process.env.EMAIL_DELIVERY_MODE === "allowlist" ? "allowlist" : "disabled";
+  }
+
+  public static recipientAllowed(address: string): boolean {
+    if (this.deliveryMode() === "live") return true;
+    if (this.deliveryMode() === "disabled") return false;
+    const allowed = (process.env.EMAIL_TEST_RECIPIENTS || "")
+      .split(",")
+      .map((recipient) => recipient.trim().toLowerCase())
+      .filter(Boolean);
+    return allowed.includes(address.trim().toLowerCase());
+  }
 
   /**
    * Comprehensive HTML entity escape to prevent HTML injection / XSS in webmail clients
@@ -174,6 +190,17 @@ export class EmailService {
       ...(headers || {}),
     };
 
+    if (!toAddresses.length || toAddresses.some((address) => !this.recipientAllowed(address))) {
+      console.log("[Muschio Email Service] Delivery simulated by local recipient policy.");
+      return {
+        success: true,
+        simulated: true,
+        provider: "none",
+        message: "Local email delivery is disabled or the recipient is not allowlisted.",
+        id: `sim-${Date.now()}`,
+      };
+    }
+
     // 1. SendGrid API (Native REST fetch, non-blocking)
     const sendGridKey = this.getSendGridKey();
     if (sendGridKey) {
@@ -282,7 +309,13 @@ export class EmailService {
         });
     const currency = this.escapeHtml(order.currency || "AED");
     const orderNumber = this.escapeHtml(order.orderNumber || "MSC-ORDER");
-    const trackUrl = `https://www.muschio.ae/en/track?ref=${encodeURIComponent(order.orderNumber || "")}`;
+    const baseStoreUrl = (
+      process.env.NEXT_PUBLIC_STOREFRONT_URL ||
+      process.env.STOREFRONT_URL ||
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      "https://www.muschio.ae"
+    ).replace(/\/+$/, "");
+    const trackUrl = `${baseStoreUrl}/en/track?order=${encodeURIComponent(order.orderNumber || "")}`;
     const whatsappUrl = `https://wa.me/971543731674?text=${encodeURIComponent(
       `Hello Muschio Concierge, I have an enquiry regarding my order ${order.orderNumber || ""}`
     )}`;

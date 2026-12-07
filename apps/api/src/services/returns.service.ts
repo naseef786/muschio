@@ -109,6 +109,7 @@ export class ReturnsService {
     orderId: string;
     customerId?: string | null;
     guestSessionId?: string | null;
+    ownershipVerifiedByGrant?: boolean;
     ownershipVerifiedByAdmin?: boolean;
     reason: string;
     requestedAction?: ReturnAction;
@@ -127,8 +128,11 @@ export class ReturnsService {
       throw new ApiError(400, "NO_ITEMS_SELECTED", "Select at least one item to return.");
     }
 
+    const { SettingsService } = await import("./settings.service.js");
+    const policy = await SettingsService.getPolicySettings().catch(() => null);
+    const maxEvidence = policy?.maxReturnEvidenceImages ?? 6;
     const sanitizedEvidence = Array.isArray(data.evidenceImages)
-      ? data.evidenceImages.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u)).slice(0, 6)
+      ? data.evidenceImages.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u)).slice(0, maxEvidence)
       : [];
 
     const returnReq = await prisma.$transaction(async (tx) => {
@@ -140,6 +144,7 @@ export class ReturnsService {
           items: true,
           shippingAddress: true,
           customer: true,
+          fulfillments: { include: { shipments: true } },
           returnRequests: {
             where: { status: { not: "REJECTED" } },
             include: { items: true },
@@ -158,9 +163,15 @@ export class ReturnsService {
             select: { id: true },
           })
         : null;
-      const isGuestOwner = Boolean(!order.customerId && guestReservation);
+      const isGuestOwner = Boolean(
+        !order.customerId && (guestReservation || data.ownershipVerifiedByGrant),
+      );
       if (!data.ownershipVerifiedByAdmin && !isSignedInOwner && !isGuestOwner) {
         throw new ApiError(403, "FORBIDDEN", "Order ownership verification is required to request a return.");
+      }
+
+      if (!data.ownershipVerifiedByAdmin && !isSignedInOwner && policy && !policy.allowGuestReturnsAfterDelivery) {
+        throw new ApiError(403, "GUEST_RETURNS_DISABLED", "Guest online returns are currently disabled by store policy.");
       }
 
       if (order.status !== "DELIVERED") {
@@ -169,6 +180,22 @@ export class ReturnsService {
           "ORDER_NOT_ELIGIBLE_FOR_RETURN",
           `Returns can only be requested after delivery (current order status: ${order.status}).`,
         );
+      }
+
+      const returnWindowDays = policy?.returnWindowDays ?? 7;
+      if (!data.ownershipVerifiedByAdmin && returnWindowDays > 0) {
+        const deliveredAt =
+          order.fulfillments?.[0]?.shipments?.[0]?.deliveredAt ||
+          order.updatedAt ||
+          order.createdAt;
+        const windowMs = returnWindowDays * 24 * 60 * 60 * 1000;
+        if (Date.now() - new Date(deliveredAt).getTime() > windowMs) {
+          throw new ApiError(
+            409,
+            "RETURN_WINDOW_EXPIRED",
+            `Return window of ${returnWindowDays} days after delivery has elapsed.`,
+          );
+        }
       }
 
       // Count previously requested quantities per orderItemId (across all active/completed returns)

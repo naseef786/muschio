@@ -26,6 +26,7 @@ function transaction() {
       findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn(),
     },
+    stockLedger: { findFirst: vi.fn().mockResolvedValue(null) },
   };
 }
 beforeEach(() => vi.clearAllMocks());
@@ -94,6 +95,24 @@ describe("inventory transaction boundaries", () => {
         sealedQuantity: { decrement: 1 },
         reservedQuantity: { decrement: 1 },
       },
+    });
+  });
+  it("does not deduct stock again after the order already has a fulfillment ledger entry", async () => {
+    const tx = transaction();
+    tx.stockLedger.findFirst.mockResolvedValue({ id: "committed" });
+
+    await expect(InventoryService.commitOrderInventory("order", tx as any)).resolves.toMatchObject({
+      committedReservations: 0,
+      alreadyCommitted: true,
+    });
+    expect(tx.inventory.update).not.toHaveBeenCalled();
+    expect(tx.stockLedger.findFirst).toHaveBeenCalledWith({
+      where: {
+        referenceId: "order",
+        referenceType: "ORDER_FULFILLMENT",
+        movementType: "FULFILLMENT_DISPATCH",
+      },
+      select: { id: true },
     });
   });
 });

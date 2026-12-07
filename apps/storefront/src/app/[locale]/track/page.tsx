@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, use, useRef } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
+import { StorefrontPolicyConfig } from "@muschio/types";
 import { muschioApi } from "../../../lib/api";
 import { customerCopy } from "../../../lib/customer-copy";
 import { useSupportChat } from "../../../context/support-context";
@@ -25,9 +26,12 @@ import {
   HelpCircle,
   Activity,
   Printer,
+  Download,
   RotateCcw,
   X,
   CheckCircle2,
+  Mail,
+  KeyRound,
 } from "lucide-react";
 
 export default function OrderTrackingPage(
@@ -47,11 +51,24 @@ export default function OrderTrackingPage(
 
   const searchParams = useSearchParams();
   const initialRef = searchParams.get("ref") || searchParams.get("order") || "";
-  const initialToken = searchParams.get("token") || "";
+  const initialToken =
+    searchParams.get("recovery") ||
+    searchParams.get("access") ||
+    searchParams.get("token") ||
+    "";
   const [orderQuery, setOrderQuery] = useState(initialRef);
-  const [loading, setLoading] = useState(false);
+  const [policy, setPolicy] = useState<StorefrontPolicyConfig | null>(null);
+  const [loading, setLoading] = useState(Boolean(initialToken || initialRef));
   const [orderData, setOrderData] = useState<any | null>(null);
   const [searchError, setSearchError] = useState("");
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [verificationReason, setVerificationReason] = useState<string | null>(null);
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [recoveryOtp, setRecoveryOtp] = useState("");
+  const [recoveryStep, setRecoveryStep] = useState<"EMAIL" | "OTP">("EMAIL");
+  const [recoverySubmitting, setRecoverySubmitting] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState("");
+  const [recoveryError, setRecoveryError] = useState("");
   const [copiedRef, setCopiedRef] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
   const [secondsAgo, setSecondsAgo] = useState(0);
@@ -60,6 +77,12 @@ export default function OrderTrackingPage(
   const [recentOrderRef, setRecentOrderRef] = useState<string | null>(null);
   const inFlightLookupRef = useRef<boolean>(false);
   const lookupTokenRef = useRef<string | undefined>(initialToken || undefined);
+
+  useEffect(() => {
+    void muschioApi.getPolicies().then((p) => {
+      if (p) setPolicy(p);
+    });
+  }, []);
 
   // Return request modal state
   const [showReturnModal, setShowReturnModal] = useState(false);
@@ -86,23 +109,12 @@ export default function OrderTrackingPage(
     setCancelError("");
     setCancelResultMsg("");
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      const jwt = localStorage.getItem("muschio_session_token");
-      if (jwt) headers["Authorization"] = `Bearer ${jwt}`;
-      const res = await fetch("/api/v1/orders/cancel", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          orderNumber: orderData.orderNumber,
-          reason: cancelReason.trim() || "Customer cancellation request",
-          token: lookupTokenRef.current,
-        }),
+      const data = await muschioApi.cancelOrder({
+        orderNumber: orderData.orderNumber,
+        reason: cancelReason.trim() || "Customer cancellation request",
+        token: lookupTokenRef.current,
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error?.message || "Unable to cancel order");
-      }
-      const mode = json.data?.mode;
+      const mode = data?.mode;
       setCancelResultMsg(
         mode === "REQUESTED" || mode === "ALREADY_REQUESTED"
           ? c("Cancellation request submitted and awaiting staff review.", "تم إرسال طلب الإلغاء وهو قيد مراجعة فريق المتجر.")
@@ -138,34 +150,25 @@ export default function OrderTrackingPage(
         .map((s) => s.trim())
         .filter((s) => /^https?:\/\//i.test(s));
 
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      const jwt = localStorage.getItem("muschio_session_token");
-      if (jwt) headers["Authorization"] = `Bearer ${jwt}`;
-      const res = await fetch("/api/v1/returns", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          orderId: orderData.id,
-          token: lookupTokenRef.current,
-          reason: returnReason,
-          requestedAction: returnAction,
-          items: itemsPayload,
-          evidenceImages,
-          notes: returnNotes.trim() || undefined,
-        }),
+      const data = await muschioApi.requestOrderReturn({
+        orderId: orderData.id,
+        orderNumber: orderData.orderNumber,
+        token: lookupTokenRef.current,
+        reason: returnReason,
+        requestedAction: returnAction,
+        items: itemsPayload,
+        evidenceImages,
+        notes: returnNotes.trim() || undefined,
       });
 
-      const json = await res.json();
-      if (json.success && json.data) {
-        setReturnSuccessData(json.data);
+      if (data) {
+        setReturnSuccessData(data);
         setReturnQuantities({});
         setReturnEvidenceInput("");
         setReturnNotes("");
         if (orderData?.orderNumber) {
           void performLookup(orderData.orderNumber, true);
         }
-      } else {
-        throw new Error(json.error?.message || "Failed to register return request");
       }
     } catch (err: any) {
       setReturnError(
@@ -208,16 +211,18 @@ export default function OrderTrackingPage(
       if (!isSilent) {
         setLoading(true);
         setSearchError("");
+        setVerificationReason(null);
       } else {
         setIsSyncing(true);
       }
 
       try {
-        const result = await muschioApi.getOrderTracking(cleanRef, {
+        const result = await muschioApi.fetchOrderStrict(cleanRef, {
           token: lookupTokenRef.current,
         });
 
         if (result && result.orderNumber) {
+          setNeedsVerification(false);
           setOrderData((prev: any) => {
             if (prev) {
               const prevRets = (prev.returnRequests || []).map((r: any) => `${r.returnNumber}:${r.status}`).join(",");
@@ -227,16 +232,16 @@ export default function OrderTrackingPage(
               if (prev.status !== result.status) {
                 setStatusToast(
                   c(
-                    `Real-Time Update: Order status updated to "${result.status}"!`,
-                    `تحديث فوري: تم تحديث حالة الطلب إلى "${result.status}"!`,
+                    `Live Update: Order status updated to "${result.status}".`,
+                    `تحديث مباشر: تم تحديث حالة الطلب إلى "${result.status}".`,
                   ),
                 );
                 setTimeout(() => setStatusToast(null), 6000);
               } else if (prevRets !== nextRets || nextRefund !== prevRefund || (result.events?.length || 0) > (prev.events?.length || 0)) {
                 setStatusToast(
                   c(
-                    "Real-Time Update: New order, return, or refund milestone recorded.",
-                    "تحديث فوري: تم تسجيل تحديث جديد على الطلب أو الاسترجاع أو الاسترداد.",
+                    "Live Update: New order, return, or refund update recorded.",
+                    "تحديث مباشر: تم تسجيل تحديث جديد على الطلب أو الاسترجاع أو الاسترداد.",
                   ),
                 );
                 setTimeout(() => setStatusToast(null), 6000);
@@ -248,24 +253,30 @@ export default function OrderTrackingPage(
           try {
             localStorage.setItem("muschio_last_order", result.orderNumber);
           } catch {}
-        } else if (!isSilent) {
-          setOrderData(null);
-          setSearchError(
-            c(
-              "No order found matching this reference. Please check your order reference number and try again.",
-              "لم يتم العثور على طلب بهذا الرقم المرجعي. يرجى التحقق من الرقم والمحاولة مرة أخرى.",
-            ),
-          );
         }
-      } catch {
+      } catch (err: any) {
         if (!isSilent) {
+          const code = err?.code || "ORDER_NOT_FOUND";
           setOrderData(null);
-          setSearchError(
-            c(
-              "Could not look up order status at this moment. Please verify your reference or contact our VIP Concierge.",
-              "تعذر الاستعلام عن حالة الطلب حالياً. يرجى التحقق من الرقم أو التواصل مع كونسيرج مسكيو.",
-            ),
-          );
+          setNeedsVerification(true);
+          setVerificationReason(code);
+          if (code === "ORDER_LINK_EXPIRED" || code === "ORDER_LINK_REVOKED") {
+            setSearchError(
+              err?.message ||
+                c(
+                  "This access link has expired or is no longer active. Verify your order number and checkout email below to continue.",
+                  "انتهت صلاحية رابط الوصول أو لم يعد نشطاً. تحقق من رقم الطلب والبريد الإلكتروني أدناه للمتابعة.",
+                ),
+            );
+          } else if (code !== "SESSION_REQUIRED" && code !== "ORDER_NOT_FOUND") {
+            setSearchError(
+              err?.message ||
+                c(
+                  "Please verify your checkout email below to view this order.",
+                  "يرجى التحقق من بريدك الإلكتروني المستخدم في الطلب لعرض التفاصيل.",
+                ),
+            );
+          }
         }
       } finally {
         inFlightLookupRef.current = false;
@@ -276,15 +287,119 @@ export default function OrderTrackingPage(
     [c],
   );
 
-  // Initial lookup on mount or param change
+  // Initial lookup or secure token exchange on mount
   useEffect(() => {
     if (initialToken) {
-      lookupTokenRef.current = initialToken;
+      let cancelled = false;
+      setLoading(true);
+      muschioApi
+        .exchangeOrderAccessToken({
+          token: initialToken,
+          orderNumber: initialRef || undefined,
+        })
+        .then((res) => {
+          if (cancelled) return;
+          if (res?.order) {
+            setOrderData(res.order);
+            setOrderQuery(res.order.orderNumber);
+            setNeedsVerification(false);
+            setSearchError("");
+            lookupTokenRef.current = undefined;
+          }
+        })
+        .catch((err: any) => {
+          if (cancelled) return;
+          const code = err?.code || "INVALID_ACCESS_LINK";
+          setNeedsVerification(true);
+          setVerificationReason(code);
+          setSearchError(
+            err?.message ||
+              c(
+                "This verification link is expired or already used. Verify with your order number and checkout email below.",
+                "انتهت صلاحية هذا الرابط أو تم استخدامه بالفعل. تحقق برقم الطلب والبريد الإلكتروني أدناه.",
+              ),
+          );
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setLoading(false);
+            if (typeof window !== "undefined") {
+              const clean = new URL(window.location.href);
+              clean.searchParams.delete("token");
+              clean.searchParams.delete("access");
+              clean.searchParams.delete("recovery");
+              if (initialRef && !clean.searchParams.get("order") && !clean.searchParams.get("ref")) {
+                clean.searchParams.set("order", initialRef);
+              }
+              window.history.replaceState(null, "", `${clean.pathname}${clean.search}`);
+            }
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
     }
+
     if (initialRef) {
       void performLookup(initialRef);
     }
-  }, [initialRef, initialToken, performLookup]);
+    return undefined;
+  }, [c, initialRef, initialToken, performLookup]);
+
+  const handleRequestRecoveryCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderQuery.trim() || !recoveryEmail.trim() || recoverySubmitting) return;
+    setRecoverySubmitting(true);
+    setRecoveryError("");
+    setRecoveryNotice("");
+    try {
+      const res = await muschioApi.requestOrderRecovery({
+        orderNumber: orderQuery.trim(),
+        email: recoveryEmail.trim(),
+        locale,
+      });
+      setRecoveryStep("OTP");
+      setRecoveryNotice(
+        c(
+          `If an order matches those details, a 6-digit verification code and sign-in link have been sent (valid ${res.expiresInMinutes} min).`,
+          `إذا كانت البيانات مطابقة، فقد أرسلنا رمز تحقق من 6 أرقام ورابط دخول إلى بريدك (صالح لمدة ${res.expiresInMinutes} دقيقة).`,
+        ),
+      );
+    } catch (err: any) {
+      setRecoveryError(err?.message || c("Unable to send verification code.", "تعذر إرسال رمز التحقق."));
+    } finally {
+      setRecoverySubmitting(false);
+    }
+  };
+
+  const handleVerifyRecoveryCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderQuery.trim() || !recoveryEmail.trim() || !recoveryOtp.trim() || recoverySubmitting) return;
+    setRecoverySubmitting(true);
+    setRecoveryError("");
+    try {
+      const res = await muschioApi.verifyOrderRecovery({
+        orderNumber: orderQuery.trim(),
+        email: recoveryEmail.trim(),
+        otp: recoveryOtp.trim(),
+      });
+      if (res?.order) {
+        setOrderData(res.order);
+        setOrderQuery(res.order.orderNumber);
+      } else {
+        await performLookup(orderQuery.trim(), false);
+      }
+      setNeedsVerification(false);
+      setSearchError("");
+      setRecoveryOtp("");
+      setRecoveryStep("EMAIL");
+      setRecoveryNotice("");
+    } catch (err: any) {
+      setRecoveryError(err?.message || c("Verification code is invalid or expired.", "رمز التحقق غير صحيح أو منتهي الصلاحية."));
+    } finally {
+      setRecoverySubmitting(false);
+    }
+  };
 
   // Real-Time Visibility-Aware Background Synchronization (<= 4s target + focus/online recovery)
   useEffect(() => {
@@ -339,6 +454,7 @@ export default function OrderTrackingPage(
 
   // Timeline Step calculation
   const status = orderData?.status || "PENDING";
+  const isClosedOrder = status === "CANCELLED" || status === "REFUNDED";
   const currentStep =
     status === "DELIVERED"
       ? 4
@@ -499,6 +615,127 @@ export default function OrderTrackingPage(
           <div className="p-4 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs rounded-sm flex items-center gap-2.5">
             <AlertCircle size={16} className="shrink-0" />
             <span>{searchError}</span>
+          </div>
+        )}
+
+        {/* Independent Guest Email Verification Recovery Box */}
+        {(needsVerification || (!orderData && !loading)) && (
+          <div
+            data-testid="guest-recovery-panel"
+            className="p-5 bg-[#FAFAFA] dark:bg-neutral-900/70 border border-neutral-200 dark:border-neutral-800 rounded-sm space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-8 h-8 rounded-full bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 flex items-center justify-center shrink-0">
+                <KeyRound size={15} />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-serif text-lg text-neutral-900 dark:text-white font-normal">
+                  {verificationReason === "ORDER_LINK_EXPIRED" || verificationReason === "ORDER_LINK_REVOKED"
+                    ? c("Verify Email to Renew Access", "تحقق من بريدك لتجديد الوصول")
+                    : c("Verify With Your Checkout Email", "تحقق ببريدك الإلكتروني للوصول إلى الطلب")}
+                </h2>
+                <p className="text-xs text-neutral-500 leading-relaxed">
+                  {c(
+                    "Accessing an order from a new device or without your checkout session? Enter your order number and checkout email to receive a 6-digit verification code and sign-in link.",
+                    "هل تفتح الطلب من جهاز آخر؟ أدخل رقم الطلب والبريد الإلكتروني المستخدم عند الشراء لاستلام رمز تحقق من 6 أرقام ورابط دخول آمن.",
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {recoveryStep === "EMAIL" ? (
+              <form onSubmit={handleRequestRecoveryCode} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-300 mb-1">
+                    {c("Order Number", "رقم الطلب")}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={orderQuery}
+                    onChange={(e) => setOrderQuery(e.target.value)}
+                    placeholder="MSC-2026-..."
+                    data-testid="recovery-order-input"
+                    className="w-full p-2.5 bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 text-xs font-mono uppercase rounded-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-300 mb-1">
+                    {c("Checkout Email", "البريد الإلكتروني للطلب")}
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={recoveryEmail}
+                    onChange={(e) => setRecoveryEmail(e.target.value)}
+                    placeholder="name@example.com"
+                    data-testid="recovery-email-input"
+                    className="w-full p-2.5 bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 text-xs rounded-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={recoverySubmitting || !orderQuery.trim() || !recoveryEmail.trim()}
+                  data-testid="recovery-send-otp-btn"
+                  className="py-2.5 px-4 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs uppercase tracking-wider font-medium rounded-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <Mail size={13} />
+                  <span>
+                    {recoverySubmitting
+                      ? c("Sending…", "جاري الإرسال…")
+                      : c("Send Verification Code", "إرسال رمز التحقق")}
+                  </span>
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifyRecoveryCode} className="space-y-3">
+                {recoveryNotice && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-3 rounded-sm">
+                    {recoveryNotice}
+                  </p>
+                )}
+                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+                  <div className="flex-1">
+                    <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-300 mb-1">
+                      {c("6-Digit Verification Code", "رمز التحقق المكون من 6 أرقام")}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={recoveryOtp}
+                      onChange={(e) => setRecoveryOtp(e.target.value)}
+                      placeholder="123456"
+                      data-testid="recovery-otp-input"
+                      className="w-full p-2.5 bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 text-sm font-mono tracking-widest rounded-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={recoverySubmitting || !recoveryOtp.trim()}
+                    data-testid="recovery-verify-otp-btn"
+                    className="py-2.5 px-5 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs uppercase tracking-wider font-medium rounded-sm disabled:opacity-50"
+                  >
+                    {recoverySubmitting ? c("Verifying…", "جاري التحقق…") : c("Verify & View Order", "تأكيد وعرض الطلب")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoveryStep("EMAIL");
+                      setRecoveryError("");
+                    }}
+                    className="py-2.5 px-3 border border-neutral-300 dark:border-neutral-700 text-xs rounded-sm"
+                  >
+                    {c("Change Email / Resend", "تغيير البريد / إعادة إرسال")}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {recoveryError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">{recoveryError}</p>
+            )}
           </div>
         )}
       </div>
@@ -758,7 +995,11 @@ export default function OrderTrackingPage(
                           : "bg-neutral-100 dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700"
                   }`}
                 >
-                  {status === "DELIVERED"
+                  {status === "REFUNDED"
+                    ? c("REFUNDED", "تم رد المبلغ")
+                    : status === "CANCELLED"
+                      ? c("CANCELLED", "تم إلغاء الطلب")
+                      : status === "DELIVERED"
                     ? c("DELIVERED", "تم التوصيل بنجاح")
                     : status === "SHIPPED"
                       ? c("DISPATCHED · IN TRANSIT", "تم الشحن · في الطريق إليك")
@@ -785,7 +1026,7 @@ export default function OrderTrackingPage(
             </div>
 
             {/* Level Shoes Style Connected Progress Stepper */}
-            <div className="py-4">
+            {!isClosedOrder && <div className="py-4">
               <div className="flex items-center justify-between mb-4">
                 <span className="text-xs uppercase font-sans tracking-[0.14em] font-medium text-neutral-400">
                   {c("FULFILLMENT MILESTONES", "مراحل الشحن والتنفيذ")}
@@ -849,10 +1090,10 @@ export default function OrderTrackingPage(
                   })}
                 </div>
               </div>
-            </div>
+            </div>}
 
             {/* Courier Dispatch, Schedule & Address (3 Cards) */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-neutral-100 dark:border-neutral-800">
+            {!isClosedOrder && <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-neutral-100 dark:border-neutral-800">
               {/* Carrier */}
               <div className="p-4 bg-[#FAFAFA] dark:bg-neutral-900/60 border border-neutral-100 dark:border-neutral-800 space-y-1 rounded-sm">
                 <div className="flex items-center gap-2 text-xs text-neutral-400">
@@ -901,7 +1142,7 @@ export default function OrderTrackingPage(
                         month: "short",
                         year: "numeric",
                       })
-                    : c("Next 24–48 Hours", "خلال ٢٤ إلى ٤٨ ساعة")}
+                    : c("Confirmed at dispatch", "يؤكد عند الشحن")}
                 </div>
                 <div className="text-[10px] text-neutral-400 pt-0.5">
                   {c("Express UAE dispatch", "شحن سريع داخل الإمارات")}
@@ -925,7 +1166,7 @@ export default function OrderTrackingPage(
                   {orderData.customerName || "Muschio Client"}
                 </div>
               </div>
-            </div>
+            </div>}
           </div>
 
           {/* 5. Acquired Creations Breakdown (Level Shoes Style Flacon Cards with Real Images) */}
@@ -1013,7 +1254,7 @@ export default function OrderTrackingPage(
 
                 <div className="flex items-baseline gap-2 font-sans">
                   <span className="text-xs uppercase text-neutral-400 tracking-wider">
-                    {c("Total Settled:", "المجموع الكلي:")}
+                    {c("Order Total:", "إجمالي الطلب:")}
                   </span>
                   <PriceDisplay price={orderData.totalAmount} locale={locale} size="lg" />
                 </div>
@@ -1165,7 +1406,8 @@ export default function OrderTrackingPage(
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {["PENDING", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "FULFILLING", "AUTHORIZED"].includes(status) && (
+                {(policy?.allowGuestCancellationBeforeDispatch !== false) &&
+                  ["PENDING", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "FULFILLING", "AUTHORIZED"].includes(status) && (
                   <button
                     type="button"
                     data-testid="track-cancel-toggle-btn"
@@ -1181,7 +1423,7 @@ export default function OrderTrackingPage(
                   </button>
                 )}
 
-                {status === "DELIVERED" && (
+                {(policy?.allowGuestReturnsAfterDelivery !== false) && status === "DELIVERED" && (
                   <button
                     type="button"
                     data-testid="track-request-return-btn"
@@ -1198,9 +1440,23 @@ export default function OrderTrackingPage(
                     className="py-2.5 px-4 border border-neutral-300 dark:border-neutral-700 hover:border-neutral-900 dark:hover:border-white text-neutral-800 dark:text-neutral-200 text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
                   >
                     <RotateCcw size={13} />
-                    <span>{c("Request Return (RMA)", "طلب استرجاع")}</span>
+                    <span>
+                      {c(
+                        `Request Return (${policy?.returnWindowDays ?? 14}-Day Window)`,
+                        `طلب استرجاع (${policy?.returnWindowDays ?? 14} يوماً)`,
+                      )}
+                    </span>
                   </button>
                 )}
+
+                <a
+                  href={muschioApi.getOrderReceiptUrl(orderData.orderNumber, { locale, download: true })}
+                  data-testid="track-download-receipt-link"
+                  className="py-2.5 px-4 border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:border-neutral-900 dark:hover:border-white text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
+                >
+                  <Download size={13} />
+                  <span>{c("Download Receipt", "تنزيل الإيصال")}</span>
+                </a>
 
                 <button
                   type="button"

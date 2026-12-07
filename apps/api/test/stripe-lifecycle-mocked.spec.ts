@@ -5,6 +5,7 @@ import { prisma, isDatabaseConfigured } from "../src/prisma";
 import { CheckoutService } from "../src/services/checkout.service";
 import { PaymentService } from "../src/services/payment.service";
 import { SettingsService } from "../src/services/settings.service";
+import { DeliveryService } from "../src/services/delivery.service";
 
 const TEST_SECRET_KEY = ["sk", "test", "fixturelifecycle01"].join("_");
 const TEST_WEBHOOK_SECRET = ["whsec", "fixturelifecycle01"].join("_");
@@ -162,10 +163,9 @@ describe.skipIf(!isDatabaseConfigured)(
       vi.stubEnv("PAYMENT_PROVIDER", "stripe");
       vi.stubEnv("STRIPE_SECRET_KEY", enabled ? TEST_SECRET_KEY : "");
       vi.stubEnv("STRIPE_WEBHOOK_SECRET", enabled ? TEST_WEBHOOK_SECRET : "");
-      vi.stubEnv("DELIVERY_ENABLED", "true");
-      vi.stubEnv(
-        "DELIVERY_RULES_JSON",
-        JSON.stringify([
+      vi.spyOn(DeliveryService, "getSettings").mockResolvedValue({
+        enabled: true,
+        rules: [
           {
             id: "uae-standard",
             country: "AE",
@@ -176,8 +176,8 @@ describe.skipIf(!isDatabaseConfigured)(
             minBusinessDays: 1,
             maxBusinessDays: 2,
           },
-        ]),
-      );
+        ],
+      });
     }
 
     it("blocks CREDIT_CARD checkout cleanly when Stripe is unconfigured without creating orders or holding stock", async () => {

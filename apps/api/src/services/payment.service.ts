@@ -14,6 +14,7 @@ import { ApiError } from "../middleware/error-handler";
 import { InventoryService } from "./inventory.service";
 import { LoyaltyService } from "./loyalty.service";
 import { SettingsService } from "./settings.service";
+import { applicationEnvironment } from "../config/runtime-env";
 
 const SessionSchema = z.object({
   id: z.string().startsWith("cs_"),
@@ -86,8 +87,14 @@ export function verifyStripeSignature(
 
 const STRIPE_PROVIDERS: PaymentMethodType[] = ["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY"];
 
+function liveStripeKeyBlocked() {
+  return (process.env.STRIPE_SECRET_KEY || "").startsWith("sk_live_") &&
+    (applicationEnvironment() !== "production" || process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test");
+}
+
 function stripeCredentialsValid() {
   return (
+    !liveStripeKeyBlocked() &&
     /^sk_(test|live)_[A-Za-z0-9]+$/.test(process.env.STRIPE_SECRET_KEY || "") &&
     /^whsec_[A-Za-z0-9]+$/.test(process.env.STRIPE_WEBHOOK_SECRET || "") &&
     !/mock|replace/i.test(
@@ -437,13 +444,15 @@ export class PaymentService {
     const pi = typeof sessionData.payment_intent === "object" ? sessionData.payment_intent : null;
     const pm = pi && typeof pi.payment_method === "object" ? pi.payment_method : null;
     const card = pm?.card || null;
-    const cardBrand = card?.brand ? String(card.brand).toUpperCase() : "VISA";
-    const cardLast4 = card?.last4 || "4242";
-    const cardHolder = sessionData.customer_details?.name || pm?.billing_details?.name || "Muschio Client";
+    const cardBrand = card?.brand ? String(card.brand).toUpperCase() : null;
+    const cardLast4 = card?.last4 || null;
+    const cardHolder = sessionData.customer_details?.name || pm?.billing_details?.name || null;
     const transactionId = pi?.id || sessionId;
     const receiptUrl = pi?.charges?.data?.[0]?.receipt_url || sessionData.url || null;
 
     return await prisma.$transaction(async (tx) => {
+      // Serialize return-page checks with Stripe webhooks and other checks.
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderIdentifier} OR "orderNumber" = ${orderIdentifier} FOR UPDATE`;
       const order = await tx.order.findFirst({
         where: {
           OR: [
@@ -468,7 +477,7 @@ export class PaymentService {
       const payment = order.payments.find(
         (candidate) => candidate.gatewayReference === sessionId,
       );
-      if (!payment || payment.provider !== "CREDIT_CARD") {
+      if (!payment || !STRIPE_PROVIDERS.includes(payment.provider)) {
         throw new ApiError(400, "PAYMENT_REFERENCE_MISMATCH", "This Stripe session is not associated with the order");
       }
       if (
@@ -480,7 +489,10 @@ export class PaymentService {
 
       if (sessionData.payment_status === "paid") {
         let isNewlyPaid = false;
-        if (order.status !== "PAID") {
+        if (payment.status !== "CAPTURED") {
+          if (!["PENDING", "PAYMENT_PENDING", "AUTHORIZED"].includes(order.status)) {
+            throw new ApiError(409, "ORDER_NOT_PAYABLE", "Order requires payment reconciliation");
+          }
           isNewlyPaid = true;
           await InventoryService.commitOrderInventory(order.id, tx);
           await tx.order.update({
@@ -575,6 +587,7 @@ export class PaymentService {
       return {
         paid: false,
         status: sessionData.payment_status,
+        sessionStatus: sessionData.status,
         order,
       };
     }, { maxWait: 15000, timeout: 45000 });
@@ -1256,6 +1269,9 @@ export class PaymentService {
     ]);
 
     const warnings: string[] = [];
+    if (liveStripeKeyBlocked()) {
+      warnings.push("Live Stripe keys are blocked in development and preview environments. Configure a Stripe test key.");
+    }
     if (!availability.stripeCredentialsConfigured) {
       warnings.push("Stripe secret/webhook keys are missing or invalid in server environment variables.");
     }

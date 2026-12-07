@@ -10,7 +10,7 @@
     ".": "./src/App.tsx"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "node ../../scripts/env-check.mjs admin && vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"

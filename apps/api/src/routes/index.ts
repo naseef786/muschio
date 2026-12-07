@@ -1,7 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { storefrontProduct } from "../services/storefront-catalog";
-import { storefrontOrder } from "../services/storefront-order";
+import { storefrontCheckoutOrder, storefrontOrder } from "../services/storefront-order";
 import { z } from "zod/v3";
 import { ApiError } from "../middleware/error-handler";
 import {
@@ -19,6 +19,8 @@ import { CatalogService } from "../services/catalog.service";
 import { NotesService } from "../services/notes.service";
 import { CartService } from "../services/cart.service";
 import { CheckoutService } from "../services/checkout.service";
+import { NotificationService } from "../services/notification.service";
+import { prisma } from "../prisma";
 import { PaymentService } from "../services/payment.service";
 import { AIScentDiscoveryService } from "../services/ai-discovery.service";
 import { DiscoverySetService } from "../services/discovery-set.service";
@@ -39,6 +41,10 @@ import { OrderLifecycleService } from "../services/order-lifecycle.service";
 import { SupportService } from "../services/support.service";
 import { SettingsService } from "../services/settings.service";
 import { verifyStorefrontToken } from "../middleware/storefront-auth";
+import {
+  GuestOrderAccessService,
+  isTrustedMutationOrigin,
+} from "../services/guest-order-access.service";
 import { requireAdminAuth, requireRoles } from "../middleware/auth";
 import {
   ProductFilterSchema,
@@ -53,6 +59,9 @@ import {
   CreateSavedAddressSchema,
   AdminCustomerIdSchema,
   AdminCustomerListQuerySchema,
+  GuestRecoveryRequestSchema,
+  GuestRecoveryVerifySchema,
+  GuestOrderLinkExchangeSchema,
 } from "@muschio/types";
 import { AdminRole, BannerSlot, HomepageSectionType } from "@prisma/client";
 
@@ -72,8 +81,10 @@ const loginLimiter = rateLimit({
 
 router.post("/sessions/guest", sessionLimiter, (_req, res, next) => {
   try {
+    const token = createGuestSession();
     res.setHeader("Cache-Control", "no-store");
-    res.json({ success: true, data: { token: createGuestSession() } });
+    res.append("Set-Cookie", GuestOrderAccessService.buildGuestSessionSetCookie(token));
+    res.json({ success: true, data: { token } });
   } catch (error) {
     next(error);
   }
@@ -240,7 +251,7 @@ router.post("/delivery/quote", async (req, res, next) => {
     const input = DeliveryRequestSchema.parse(req.body);
     res.json({
       success: true,
-      data: DeliveryService.quote(input),
+      data: await DeliveryService.quote(input),
       meta: { requestId: req.id },
     });
   } catch (error) {
@@ -529,9 +540,27 @@ router.post("/checkout", requireGuestSession, async (req, res, next) => {
       req.guestSessionId!,
       req.customerId,
     );
+    const { cookieHeader, orderAccessToken } =
+      GuestOrderAccessService.buildOrderAccessSetCookie(req.headers.cookie, {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        epoch: (order as any).guestAccessEpoch ?? 1,
+        mode: "CHECKOUT_SESSION",
+      });
+    res.setHeader("Cache-Control", "no-store, private");
+    res.append("Set-Cookie", cookieHeader);
+    if (!req.customerId && req.headers["x-storefront-session"]) {
+      res.append(
+        "Set-Cookie",
+        GuestOrderAccessService.buildGuestSessionSetCookie(String(req.headers["x-storefront-session"])),
+      );
+    }
     res.status(201).json({
       success: true,
-      data: storefrontOrder(order),
+      data: {
+        ...storefrontCheckoutOrder(order),
+        orderAccessToken,
+      },
       meta: { requestId: req.id },
     });
   } catch (err) {
@@ -562,13 +591,26 @@ router.get("/orders/:id", requireGuestSession, async (req, res, next) => {
   }
 });
 
-router.get("/orders", requireGuestSession, async (req, res, next) => {
+router.get("/orders", async (req, res, next) => {
   try {
-    const orders = await CheckoutService.getSessionOrders(
-      req.guestSessionId!,
-      req.customerId,
+    const headerToken =
+      (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+      (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+    const verifiedHeader = headerToken ? verifyStorefrontToken(headerToken) : null;
+    const guestCookie = req.headers.cookie;
+    const authorizedIds = GuestOrderAccessService.extractAuthorizedOrderIdsFromCookies(
+      guestCookie,
+      req.headers["x-order-access"] as string | undefined,
     );
-    res.setHeader("Cache-Control", "no-store");
+    if (!verifiedHeader && authorizedIds.length === 0) {
+      throw new ApiError(401, "SESSION_REQUIRED", "A storefront session is required");
+    }
+    const orders = await CheckoutService.getSessionOrders(
+      verifiedHeader?.guestSessionId || "",
+      verifiedHeader?.customerId,
+      authorizedIds,
+    );
+    res.setHeader("Cache-Control", "no-store, private");
     res.json({
       success: true,
       data: orders.map(storefrontOrder),
@@ -579,37 +621,248 @@ router.get("/orders", requireGuestSession, async (req, res, next) => {
   }
 });
 
-router.get(
-  "/orders/lookup/:orderNumber",
-  requireGuestSession,
-  async (req, res, next) => {
-    try {
-      const order = await CheckoutService.getOrderByNumber(
-        z.string().min(1).max(80).parse(req.params.orderNumber),
-      );
-      if (!order) {
-        res.status(404).json({
-          success: false,
-          error: { code: "ORDER_NOT_FOUND", message: "Order not found" },
+router.post("/orders/recovery/request", loginLimiter, async (req, res, next) => {
+  try {
+    const input = GuestRecoveryRequestSchema.parse(req.body);
+    await GuestOrderAccessService.requestRecoveryChallenge({
+      orderNumber: input.orderNumber,
+      email: input.email,
+      locale: input.locale,
+      ipAddress: req.ip,
+      dispatchEmail: async (ctx) => {
+        await NotificationService.enqueueAndDispatch({
+          eventType: "GUEST_ORDER_ACCESS_VERIFICATION",
+          eventKey: `guest-recovery:${ctx.orderId}:${Date.now()}`,
+          context: {
+            orderId: ctx.orderId,
+            orderNumber: ctx.orderNumber,
+            customerId: ctx.customerId,
+            recipientEmail: ctx.recipientEmail,
+            customerName: ctx.customerName,
+            otpCode: ctx.otpCode,
+            magicLinkUrl: ctx.magicLinkUrl,
+            expiryMinutes: ctx.expiryMinutes,
+            locale: ctx.locale,
+          },
         });
-        return;
-      }
+      },
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      success: true,
+      data: {
+        accepted: true,
+        message:
+          "If an order matching those details exists, a 6-digit verification code and access link have been sent to your email.",
+      },
+      meta: { requestId: req.id },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
-      // Identifiers such as email and phone are not ownership proof. Access is
-      // limited to the signed-in owner or the signed checkout session.
-      await assertOrderOwner(order.id, req.guestSessionId!, req.customerId);
+router.post("/orders/recovery/verify", loginLimiter, async (req, res, next) => {
+  try {
+    const parsed = GuestRecoveryVerifySchema.parse(req.body);
+    const grant =
+      "otp" in parsed
+        ? await GuestOrderAccessService.verifyRecoveryOtp(parsed)
+        : await GuestOrderAccessService.exchangeAccessOrMagicToken({ token: parsed.token });
 
-      res.setHeader("Cache-Control", "no-store");
-      res.json({
-        success: true,
-        data: storefrontOrder(order),
-        meta: { requestId: req.id },
-      });
-    } catch (err) {
-      next(err);
+    const { cookieHeader, orderAccessToken } =
+      GuestOrderAccessService.buildOrderAccessSetCookie(req.headers.cookie, grant);
+    const order = await CheckoutService.getOrderByNumber(grant.orderNumber);
+    const enriched = order
+      ? await CheckoutService.enrichOrderForStorefront(order, { accessMode: grant.mode })
+      : null;
+
+    res.setHeader("Cache-Control", "no-store, private");
+    res.append("Set-Cookie", cookieHeader);
+    res.json({
+      success: true,
+      data: {
+        verified: true,
+        orderNumber: grant.orderNumber,
+        orderAccessToken,
+        order: enriched,
+      },
+      meta: { requestId: req.id },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/orders/recovery/exchange", sessionLimiter, async (req, res, next) => {
+  try {
+    const parsed = GuestOrderLinkExchangeSchema.parse(req.body);
+    const grant = await GuestOrderAccessService.exchangeAccessOrMagicToken(parsed);
+    const { cookieHeader, orderAccessToken } =
+      GuestOrderAccessService.buildOrderAccessSetCookie(req.headers.cookie, grant);
+    const order = await CheckoutService.getOrderByNumber(grant.orderNumber);
+    const enriched = order
+      ? await CheckoutService.enrichOrderForStorefront(order, { accessMode: grant.mode })
+      : null;
+
+    res.setHeader("Cache-Control", "no-store, private");
+    res.append("Set-Cookie", cookieHeader);
+    res.json({
+      success: true,
+      data: {
+        verified: true,
+        orderNumber: grant.orderNumber,
+        orderAccessToken,
+        order: enriched,
+      },
+      meta: { requestId: req.id },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/orders/:orderNumber/receipt", async (req, res, next) => {
+  try {
+    const orderNum = z.string().min(1).max(80).parse(req.params.orderNumber);
+    const headerToken =
+      (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+      (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+    const authClaims = headerToken ? verifyStorefrontToken(headerToken) : null;
+    const orderAccessHeader = req.headers["x-order-access"] as string | undefined;
+    const trackToken = typeof req.query.token === "string" ? req.query.token : typeof req.query.access === "string" ? req.query.access : null;
+
+    const authorizedIds = GuestOrderAccessService.extractAuthorizedOrderIdsFromCookies(
+      req.headers.cookie,
+      orderAccessHeader,
+    );
+    if (!authClaims && authorizedIds.length === 0 && !trackToken) {
+      throw new ApiError(401, "SESSION_REQUIRED", "Order authorization is required");
     }
-  },
-);
+
+    const order = await CheckoutService.getOrderByNumber(orderNum);
+    if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+
+    const authz = await GuestOrderAccessService.authorizeOrderActor({
+      order,
+      customerId: authClaims?.customerId,
+      guestSessionId: authClaims?.guestSessionId,
+      cookieHeader: req.headers.cookie,
+      orderAccessHeader,
+      trackToken,
+    });
+    if (!authz.authorized) {
+      if (authz.failureReason === "EXPIRED") {
+        throw new ApiError(401, "ORDER_LINK_EXPIRED", "Order access link has expired.");
+      }
+      throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+    }
+
+    const [enriched, policy] = await Promise.all([
+      CheckoutService.enrichOrderForStorefront(order, { accessMode: authz.mode }),
+      SettingsService.getPolicySettings(),
+    ]);
+    const locale = req.query.locale === "ar" ? "ar" : "en";
+    const html = GuestOrderAccessService.renderReceiptHtml({ order: enriched, policy, locale });
+
+    res.setHeader("Cache-Control", "no-store, private");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    if (req.query.download === "1" || req.query.download === "true") {
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="Muschio-Receipt-${order.orderNumber.replace(/[^A-Za-z0-9_-]/g, "")}.html"`,
+      );
+    }
+    res.send(html);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/orders/lookup/:orderNumber", async (req, res, next) => {
+  try {
+    const headerToken =
+      (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+      (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+    const authClaims = headerToken ? verifyStorefrontToken(headerToken) : null;
+    const orderAccessHeader = req.headers["x-order-access"] as string | undefined;
+    const trackToken = typeof req.query.token === "string" ? req.query.token : typeof req.query.access === "string" ? req.query.access : null;
+
+    const authorizedCookieIds = GuestOrderAccessService.extractAuthorizedOrderIdsFromCookies(
+      req.headers.cookie,
+      orderAccessHeader,
+    );
+    if (!authClaims && authorizedCookieIds.length === 0 && !trackToken) {
+      throw new ApiError(401, "SESSION_REQUIRED", "A storefront session is required");
+    }
+
+    const order = await CheckoutService.getOrderByNumber(
+      z.string().min(1).max(80).parse(req.params.orderNumber),
+    );
+    if (!order) {
+      res.status(404).json({
+        success: false,
+        error: { code: "ORDER_NOT_FOUND", message: "Order not found" },
+      });
+      return;
+    }
+
+    const trackingTokenOk = NotificationService.verifyGuestTrackToken(trackToken, order);
+    let accessMode = trackingTokenOk ? "EMAIL_LINK" : undefined;
+
+    if (!trackingTokenOk) {
+      const authz = await GuestOrderAccessService.authorizeOrderActor({
+        order,
+        customerId: authClaims?.customerId,
+        guestSessionId: authClaims?.guestSessionId,
+        cookieHeader: req.headers.cookie,
+        orderAccessHeader,
+        trackToken,
+      });
+      if (!authz.authorized) {
+        if (authz.failureReason === "EXPIRED") {
+          throw new ApiError(401, "ORDER_LINK_EXPIRED", "Order access link has expired.");
+        }
+        if (authz.failureReason === "REVOKED") {
+          throw new ApiError(401, "ORDER_LINK_REVOKED", "Order access link is no longer active.");
+        }
+        if (authClaims?.guestSessionId || authClaims?.customerId) {
+          await assertOrderOwner(order.id, authClaims.guestSessionId || "", authClaims.customerId);
+        } else {
+          throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+        }
+      } else {
+        accessMode = authz.mode;
+      }
+    }
+
+    if (trackingTokenOk || accessMode === "CHECKOUT_SESSION") {
+      const { cookieHeader } = GuestOrderAccessService.buildOrderAccessSetCookie(
+        req.headers.cookie,
+        {
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          epoch: (order as any).guestAccessEpoch ?? 1,
+          mode: (accessMode as any) || "EMAIL_LINK",
+        },
+      );
+      res.append("Set-Cookie", cookieHeader);
+    }
+
+    const dataPayload = (prisma as any).businessEvent?.findMany
+      ? await CheckoutService.enrichOrderForStorefront(order, { accessMode })
+      : storefrontOrder(order);
+
+    res.setHeader("Cache-Control", "no-store, private");
+    res.json({
+      success: true,
+      data: dataPayload,
+      meta: { requestId: req.id },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // -------------------------------------------------------------
 // 4. PAYMENTS & WEBHOOKS
@@ -639,18 +892,115 @@ router.get("/payments/availability", async (req, res, next) => {
 });
 router.post(
   "/payments/session",
-  requireGuestSession,
   async (req, res, next) => {
     try {
+      const headerToken =
+        (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+        (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+      const authClaims = headerToken ? verifyStorefrontToken(headerToken) : null;
+      const orderAccessHeader = req.headers["x-order-access"] as string | undefined;
+      const authorizedCookieIds = GuestOrderAccessService.extractAuthorizedOrderIdsFromCookies(
+        req.headers.cookie,
+        orderAccessHeader,
+      );
+      if (!authClaims && authorizedCookieIds.length === 0) {
+        throw new ApiError(401, "SESSION_REQUIRED", "A storefront session is required");
+      }
+
       const body = PaymentSessionRequestSchema.parse(req.body);
-      await assertOrderOwner(body.orderId, req.guestSessionId!);
+      if (authorizedCookieIds.includes(body.orderId)) {
+        const ord = await CheckoutService.getOrderById(body.orderId);
+        if (!ord) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+        const authz = await GuestOrderAccessService.authorizeOrderActor({
+          order: ord,
+          customerId: authClaims?.customerId,
+          guestSessionId: authClaims?.guestSessionId,
+          cookieHeader: req.headers.cookie,
+          orderAccessHeader,
+        });
+        if (!authz.authorized) {
+          throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+        }
+      } else {
+        await assertOrderOwner(body.orderId, authClaims?.guestSessionId || "", authClaims?.customerId);
+      }
+
       const session = await PaymentService.initiatePayment(body);
+      const ord = await CheckoutService.getOrderById(body.orderId);
+      if (ord) {
+        const { cookieHeader } = GuestOrderAccessService.buildOrderAccessSetCookie(
+          req.headers.cookie,
+          {
+            orderId: ord.id,
+            orderNumber: ord.orderNumber,
+            epoch: (ord as any).guestAccessEpoch ?? 1,
+            mode: "CHECKOUT_SESSION",
+          },
+        );
+        res.append("Set-Cookie", cookieHeader);
+      }
+      res.setHeader("Cache-Control", "no-store, private");
       res.json({ success: true, data: session, meta: { requestId: req.id } });
     } catch (err) {
       next(err);
     }
   },
 );
+
+router.post("/payments/verify-session", async (req, res, next) => {
+  try {
+    const sessionId =
+      typeof req.body?.sessionId === "string"
+        ? req.body.sessionId
+        : typeof req.query.session_id === "string"
+          ? req.query.session_id
+          : "";
+    if (!sessionId) {
+      throw new ApiError(400, "INVALID_INPUT", "sessionId is required");
+    }
+    const verifyRes = await PaymentService.verifyPaymentSession(sessionId);
+    if (verifyRes.order) {
+      const { cookieHeader, orderAccessToken } = GuestOrderAccessService.buildOrderAccessSetCookie(
+        req.headers.cookie,
+        {
+          orderId: verifyRes.order.id,
+          orderNumber: verifyRes.order.orderNumber,
+          epoch: (verifyRes.order as any).guestAccessEpoch ?? 1,
+          mode: "STRIPE_SESSION",
+        },
+      );
+      res.append("Set-Cookie", cookieHeader);
+      res.setHeader("Cache-Control", "no-store, private");
+      const enriched = await CheckoutService.enrichOrderForStorefront(verifyRes.order, {
+        accessMode: "STRIPE_SESSION",
+      });
+      res.json({
+        success: true,
+        data: {
+          paid: Boolean(verifyRes.paid),
+          paymentState: verifyRes.paid
+            ? "PAID"
+            : (verifyRes as any).sessionStatus === "expired"
+              ? "EXPIRED"
+              : "PROCESSING",
+          status: verifyRes.paid ? "PAID" : verifyRes.status || "UNPAID",
+          orderAccessToken,
+          order: enriched,
+        },
+        meta: { requestId: req.id },
+      });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store, private");
+    res.json({
+      success: true,
+      data: { paid: false, paymentState: "PROCESSING", status: verifyRes.status || "UNPAID" },
+      meta: { requestId: req.id },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.post("/webhooks/payments", async (_req, _res, next) => {
   next(
@@ -816,6 +1166,90 @@ router.get(
 // -------------------------------------------------------------
 // 8. RETURNS & INSPECTION STATION
 // -------------------------------------------------------------
+
+router.post(
+  "/returns",
+  sessionLimiter,
+  async (req, res, next) => {
+    try {
+      if (
+        !isTrustedMutationOrigin({
+          origin: req.headers.origin as string | undefined,
+          referer: req.headers.referer as string | undefined,
+          host: req.headers.host as string | undefined,
+        })
+      ) {
+        throw new ApiError(403, "CSRF_REJECTED", "Cross-origin state mutation blocked");
+      }
+
+      const headerToken =
+        (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+        (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+      const authClaims = headerToken ? verifyStorefrontToken(headerToken) : null;
+      const orderAccessHeader = req.headers["x-order-access"] as string | undefined;
+
+      let resolvedOrderId = req.body?.orderId ? String(req.body.orderId).trim() : "";
+      if (!resolvedOrderId && req.body?.orderNumber) {
+        const found = await CheckoutService.getOrderByNumber(String(req.body.orderNumber));
+        if (found) resolvedOrderId = found.id;
+      }
+      if (!resolvedOrderId) {
+        throw new ApiError(400, "MISSING_ORDER_ID", "orderId or orderNumber is required");
+      }
+
+      const order = await prisma.order.findUnique({
+        where: { id: resolvedOrderId },
+        include: { customer: true },
+      });
+      if (!order) {
+        throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      }
+
+      const authz = await GuestOrderAccessService.authorizeOrderActor({
+        order,
+        customerId: authClaims?.customerId,
+        guestSessionId: authClaims?.guestSessionId,
+        cookieHeader: req.headers.cookie,
+        orderAccessHeader,
+        trackToken: req.body?.token,
+      });
+      if (!authz.authorized) {
+        throw new ApiError(401, "SESSION_REQUIRED", "Order ownership verification is required before submitting a return");
+      }
+
+      const returnReq = await ReturnsService.requestReturn({
+        orderId: order.id,
+        customerId: authClaims?.customerId || undefined,
+        guestSessionId: authClaims?.guestSessionId || undefined,
+        ownershipVerifiedByGrant: true,
+        reason: req.body?.reason || "Return request",
+        requestedAction: req.body?.requestedAction || "REFUND",
+        notes: req.body?.notes,
+        evidenceImages: req.body?.evidenceImages,
+        items: req.body?.items || [],
+      });
+
+      const fullOrder = await CheckoutService.getOrderById(order.id).catch(() => null);
+      if (fullOrder) {
+        await NotificationService.notifyOrderEvent({
+          eventType: "RETURN_REQUESTED",
+          eventKey: `return:${returnReq.id}:requested`,
+          order: fullOrder,
+          extra: {
+            returnRequestId: returnReq.id,
+            returnNumber: returnReq.returnNumber,
+            reason: req.body?.reason || null,
+          },
+        }).catch(() => null);
+      }
+
+      res.setHeader("Cache-Control", "no-store");
+      res.status(201).json({ success: true, data: returnReq, meta: { requestId: req.id } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 router.post(
   "/returns/request",
@@ -1073,6 +1507,70 @@ router.get(
       if (!customer)
         throw new ApiError(404, "CUSTOMER_NOT_FOUND", "Customer not found");
       res.json({ success: true, data: customer, meta: { requestId: req.id } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.get(
+  "/admin/orders/:id/customer-link",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.ORDER_MANAGER]),
+  async (req, res, next) => {
+    try {
+      const orderId = z.string().uuid().parse(req.params.id);
+      const order = await prisma.order.findUnique({
+        where: { id: orderId },
+        select: { id: true, orderNumber: true, guestEmail: true, guestAccessEpoch: true, customer: { select: { email: true } } },
+      });
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      const email = order.guestEmail || order.customer?.email;
+      if (!email) throw new ApiError(409, "ORDER_EMAIL_MISSING", "This order has no email for secure access");
+      const admin = (req as any).admin;
+      const token = NotificationService.signGuestTrackToken(
+        order.id,
+        order.orderNumber,
+        email,
+        order.guestAccessEpoch ?? 1,
+        72,
+      );
+      if (admin?.id && (prisma as any).auditLog?.create) {
+        await prisma.auditLog.create({
+          data: {
+            adminUserId: admin.id,
+            action: "ORDER_CUSTOMER_LINK_GENERATED",
+            resourceType: "ORDER",
+            resourceId: order.id,
+            diff: { orderNumber: order.orderNumber, epoch: order.guestAccessEpoch ?? 1, ttlHours: 72 } as any,
+          },
+        }).catch(() => null);
+      }
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        success: true,
+        data: {
+          orderNumber: order.orderNumber,
+          token,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.post(
+  "/admin/orders/:id/revoke-access",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.ORDER_MANAGER]),
+  async (req, res, next) => {
+    try {
+      const orderId = z.string().uuid().parse(req.params.id);
+      const admin = (req as any).admin;
+      const result = await GuestOrderAccessService.revokeOrderAccess(orderId, admin?.id);
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ success: true, data: result });
     } catch (err) {
       next(err);
     }
@@ -1471,8 +1969,36 @@ router.post(
   sessionLimiter,
   async (req, res, next) => {
     try {
+      const customerId = optionalCustomerAuth(req);
+      const headerToken =
+        (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+        (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+      const authClaims = headerToken ? verifyStorefrontToken(headerToken) : null;
+      const orderAccessHeader = req.headers["x-order-access"] as string | undefined;
+
+      let ownershipVerifiedByGrant = false;
+      if (req.body?.orderNumber) {
+        const order = await CheckoutService.getOrderByNumber(String(req.body.orderNumber));
+        if (order) {
+          const authz = await GuestOrderAccessService.authorizeOrderActor({
+            order,
+            customerId: customerId || authClaims?.customerId,
+            guestSessionId: authClaims?.guestSessionId,
+            cookieHeader: req.headers.cookie,
+            orderAccessHeader,
+            trackToken:
+              typeof req.body?.token === "string"
+                ? req.body.token
+                : typeof req.body?.guestToken === "string"
+                ? req.body.guestToken
+                : undefined,
+          });
+          ownershipVerifiedByGrant = authz.authorized;
+        }
+      }
+
       const created = await SupportService.startConversation({
-        customerId: optionalCustomerAuth(req),
+        customerId,
         guestName: req.body?.guestName,
         guestEmail: req.body?.guestEmail,
         guestContactVerify: req.body?.guestContactVerify,
@@ -1481,6 +2007,7 @@ router.post(
           req.body?.guestToken,
         orderNumber: req.body?.orderNumber,
         returnRequestId: req.body?.returnRequestId,
+        ownershipVerifiedByGrant,
         subject: req.body?.subject,
         message: req.body?.message,
         clientMessageId: req.body?.clientMessageId,
@@ -1675,19 +2202,103 @@ router.patch(
   },
 );
 
-router.post("/orders/cancel", requireGuestSession, async (req, res, next) => {
+router.post("/orders/cancel", async (req, res, next) => {
   try {
-    const result = await OrderLifecycleService.customerCancelOrRequest({
-      orderNumber: req.body?.orderNumber,
-      reason: req.body?.reason,
-      customerId: req.customerId,
-      guestSessionId: req.guestSessionId,
+    if (!isTrustedMutationOrigin({ origin: req.headers.origin as string, referer: req.headers.referer as string, host: req.headers.host as string })) {
+      throw new ApiError(403, "CSRF_REJECTED", "Cross-origin state mutation blocked");
+    }
+    const headerToken =
+      (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+      (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+    const authClaims = headerToken ? verifyStorefrontToken(headerToken) : null;
+    const orderAccessHeader = req.headers["x-order-access"] as string | undefined;
+    const orderNumber = String(req.body?.orderNumber || "").trim();
+    if (!orderNumber) throw new ApiError(400, "INVALID_INPUT", "Order number is required");
+
+    const order = await CheckoutService.getOrderByNumber(orderNumber);
+    if (!order) throw new ApiError(404, "NOT_FOUND", "Order not found");
+
+    const authz = await GuestOrderAccessService.authorizeOrderActor({
+      order,
+      customerId: authClaims?.customerId,
+      guestSessionId: authClaims?.guestSessionId,
+      cookieHeader: req.headers.cookie,
+      orderAccessHeader,
+      trackToken: req.body?.token,
     });
+    if (!authz.authorized) {
+      throw new ApiError(401, "SESSION_REQUIRED", "Order ownership verification is required");
+    }
+
+    const result = await OrderLifecycleService.customerCancelOrRequest({
+      orderNumber: order.orderNumber,
+      reason: req.body?.reason,
+      customerId: authClaims?.customerId,
+      guestSessionId: authClaims?.guestSessionId,
+      ownershipVerifiedByGrant: true,
+    });
+    res.setHeader("Cache-Control", "no-store");
     res.json({ success: true, data: result, meta: { requestId: req.id } });
   } catch (err) {
     next(err);
   }
 });
+
+router.get("/policies", async (_req, res, next) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    const [policies, storeSettings, delivery] = await Promise.all([
+      SettingsService.getPolicySettings(),
+      SettingsService.getSettings(),
+      DeliveryService.getSettings(),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        ...policies,
+        freeShippingThreshold: storeSettings.freeShippingThreshold,
+        deliveryEnabled: delivery.enabled,
+        deliveryServices: delivery.rules,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get(
+  "/admin/policies",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN]),
+  async (_req, res, next) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ success: true, data: await SettingsService.getPolicySettings() });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.put(
+  "/admin/policies",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN]),
+  async (req, res, next) => {
+    try {
+      const admin = (req as any).admin;
+      const updated = await SettingsService.updatePolicySettings(req.body, {
+        id: admin?.id,
+        email: admin?.email,
+        reason: req.body?.reason,
+        expectedVersion: req.body?.expectedVersion,
+      });
+      res.json({ success: true, data: updated });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 router.get("/design-config", async (_req, res, next) => {
   try {
@@ -1786,6 +2397,19 @@ router.post(
     }
   },
 );
+
+router.get("/admin/delivery/settings", requireAdminAuth, requireRoles([AdminRole.SUPER_ADMIN]), async (_req, res, next) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, data: await DeliveryService.getSettings() });
+  } catch (err) { next(err); }
+});
+
+router.post("/admin/delivery/settings", requireAdminAuth, requireRoles([AdminRole.SUPER_ADMIN]), async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await DeliveryService.updateSettings(req.body, req.admin?.id) });
+  } catch (err) { next(err); }
+});
 
 router.get(
   "/admin/payments/settings",

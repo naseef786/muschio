@@ -8,6 +8,8 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
   const createdOrderIds: string[] = [];
   const createdReturnIds: string[] = [];
   const createdVoucherCodes: string[] = [];
+  const createdAddressIds: string[] = [];
+  const createdCustomerIds: string[] = [];
 
   afterAll(async () => {
     if (createdReturnIds.length > 0) {
@@ -40,6 +42,13 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
       }).catch(() => null);
     }
 
+    if (createdAddressIds.length > 0) {
+      await prisma.address.deleteMany({ where: { id: { in: createdAddressIds } } }).catch(() => null);
+    }
+    if (createdCustomerIds.length > 0) {
+      await prisma.customer.deleteMany({ where: { id: { in: createdCustomerIds } } }).catch(() => null);
+    }
+
     if (createdVoucherCodes.length > 0) {
       await prisma.voucher.deleteMany({
         where: { code: { in: createdVoucherCodes } },
@@ -59,16 +68,14 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
     });
     if (!variant) throw new Error("No product variant found for returns test");
 
-    let customer = await prisma.customer.findFirst();
-    if (!customer) {
-      customer = await prisma.customer.create({
-        data: {
-          email: `fatima.${token}@muschio.luxury`,
-          firstName: "Fatima",
-          lastName: "Al-Zahra",
-        },
-      });
-    }
+    const customer = await prisma.customer.create({
+      data: {
+        email: `fatima.${token}@muschio.luxury`,
+        firstName: "Fatima",
+        lastName: "Al-Zahra",
+      },
+    });
+    createdCustomerIds.push(customer.id);
     const customerId = customer.id;
 
     const address = await prisma.address.create({
@@ -80,6 +87,7 @@ describe.skipIf(!isDatabaseConfigured)("Returns Tracking & Refund Issuing Workfl
         countryCode: "AE",
       },
     });
+    createdAddressIds.push(address.id);
 
     const order = await prisma.order.create({
       data: {

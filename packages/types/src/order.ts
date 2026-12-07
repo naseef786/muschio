@@ -79,7 +79,7 @@ export const CheckoutPayloadSchema = z.object({
   customerId: z.string().optional(),
   saveAddressToProfile: z.boolean().optional(),
   loyaltyCreditsRedeemed: z.number().nonnegative().optional(),
-  idempotencyKey: z.string().uuid().optional(),
+  idempotencyKey: z.union([z.string().uuid(), z.string().regex(/^chk-[0-9a-f]{32}$/)]).optional(),
 });
 export type CheckoutPayload = z.infer<typeof CheckoutPayloadSchema>;
 

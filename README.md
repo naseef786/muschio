@@ -64,15 +64,17 @@ Muschio runs natively on Windows 10/11 via PowerShell without mandatory WSL2 or 
 # 1. Install dependencies across monorepo
 pnpm install
 
-# 2. Configure environment
-cp .env.example .env
+# 2. Prepare ignored local environment files from existing approved configuration
+pnpm env:prepare
+pnpm env:check
 
-# 3. Generate Prisma client & seed database
+# 3. Generate Prisma client (do not seed the approved shared database)
 cd apps/api
 pnpm prisma:generate
-pnpm prisma:seed
 cd ../..
 
 # 4. Start all applications concurrently (Storefront :3000, API :4000, Admin :5173)
 pnpm dev
 ```
+
+See [environment management](./docs/ENVIRONMENT_MANAGEMENT.md) before changing payment, email, media, or database settings. The main seed deletes commerce data and is restricted to an explicitly approved local database.

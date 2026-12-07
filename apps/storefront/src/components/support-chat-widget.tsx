@@ -18,6 +18,7 @@ import { useAuth } from "../context/auth-context";
 import { useCart } from "../context/cart-context";
 import { useSupportChat } from "../context/support-context";
 import { customerCopy } from "../lib/customer-copy";
+import { getStoredOrderAccessToken } from "../lib/api";
 
 interface ChatMessage {
   id: string;
@@ -211,7 +212,7 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
     void fetchAvailability();
     void fetchConversationsList();
     if (launchOptions.orderNumber || launchOptions.prefillMessage || launchOptions.subject) {
-      setOrderNumberInput(isLoggedIn ? launchOptions.orderNumber || "" : "");
+      setOrderNumberInput(launchOptions.orderNumber || "");
       setSubjectInput(launchOptions.subject || (launchOptions.orderNumber ? `Order ${launchOptions.orderNumber} Support` : ""));
       setInitialMessage(launchOptions.prefillMessage || "");
       if (launchOptions.guestEmail) setGuestEmail(launchOptions.guestEmail);
@@ -276,18 +277,22 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
     setStarting(true);
     setStartError("");
     try {
+      const cleanOrderNum = orderNumberInput.trim() || undefined;
+      const orderAccess = cleanOrderNum ? getStoredOrderAccessToken(cleanOrderNum) : null;
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         ...getAuthHeaders(),
+        ...(orderAccess ? { "x-order-access": orderAccess } : {}),
       };
       const res = await fetch("/api/v1/support/conversations", {
         method: "POST",
+        credentials: "include",
         headers,
         body: JSON.stringify({
           guestName: isLoggedIn ? undefined : guestName.trim() || undefined,
           guestEmail: isLoggedIn ? user?.email : guestEmail.trim() || undefined,
-          orderNumber: isLoggedIn ? orderNumberInput.trim() || undefined : undefined,
-          returnRequestId: isLoggedIn ? launchOptions.returnRequestId || undefined : undefined,
+          orderNumber: cleanOrderNum,
+          returnRequestId: launchOptions.returnRequestId || undefined,
           subject: subjectInput.trim() || undefined,
           message: cleanMsg,
           clientMessageId: `start-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -584,7 +589,7 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
                 </div>
               )}
 
-              {isLoggedIn ? (
+              {(isLoggedIn || launchOptions.orderNumber) && (
                 <div>
                   <label className="block text-[11px] font-medium text-luxury-muted mb-1">
                     {c("Order Number (Optional)", "رقم الطلب (اختياري)")}
@@ -597,14 +602,7 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
                     className="w-full p-2 border border-luxury-border bg-luxury-canvas text-luxury-text text-xs font-mono focus:outline-none focus:border-luxury-text"
                   />
                 </div>
-              ) : launchOptions.orderNumber ? (
-                <p className="p-2.5 border border-luxury-border bg-luxury-surface2 text-[11px] leading-relaxed text-luxury-muted">
-                  {c(
-                    "Sign in to securely link this order. You can still send a general message now.",
-                    "سجّل الدخول لربط هذا الطلب بأمان. لا يزال بإمكانك إرسال رسالة عامة الآن.",
-                  )}
-                </p>
-              ) : null}
+              )}
 
               <div>
                 <label className="block text-[11px] font-medium text-luxury-muted mb-1">

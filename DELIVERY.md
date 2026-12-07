@@ -2,7 +2,7 @@
 
 Delivery is inactive by default. The storefront exposes UAE options through POST /api/v1/delivery/quote, shared validated contracts, a delivery-information page, and checkout selection. Checkout recalculates the selected service from server-side prices. No courier booking or live tracking is claimed.
 
-To activate, set DELIVERY_ENABLED=true on the API and supply DELIVERY_RULES_JSON as a JSON array of UAE policies. Each policy needs a unique id, country (`AE`), English and Arabic names, feeFils, minBusinessDays, and maxBusinessDays. Optional freeAboveFils is the free-shipping threshold. Rates are AED only; other currencies are rejected. A missing flag, missing rules, malformed rules, or a non-UAE checkout address fails closed.
+Super administrators manage delivery under the admin settings panel. Enable delivery, configure at least one UAE service, and save; settings are stored in the database and used for both quotes and checkout. The supplied UAE service is prefilled but disabled until saved and enabled. Each service needs a unique ID, English and Arabic names, fee in fils, and minimum/maximum business days. The optional free-above amount is also in fils (100 fils = AED 1). A zero fee makes delivery free at every order value. Invalid or unavailable settings fail closed. Only AED and UAE delivery are supported.
 
 Example configuration (illustrative; obtain approved operational rates before activation):
 

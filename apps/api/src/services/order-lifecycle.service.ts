@@ -469,8 +469,11 @@ export class OrderLifecycleService {
     reason?: string;
     customerId?: string | null;
     guestSessionId?: string | null;
+    ownershipVerifiedByGrant?: boolean;
   }) {
     const cleanReason = String(params.reason || "Customer Cancellation Request").trim().slice(0, 500);
+    const { SettingsService } = await import("./settings.service.js");
+    const policy = await SettingsService.getPolicySettings().catch(() => null);
 
     return prisma.$transaction(async (tx) => {
       const lookup = await tx.order.findUnique({
@@ -503,10 +506,19 @@ export class OrderLifecycleService {
           })
         : null;
       const ownsOrder =
+        Boolean(params.ownershipVerifiedByGrant) ||
         Boolean(params.customerId && order.customerId === params.customerId) ||
         Boolean(!order.customerId && guestReservation);
       if (!ownsOrder) {
         throw new ApiError(404, "NOT_FOUND", "Order not found");
+      }
+
+      if (!order.customerId && policy && !policy.allowGuestCancellationBeforeDispatch) {
+        throw new ApiError(
+          403,
+          "GUEST_CANCELLATION_DISABLED",
+          "Online guest cancellation is disabled by store policy. Please contact customer support.",
+        );
       }
 
       // Idempotent retry when already cancelled

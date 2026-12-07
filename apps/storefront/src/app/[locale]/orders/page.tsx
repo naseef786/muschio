@@ -25,6 +25,7 @@ import {
   MapPin,
   RotateCcw,
   MessageCircle,
+  Download,
 } from "lucide-react";
 
 type OrderFilterStatus = "ALL" | "ACTIVE" | "DELIVERED" | "CANCELLED";
@@ -52,9 +53,12 @@ export default function MyOrdersPage(
   const [searchQuery, setSearchQuery] = useState("");
   const [copiedOrderNumber, setCopiedOrderNumber] = useState<string | null>(null);
 
-  // Guest lookup state (for guest buyers or instant lookup)
+  // Guest lookup + OTP verification state
   const [lookupOrderNumber, setLookupOrderNumber] = useState("");
-  const [lookupEmailOrPhone, setLookupEmailOrPhone] = useState("");
+  const [lookupEmail, setLookupEmail] = useState("");
+  const [lookupOtp, setLookupOtp] = useState("");
+  const [lookupStep, setLookupStep] = useState<"REQUEST" | "VERIFY">("REQUEST");
+  const [lookupNotice, setLookupNotice] = useState("");
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState("");
   const [guestLookupOrder, setGuestLookupOrder] = useState<StorefrontOrder | null>(null);
@@ -104,9 +108,10 @@ export default function MyOrdersPage(
     void loadOrders();
   }, [loadOrders, isLoggedIn]);
 
-  // Real-time visibility-aware polling (<= 4s) & focus/online catch-up when signed in
+  // Real-time visibility-aware polling (<= 4s) & focus/online catch-up for signed-in users and verified guests
+  const hasVerifiedOrders = (orders?.length ?? 0) > 0;
   useEffect(() => {
-    if (!isLoggedIn) return;
+    if (!isLoggedIn && !hasVerifiedOrders) return;
     let active = true;
     let inFlight = false;
     const syncOrders = async () => {
@@ -142,7 +147,7 @@ export default function MyOrdersPage(
       window.removeEventListener("online", onResume);
       document.removeEventListener("visibilitychange", onResume);
     };
-  }, [isLoggedIn]);
+  }, [isLoggedIn, hasVerifiedOrders]);
 
   const handleCopyOrderNumber = (orderNum: string) => {
     try {
@@ -156,36 +161,65 @@ export default function MyOrdersPage(
 
   const handleGuestLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!lookupOrderNumber.trim()) return;
+    if (!lookupOrderNumber.trim() || !lookupEmail.trim() || lookupLoading) return;
 
     setLookupLoading(true);
     setLookupError("");
-    setGuestLookupOrder(null);
+    setLookupNotice("");
 
     try {
-      const input = lookupEmailOrPhone.trim();
-      const isEmail = input.includes("@");
-      const res = await muschioApi.getOrderTracking(
-        lookupOrderNumber.trim(),
-        input ? (isEmail ? { email: input } : { phone: input }) : undefined
-      );
-
-      if (res && res.orderNumber) {
-        setGuestLookupOrder(res as any);
-      } else {
-        setLookupError(
-          c(
-            "No matching order found. Please check your order number and email.",
-            "لم يتم العثور على طلب مطابق. يرجى التأكد من رقم الطلب والبريد الإلكتروني."
-          )
-        );
-      }
-    } catch {
-      setLookupError(
+      const res = await muschioApi.requestOrderRecovery({
+        orderNumber: lookupOrderNumber.trim(),
+        email: lookupEmail.trim(),
+        locale,
+      });
+      setLookupStep("VERIFY");
+      setLookupNotice(
         c(
-          "Unable to retrieve order details. Please try again or contact customer support.",
-          "تعذر استرجاع تفاصيل الطلب. يرجى المحاولة لاحقاً أو التواصل مع خدمة العملاء."
-        )
+          `If an order matches those details, a 6-digit verification code and sign-in link have been sent (valid ${res.expiresInMinutes} min).`,
+          `إذا كانت البيانات مطابقة، تم إرسال رمز تحقق من 6 أرقام ورابط دخول إلى بريدك (صالح لمدة ${res.expiresInMinutes} دقيقة).`,
+        ),
+      );
+    } catch (err: any) {
+      setLookupError(
+        err?.message ||
+          c(
+            "Unable to start verification. Please check your order number and email address.",
+            "تعذر بدء التحقق. يرجى التأكد من رقم الطلب والبريد الإلكتروني.",
+          ),
+      );
+    } finally {
+      setLookupLoading(false);
+    }
+  };
+
+  const handleGuestVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lookupOrderNumber.trim() || !lookupEmail.trim() || !lookupOtp.trim() || lookupLoading) return;
+
+    setLookupLoading(true);
+    setLookupError("");
+
+    try {
+      const res = await muschioApi.verifyOrderRecovery({
+        orderNumber: lookupOrderNumber.trim(),
+        email: lookupEmail.trim(),
+        otp: lookupOtp.trim(),
+      });
+      if (res?.order) {
+        setGuestLookupOrder(res.order);
+      }
+      setLookupStep("REQUEST");
+      setLookupOtp("");
+      setLookupNotice("");
+      await loadOrders();
+    } catch (err: any) {
+      setLookupError(
+        err?.message ||
+          c(
+            "Verification code is incorrect or expired.",
+            "رمز التحقق غير صحيح أو منتهي الصلاحية.",
+          ),
       );
     } finally {
       setLookupLoading(false);
@@ -339,37 +373,70 @@ export default function MyOrdersPage(
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="max-w-xl">
               <h3 className="font-serif text-lg text-luxury-text font-normal">
-                {c("Ordered as a guest without signing in?", "أتممت طلبك كزائر دون تسجيل الدخول؟")}
+                {c("Ordered as a guest or viewing from another device?", "أتممت طلبك كزائر أو تفتحه من جهاز آخر؟")}
               </h3>
               <p className="text-xs text-luxury-muted">
                 {c(
-                  "Enter your Order Reference Number (e.g. MSC-...) and email address to instantly view your order details, receipt, and live courier tracking.",
-                  "أدخل رقم الطلب المرجعي (مثل MSC-...) والبريد الإلكتروني لعرض تفاصيل طلبك وإيصال الشراء وحالة الشحن فوراً."
+                  "Enter your Order Reference Number (e.g. MSC-...) and checkout email to verify ownership and manage your order.",
+                  "أدخل رقم الطلب المرجعي (مثل MSC-...) والبريد الإلكتروني المستخدم عند الشراء للتحقق وإدارة الطلب."
                 )}
               </p>
             </div>
 
-            <form onSubmit={handleGuestLookup} className="flex flex-col sm:flex-row items-stretch gap-2.5 w-full lg:w-auto">
-              <input
-                type="text"
-                required
-                value={lookupOrderNumber}
-                onChange={(e) => setLookupOrderNumber(e.target.value)}
-                placeholder={c("Order # (MSC-...)", "رقم الطلب (MSC-...)")}
-                className="glass-input p-2.5 text-xs font-mono uppercase w-full sm:w-48"
-              />
-              <input
-                type="text"
-                value={lookupEmailOrPhone}
-                onChange={(e) => setLookupEmailOrPhone(e.target.value)}
-                placeholder={c("Email or Phone", "البريد أو الهاتف")}
-                className="glass-input p-2.5 text-xs w-full sm:w-44"
-              />
-              <Button type="submit" variant="accent" size="sm" disabled={lookupLoading} className="whitespace-nowrap">
-                {lookupLoading ? c("Searching…", "جارٍ البحث…") : c("Find Order", "استرجاع الطلب")}
-              </Button>
-            </form>
+            {lookupStep === "REQUEST" ? (
+              <form onSubmit={handleGuestLookup} className="flex flex-col sm:flex-row items-stretch gap-2.5 w-full lg:w-auto">
+                <input
+                  type="text"
+                  required
+                  value={lookupOrderNumber}
+                  onChange={(e) => setLookupOrderNumber(e.target.value)}
+                  placeholder={c("Order # (MSC-...)", "رقم الطلب (MSC-...)")}
+                  className="glass-input p-2.5 text-xs font-mono uppercase w-full sm:w-44"
+                />
+                <input
+                  type="email"
+                  required
+                  value={lookupEmail}
+                  onChange={(e) => setLookupEmail(e.target.value)}
+                  placeholder={c("Checkout Email", "البريد الإلكتروني")}
+                  className="glass-input p-2.5 text-xs w-full sm:w-48"
+                />
+                <Button type="submit" variant="accent" size="sm" disabled={lookupLoading} className="whitespace-nowrap">
+                  {lookupLoading ? c("Sending…", "جارٍ الإرسال…") : c("Send Code", "إرسال الرمز")}
+                </Button>
+              </form>
+            ) : (
+              <form onSubmit={handleGuestVerifyOtp} className="flex flex-col sm:flex-row items-stretch gap-2.5 w-full lg:w-auto">
+                <input
+                  type="text"
+                  required
+                  inputMode="numeric"
+                  value={lookupOtp}
+                  onChange={(e) => setLookupOtp(e.target.value)}
+                  placeholder={c("6-Digit Code", "رمز التحقق (6 أرقام)")}
+                  className="glass-input p-2.5 text-xs font-mono tracking-widest w-full sm:w-40"
+                />
+                <Button type="submit" variant="accent" size="sm" disabled={lookupLoading} className="whitespace-nowrap">
+                  {lookupLoading ? c("Verifying…", "جارٍ التحقق…") : c("Verify & Open", "تأكيد وفتح الطلب")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLookupStep("REQUEST");
+                    setLookupError("");
+                  }}
+                >
+                  {c("Back", "رجوع")}
+                </Button>
+              </form>
+            )}
           </div>
+
+          {lookupNotice && (
+            <p className="text-xs text-emerald-700 dark:text-emerald-300 font-sans">{lookupNotice}</p>
+          )}
 
           {lookupError && (
             <p className="text-xs text-red-600 dark:text-red-400 font-sans">{lookupError}</p>
@@ -595,8 +662,8 @@ export default function MyOrdersPage(
                         <div className="flex items-center gap-1.5 text-xs text-luxury-text">
                           <CreditCard size={13} className="text-accent" />
                           <span>
-                            {order.paymentDetails?.brand
-                              ? `${order.paymentDetails.brand} ···· ${order.paymentDetails.last4 || "4242"}`
+                            {order.paymentDetails?.brand && order.paymentDetails?.last4
+                              ? `${order.paymentDetails.brand} ···· ${order.paymentDetails.last4}`
                               : order.paymentMethod === "CASH_ON_DELIVERY"
                               ? c("Cash on Delivery", "الدفع عند الاستلام")
                               : c("Card Payment", "بطاقة بنكية")}
@@ -613,6 +680,14 @@ export default function MyOrdersPage(
                         <span>{c("View Receipt", "عرض الإيصال")}</span>
                       </Link>
                     </Button>
+
+                    <a
+                      href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale, download: true })}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-luxury-border hover:border-luxury-text text-xs font-sans text-luxury-text rounded-sm transition-colors"
+                    >
+                      <Download size={13} />
+                      <span>{c("Download", "تنزيل")}</span>
+                    </a>
 
                     <Button asChild variant="accent" size="sm">
                       <Link href={`/track?order=${encodeURIComponent(order.orderNumber)}`}>

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { ApiError } from "../middleware/error-handler";
+import { applicationEnvironment } from "../config/runtime-env";
 
 export interface CloudinaryUploadOptions {
   file: string; // Base64 data URI, HTTP/HTTPS URL, or local file buffer as data URI
@@ -46,6 +47,12 @@ const ARABIC_TRANSLIT: Record<string, string> = {
 
 export class CloudinaryService {
   private static uploadLocks = new Map<string, Promise<unknown>>();
+
+  private static assertWritesAllowed() {
+    if (applicationEnvironment() !== "production" && process.env.CLOUDINARY_WRITES_ENABLED !== "true") {
+      throw new ApiError(403, "MEDIA_WRITES_DISABLED", "Media writes are disabled outside production");
+    }
+  }
 
   private static getCredentials() {
     const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
@@ -111,6 +118,7 @@ export class CloudinaryService {
   }
 
   static async uploadImage(options: CloudinaryUploadOptions): Promise<CloudinaryUploadResult> {
+    this.assertWritesAllowed();
     const folder = options.folder || "muschio/general";
     const derivedPublicId =
       options.publicId || (options.fileName ? this.sanitizePublicId(options.fileName) : undefined);
@@ -214,6 +222,7 @@ export class CloudinaryService {
    * Deletes an image from Cloudinary by its public ID
    */
   static async deleteImage(publicId: string): Promise<{ result: string }> {
+    this.assertWritesAllowed();
     const { cloudName, apiKey, apiSecret } = this.getCredentials();
     const auth = Buffer.from(`${apiKey}:${apiSecret}`).toString("base64");
 
@@ -278,6 +287,7 @@ export class CloudinaryService {
    * Generates a signed payload for client-side direct uploads to Cloudinary
    */
   static generateSignature(folder = "muschio/uploads") {
+    this.assertWritesAllowed();
     const { cloudName, apiKey, apiSecret } = this.getCredentials();
     const timestamp = Math.round(Date.now() / 1000);
 

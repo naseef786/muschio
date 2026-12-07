@@ -10,6 +10,13 @@ import {
 } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
+// This fixture deletes every commerce table. Never run it against the shared database.
+const seedDatabaseUrl = process.env.DATABASE_URL;
+if (!seedDatabaseUrl || process.env.ALLOW_DESTRUCTIVE_SEED !== "true" ||
+    !["localhost", "127.0.0.1"].includes(new URL(seedDatabaseUrl).hostname)) {
+  throw new Error("Destructive seed is restricted to an explicitly approved local PostgreSQL database.");
+}
+
 const prisma = new PrismaClient();
 
 async function main() {

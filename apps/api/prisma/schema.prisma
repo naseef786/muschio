@@ -956,6 +956,8 @@ model Order {
   market            Market?         @relation(fields: [marketId], references: [id], onDelete: SetNull)
   customer          Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
   customerNotes     String?         @db.Text
+  guestAccessEpoch  Int             @default(1)
+  recoveryChallenges GuestOrderRecoveryChallenge[]
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
@@ -1655,4 +1657,24 @@ model NotificationOutbox {
   @@index([state, nextRetryAt])
   @@index([orderId, createdAt])
   @@index([providerMessageId])
+}
+
+model GuestOrderRecoveryChallenge {
+  id             String    @id @default(uuid())
+  orderId        String
+  emailHash      String
+  otpHash        String
+  magicTokenHash String    @unique
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(5)
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  revokedAt      DateTime?
+  ipAddressHash  String?
+  order          Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  createdAt      DateTime  @default(now())
+
+  @@index([orderId, createdAt])
+  @@index([emailHash, createdAt])
+  @@index([expiresAt])
 }

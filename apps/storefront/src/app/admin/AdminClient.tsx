@@ -24,5 +24,12 @@ const AdminDashboard = dynamic(
 );
 
 export function AdminClient() {
-  return <AdminDashboard />;
+  return <>
+    <AdminDashboard />
+    {process.env.NEXT_PUBLIC_APP_ENV === "local" && (
+      <div role="status" className="fixed bottom-0 right-0 z-[9999] rounded-tl-md bg-orange-900 px-3 py-2 text-xs font-semibold text-white">
+        LOCAL DEVELOPMENT · SHARED DATABASE
+      </div>
+    )}
+  </>;
 }

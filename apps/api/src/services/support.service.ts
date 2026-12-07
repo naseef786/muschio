@@ -88,6 +88,7 @@ export class SupportService {
     guestToken?: string;
     orderNumber?: string;
     returnRequestId?: string;
+    ownershipVerifiedByGrant?: boolean;
     subject?: string;
     message: string;
     clientMessageId?: string;
@@ -130,11 +131,11 @@ export class SupportService {
 
       const isSignedInOwner = Boolean(verifiedCustomerId && found.customerId === verifiedCustomerId);
 
-      if (!isSignedInOwner) {
+      if (!isSignedInOwner && !params.ownershipVerifiedByGrant) {
         throw new ApiError(
           403,
           "ORDER_ACCESS_DENIED",
-          "Sign in to the customer account that owns this order before linking it to support.",
+          "Order ownership verification is required before linking an order to support.",
         );
       }
       linkedOrder = {

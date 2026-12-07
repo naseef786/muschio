@@ -17,7 +17,7 @@ import {
   DeliveryService,
   PaymentService,
   storefrontProduct,
-  storefrontOrder,
+  storefrontCheckoutOrder,
   prisma,
   CloudinaryService,
   AdminService,
@@ -32,7 +32,10 @@ import {
   GiftCardService,
   NotificationService,
   NotificationEventType,
-  assertOrderOwner,
+  GuestOrderAccessService,
+  GUEST_SESSION_COOKIE_NAME,
+  isTrustedMutationOrigin,
+  parseCookies,
   createGuestSession,
   verifyStorefrontToken,
 } from "@muschio/api";
@@ -41,6 +44,10 @@ import {
   AdminCustomerListQuerySchema,
   AIScentConsultationInputSchema,
   CreateReviewInputSchema,
+  GuestOrderLinkExchangeSchema,
+  GuestRecoveryRequestSchema,
+  GuestRecoveryVerifySchema,
+  StorefrontPolicyConfigSchema,
 } from "@muschio/types";
 import { EmailService } from "@/lib/email-service";
 import { WhatsAppService } from "@/lib/whatsapp-service";
@@ -77,8 +84,8 @@ async function authorizeAdminRequest(req: NextRequest, route: string[]) {
 }
 
 
-function success(data: any, status = 200, headers?: Record<string, string>) {
-  return NextResponse.json(
+function success(data: any, status = 200, headers?: Record<string, string>, setCookies?: string[]) {
+  const response = NextResponse.json(
     { success: true, data },
     {
       status,
@@ -90,6 +97,12 @@ function success(data: any, status = 200, headers?: Record<string, string>) {
       },
     }
   );
+  if (setCookies && setCookies.length > 0) {
+    for (const cookieStr of setCookies) {
+      if (cookieStr) response.headers.append("Set-Cookie", cookieStr);
+    }
+  }
+  return response;
 }
 
 function error(code: string, message: string, status = 400) {
@@ -116,9 +129,12 @@ function revalidateCatalogPaths() {
 function getAuth(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
   const sessionHeader = req.headers.get("x-storefront-session");
+  const cookieHeader = req.headers.get("cookie");
+  const cookies = parseCookies(cookieHeader);
+  const orderAccessHeader = req.headers.get("x-order-access");
   const token = authHeader?.startsWith("Bearer ")
     ? authHeader.slice(7).trim()
-    : sessionHeader?.trim() || null;
+    : sessionHeader?.trim() || cookies[GUEST_SESSION_COOKIE_NAME]?.trim() || null;
 
   let customerId: string | undefined = undefined;
   let guestSessionId: string | undefined = undefined;
@@ -131,7 +147,28 @@ function getAuth(req: NextRequest) {
     }
   }
 
-  return { customerId, guestSessionId, token };
+  return { customerId, guestSessionId, token, cookieHeader, orderAccessHeader };
+}
+
+function getRequestIp(req: NextRequest): string {
+  return (
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    req.headers.get("x-real-ip")?.trim() ||
+    "local"
+  );
+}
+
+function assertCsrfOrigin(req: NextRequest): NextResponse | null {
+  if (
+    !isTrustedMutationOrigin({
+      origin: req.headers.get("origin"),
+      referer: req.headers.get("referer"),
+      host: req.headers.get("host"),
+    })
+  ) {
+    return error("CSRF_REJECTED", "Cross-origin state mutation blocked", 403);
+  }
+  return null;
 }
 
 function resolveConcentration(val: any): "EXTRAIT_DE_PARFUM" | "EAU_DE_PARFUM" | "EAU_DE_TOILETTE" | "EAU_DE_COLOGNE" | "PARFUM_OIL" | "ATTAR" | "DISCOVERY_SET" {
@@ -214,6 +251,7 @@ async function dispatchReturnNotifications(updated: any, body: any) {
   let eventType: NotificationEventType | null = null;
   if (pickupStatus === "FAILED_PICKUP") eventType = "RETURN_PICKUP_FAILED";
   else if (pickupStatus === "RESCHEDULED") eventType = "RETURN_PICKUP_RESCHEDULED";
+  else if (status === "AUTHORIZED") eventType = "RETURN_APPROVED";
   else if (status === "PICKUP_SCHEDULED" || pickupStatus === "PICKUP_SCHEDULED") eventType = "RETURN_PICKUP_SCHEDULED";
   else if (status === "IN_TRANSIT" || pickupStatus === "COLLECTED") eventType = "RETURN_COLLECTED";
   else if (status === "RECEIVED_AT_WAREHOUSE" || pickupStatus === "RECEIVED") eventType = "RETURN_RECEIVED";
@@ -593,28 +631,69 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       return success(cart);
     }
 
-    // 11. Orders (Customer Order History)
+    // 11. Orders (Customer & Verified Guest Session / Recovery Cookie History)
     if (path === "orders") {
-      const { customerId } = getAuth(req);
-      if (!customerId) return error("UNAUTHORIZED", "Client session required", 401);
+      const { customerId, guestSessionId, cookieHeader, orderAccessHeader } = getAuth(req);
+      const authorizedCookieIds = GuestOrderAccessService.extractAuthorizedOrderIdsFromCookies(
+        cookieHeader,
+        orderAccessHeader,
+      );
 
-      const customer = await prisma.customer.findUnique({ where: { id: customerId } });
+      if (!customerId && !guestSessionId && authorizedCookieIds.length === 0) {
+        return error("UNAUTHORIZED", "Client session required", 401);
+      }
+
+      const customer = customerId
+        ? await prisma.customer.findUnique({ where: { id: customerId } })
+        : null;
       const customerEmail = customer?.email?.toLowerCase()?.trim();
+
+      let reservedOrderIds: string[] = [];
+      if (guestSessionId) {
+        const reservations = await prisma.inventoryReservation.findMany({
+          where: { sessionId: guestSessionId, orderId: { not: null } },
+          distinct: ["orderId"],
+          take: 25,
+          select: { orderId: true },
+        });
+        reservedOrderIds = reservations.flatMap((r) => (r.orderId ? [r.orderId] : []));
+      }
+
+      const candidateIds = Array.from(new Set([...authorizedCookieIds, ...reservedOrderIds]));
+      if (!customerId && candidateIds.length === 0) {
+        return success([]);
+      }
 
       const orders = await prisma.order.findMany({
         where: {
           OR: [
-            { customerId },
+            ...(customerId ? [{ customerId }] : []),
             ...(customerEmail ? [{ guestEmail: { equals: customerEmail, mode: "insensitive" as const } }] : []),
+            ...(candidateIds.length > 0 ? [{ id: { in: candidateIds } }] : []),
           ],
         },
         include: {
-          items: true,
+          items: {
+            include: {
+              variant: {
+                include: {
+                  product: {
+                    select: {
+                      slug: true,
+                      images: true,
+                      brand: { select: { name: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
           payments: { include: { events: true }, orderBy: { createdAt: "desc" } },
           shippingAddress: true,
           fulfillments: {
             include: { shipments: true },
           },
+          customer: true,
           returnRequests: {
             include: {
               items: {
@@ -629,21 +708,100 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
         },
         orderBy: { createdAt: "desc" },
       });
-      const enrichedOrders = await Promise.all(
-        orders.map(async (ord) => ({
-          ...ord,
-          returnRequests: await ReturnsService.attachCustomerMetadata(ord.returnRequests || []),
-        })),
-      );
-      return success(enrichedOrders.map(storefrontOrder));
+
+      const verifiedOrders = [];
+      for (const ord of orders) {
+        const authz = await GuestOrderAccessService.authorizeOrderActor({
+          order: ord,
+          customerId,
+          guestSessionId,
+          cookieHeader,
+          orderAccessHeader,
+        });
+        if (!authz.authorized) continue;
+        verifiedOrders.push(
+          await CheckoutService.enrichOrderForStorefront(ord, {
+            isAdmin: false,
+            accessMode: authz.mode,
+          }),
+        );
+      }
+
+      return success(verifiedOrders);
     }
+
+    // 11a. Downloadable / Printable Official Order Receipt (HTML)
+    if (route[0] === "orders" && route[1] && route[2] === "receipt") {
+      const cleanIdentifier = decodeURIComponent(route[1] || "").trim();
+      const order = await GuestOrderAccessService.findOrderForPublicIdentifier(cleanIdentifier);
+      if (!order) return error("ORDER_NOT_FOUND", "Order not found", 404);
+
+      const admin = await verifyAdminAuth(req);
+      const auth = getAuth(req);
+      const trackToken = url.searchParams.get("token") || url.searchParams.get("access");
+      const authz = await GuestOrderAccessService.authorizeOrderActor({
+        order,
+        isAdmin: Boolean(admin),
+        customerId: auth.customerId,
+        guestSessionId: auth.guestSessionId,
+        cookieHeader: auth.cookieHeader,
+        orderAccessHeader: auth.orderAccessHeader,
+        trackToken,
+      });
+
+      if (!authz.authorized) {
+        if (authz.failureReason === "EXPIRED") {
+          return error("ORDER_LINK_EXPIRED", "Order access link has expired.", 401);
+        }
+        if (authz.failureReason === "REVOKED") {
+          return error("ORDER_LINK_REVOKED", "Order access link is no longer active.", 401);
+        }
+        return error("ORDER_NOT_FOUND", "Order not found", 404);
+      }
+
+      const [enriched, policy] = await Promise.all([
+        CheckoutService.enrichOrderForStorefront(order, {
+          isAdmin: Boolean(admin),
+          accessMode: authz.mode,
+        }),
+        SettingsService.getPolicySettings(),
+      ]);
+
+      const locale = url.searchParams.get("locale") === "ar" ? "ar" : "en";
+      const html = GuestOrderAccessService.renderReceiptHtml({
+        order: enriched,
+        policy,
+        locale,
+      });
+
+      const download = url.searchParams.get("download") === "1" || url.searchParams.get("download") === "true";
+      return new NextResponse(html, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+          ...(download
+            ? {
+                "Content-Disposition": `attachment; filename="Muschio-Receipt-${order.orderNumber}.html"`,
+              }
+            : {}),
+        },
+      });
+    }
+
     // 11b. Single Order Lookup & Real-Time Tracking
     // Supports:
     //  - /orders/:orderNumber (used by muschioApi.getOrder)
     //  - /orders/lookup/:orderNumber (used by muschioApi.getOrderTracking)
     //  - /orders/live/:orderNumber (used by live polling streams)
     const isSingleOrderLookup =
-      (route[0] === "orders" && route[1] && route[1] !== "lookup" && route[1] !== "live") ||
+      (route[0] === "orders" &&
+        route.length === 2 &&
+        route[1] &&
+        route[1] !== "lookup" &&
+        route[1] !== "live" &&
+        route[1] !== "recovery" &&
+        route[1] !== "cancel") ||
       (route[0] === "orders" && (route[1] === "lookup" || route[1] === "live") && Boolean(route[2]));
 
     if (isSingleOrderLookup) {
@@ -651,6 +809,19 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
         route[1] === "lookup" || route[1] === "live" ? route[2] : route[1];
       const cleanIdentifier = decodeURIComponent(orderIdentifier || "").trim();
       const upperIdentifier = cleanIdentifier.toUpperCase();
+
+      // Verify access authorization (BOLA / IDOR protection)
+      const admin = await verifyAdminAuth(req);
+      const auth = getAuth(req);
+      const trackToken = url.searchParams.get("token") || url.searchParams.get("access");
+      const authorizedCookieIds = GuestOrderAccessService.extractAuthorizedOrderIdsFromCookies(
+        auth.cookieHeader,
+        auth.orderAccessHeader,
+      );
+
+      if (!admin && !auth.customerId && !auth.guestSessionId && !trackToken && authorizedCookieIds.length === 0) {
+        return error("SESSION_REQUIRED", "A verified session or order recovery verification is required.", 401);
+      }
 
       // Support direct lookup by RMA reference (RET-YYYY-XXXX) or Reverse Logistics Tracking (DXB-RET-XXXX)
       let resolvedOrderId: string | null = null;
@@ -739,204 +910,31 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       });
       if (!order) return error("ORDER_NOT_FOUND", "Order not found", 404);
 
-      // Verify access authorization (BOLA / IDOR protection)
-      const admin = await verifyAdminAuth(req);
-      const auth = getAuth(req);
-      const trackToken = url.searchParams.get("token");
-      let isAuthorized = false;
-      if (admin) {
-        isAuthorized = true;
-      } else if (order.customerId && auth.customerId && order.customerId === auth.customerId) {
-        isAuthorized = true;
-      } else if (NotificationService.verifyGuestTrackToken(trackToken, order)) {
-        isAuthorized = true;
-      } else {
-        try {
-          if (!auth.guestSessionId) throw new Error("Missing storefront session");
-          await assertOrderOwner(order.id, auth.guestSessionId, auth.customerId);
-          isAuthorized = true;
-        } catch {
-          isAuthorized = false;
-        }
-      }
+      const authz = await GuestOrderAccessService.authorizeOrderActor({
+        order,
+        isAdmin: Boolean(admin),
+        customerId: auth.customerId,
+        guestSessionId: auth.guestSessionId,
+        cookieHeader: auth.cookieHeader,
+        orderAccessHeader: auth.orderAccessHeader,
+        trackToken,
+      });
 
-      if (!isAuthorized) {
+      if (!authz.authorized) {
+        if (authz.failureReason === "EXPIRED") {
+          return error("ORDER_LINK_EXPIRED", "This order link has expired. Verify your order number and checkout email to regain access.", 401);
+        }
+        if (authz.failureReason === "REVOKED") {
+          return error("ORDER_LINK_REVOKED", "This order access link is no longer active. Verify your order number and checkout email to regain access.", 401);
+        }
         return error("ORDER_NOT_FOUND", "Order not found", 404);
       }
 
-      // Fetch all real-time business events logged for this order
-      const businessEvents = await prisma.businessEvent.findMany({
-        where: {
-          aggregateType: "ORDER",
-          aggregateId: order.id,
-        },
-        orderBy: { createdAt: "asc" },
+      const enriched = await CheckoutService.enrichOrderForStorefront(order, {
+        isAdmin: Boolean(admin),
+        accessMode: authz.mode,
       });
-
-      const customerSafeReturnRequests = admin
-        ? await ReturnsService.getReturnRequests().then((all) => all.filter((r) => r.orderId === order.id))
-        : await ReturnsService.attachCustomerMetadata(order.returnRequests || []);
-      const base = storefrontOrder({ ...order, returnRequests: customerSafeReturnRequests });
-      const shipment = order.fulfillments?.[0]?.shipments?.[0];
-      const trackingNumber =
-        shipment?.trackingNumber ||
-        (["SHIPPED", "DELIVERED"].includes(order.status)
-          ? `DXB-VIP-${order.orderNumber.replace(/[^0-9]/g, "").slice(-6) || "882104"}`
-          : null);
-
-      // Construct clear, simple milestone events
-      const events: Array<{
-        id: string;
-        status: string;
-        titleEn: string;
-        titleAr: string;
-        descriptionEn: string;
-        descriptionAr: string;
-        timestamp: string;
-        completed: boolean;
-      }> = [
-          {
-            id: `evt_created_${order.id}`,
-            status: "PENDING",
-            titleEn: "Order Placed & Confirmed",
-            titleAr: "تم استلام الطلب وتأكيده",
-            descriptionEn: `Order #${order.orderNumber} has been received and confirmed.`,
-            descriptionAr: `تم استلام طلبك رقم #${order.orderNumber} بنجاح وحجز المنتجات.`,
-            timestamp: order.createdAt.toISOString(),
-            completed: true,
-          },
-        ];
-
-      const capturedPayment = order.payments?.find((p) => p.status === "CAPTURED");
-      if (capturedPayment || ["PAID", "FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status)) {
-        events.push({
-          id: `evt_paid_${order.id}`,
-          status: "PAID",
-          titleEn: "Payment Successful",
-          titleAr: "تم الدفع بنجاح",
-          descriptionEn: `Payment of ${order.currency} ${Number(order.totalAmount).toLocaleString()} was received successfully.`,
-          descriptionAr: `تم تأكيد استلام مبلغ ${Number(order.totalAmount).toLocaleString()} ${order.currency} بنجاح.`,
-          timestamp: capturedPayment?.createdAt ? capturedPayment.createdAt.toISOString() : order.createdAt.toISOString(),
-          completed: true,
-        });
-      }
-
-      if (["FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status)) {
-        events.push({
-          id: `evt_fulfilling_${order.id}`,
-          status: "FULFILLING",
-          titleEn: "Preparing & Packaging",
-          titleAr: "جاري تجهيز وتغليف الطلب",
-          descriptionEn: "Your perfumes are being carefully checked and packaged.",
-          descriptionAr: "نقوم الآن بفحص وتغليف طلبك بكل عناية.",
-          timestamp: order.updatedAt.toISOString(),
-          completed: true,
-        });
-      }
-
-      if (["SHIPPED", "DELIVERED"].includes(order.status)) {
-        events.push({
-          id: `evt_shipped_${order.id}`,
-          status: "SHIPPED",
-          titleEn: "Shipped & On The Way",
-          titleAr: "تم الشحن وهو في الطريق إليك",
-          descriptionEn: `Handed over to ${shipment?.carrier ? String(shipment.carrier).replace("_", " ") : "Courier"} (Tracking: ${trackingNumber}).`,
-          descriptionAr: `تم تسليم الشحنة لشركة الشحن برقم تتبع: ${trackingNumber}.`,
-          timestamp: shipment?.shippedAt ? shipment.shippedAt.toISOString() : order.updatedAt.toISOString(),
-          completed: true,
-        });
-      }
-
-      if (order.status === "DELIVERED") {
-        events.push({
-          id: `evt_delivered_${order.id}`,
-          status: "DELIVERED",
-          titleEn: "Delivered",
-          titleAr: "تم التوصيل بنجاح",
-          descriptionEn: "Your package has been safely delivered to your doorstep.",
-          descriptionAr: "تم توصيل الطلب بنجاح إلى باب منزلك.",
-          timestamp: shipment?.deliveredAt ? shipment.deliveredAt.toISOString() : order.updatedAt.toISOString(),
-          completed: true,
-        });
-      }
-
-      // Add any additional custom business events (strictly stripping internal staff notes for non-admins!)
-      for (const be of businessEvents) {
-        if (!admin && (be.eventName === "ORDER_INTERNAL_NOTE" || (be.payload as any)?.isInternal)) {
-          continue;
-        }
-        if (!events.some((e) => e.titleEn.toLowerCase().includes(be.eventName.toLowerCase()))) {
-          events.push({
-            id: be.id,
-            status: (be.payload as any)?.newStatus || order.status,
-            titleEn: (be.payload as any)?.reason || be.eventName.replace(/_/g, " "),
-            titleAr: "تحديث المسار الملكي للشحنة",
-            descriptionEn: `Status updated to ${(be.payload as any)?.newStatus || order.status} by Muschio Logistics.`,
-            descriptionAr: `تم تحديث مسار الشحنة في النظام.`,
-            timestamp: be.createdAt.toISOString(),
-            completed: true,
-          });
-        }
-      }
-
-      const maskPhone = (phone: string | null) => {
-        if (!phone) return null;
-        if (admin) return phone;
-        const digits = phone.replace(/[^0-9]/g, "");
-        if (digits.length <= 4) return "****";
-        return phone.slice(0, 4) + " ••• ••" + digits.slice(-2);
-      };
-
-      const maskAddress = (addr: any) => {
-        if (!addr) return null;
-        if (admin) return addr;
-        return {
-          ...addr,
-          streetAddress: "Private Client Address (Verified)",
-          apartment: null,
-          phone: maskPhone(addr.phone),
-        };
-      };
-
-      const safePayments = admin
-        ? order.payments
-        : order.payments.map((payment) => ({
-          provider: payment.provider,
-          status: payment.status,
-          amount: Number(payment.amount),
-          currency: payment.currency,
-        }));
-
-      return success({
-        ...base,
-        payments: safePayments,
-        paymentDetails: base.paymentDetails,
-        paymentMethod: base.paymentMethod,
-        items: order.items.map((item: any) => ({
-          id: item.id,
-          productNameEn: item.productNameEn,
-          productNameAr: item.productNameAr,
-          brandName: item.brandName || item.variant?.product?.brand?.name || "Haute Parfumerie",
-          sizeLabel: item.sizeLabel || "Standard Flacon",
-          quantity: item.quantity,
-          unitPrice: Number(item.unitPrice || (item.totalPrice ? Number(item.totalPrice) / (item.quantity || 1) : 0)),
-          totalPrice: Number(item.totalPrice),
-          image: item.variant?.product?.images?.[0] || "/product-placeholder.svg",
-          slug: item.variant?.product?.slug || null,
-        })),
-        shippingAddress: maskAddress(order.shippingAddress),
-        customerName: admin ? (order.shippingAddress?.fullName || order.customer?.firstName || "Client") : "Private Client",
-        customerEmail: admin ? (order.guestEmail || order.customer?.email || null) : undefined,
-        customerPhone: maskPhone(order.shippingAddress?.phone || order.customer?.phone || null),
-        trackingNumber,
-        carrier: shipment?.carrier ? String(shipment.carrier).replace("_", " ") : "Muschio UAE Climate Courier",
-        estimatedDelivery:
-          shipment?.estimatedDelivery ||
-          new Date(order.createdAt.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString(),
-        createdAt: order.createdAt.toISOString(),
-        updatedAt: order.updatedAt.toISOString(),
-        events: events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()),
-      });
+      return success(enriched);
     }
 
     // 12. Payment Availability (Server-Authoritative Hierarchy)
@@ -1211,6 +1209,44 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     }
 
     // 15b. Single Admin Order Detailed Inspection
+    if (route[0] === "admin" && route[1] === "orders" && route[2] && route[3] === "customer-link") {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(route[2])) {
+        return error("INVALID_INPUT", "Order ID is invalid", 400);
+      }
+      const order = await prisma.order.findUnique({
+        where: { id: route[2] },
+        select: { id: true, orderNumber: true, guestEmail: true, guestAccessEpoch: true, customer: { select: { email: true } } },
+      });
+      if (!order) return error("ORDER_NOT_FOUND", "Order not found", 404);
+      const email = order.guestEmail || order.customer?.email;
+      if (!email) return error("ORDER_EMAIL_MISSING", "This order has no email for secure access", 409);
+      const admin = await verifyAdminAuth(req);
+      const token = NotificationService.signGuestTrackToken(
+        order.id,
+        order.orderNumber,
+        email,
+        order.guestAccessEpoch ?? 1,
+        72,
+      );
+      if (admin?.id) {
+        await prisma.auditLog.create({
+          data: {
+            adminUserId: admin.id,
+            action: "ORDER_CUSTOMER_LINK_GENERATED",
+            resourceType: "ORDER",
+            resourceId: order.id,
+            diff: { orderNumber: order.orderNumber, epoch: order.guestAccessEpoch ?? 1, ttlHours: 72 } as any,
+          },
+        }).catch(() => null);
+      }
+      return success({
+        orderNumber: order.orderNumber,
+        token,
+        expiresInHours: 72,
+        epoch: order.guestAccessEpoch ?? 1,
+      });
+    }
+
     if (route[0] === "admin" && route[1] === "orders" && route[2] && route[2] !== "live") {
       const orderIdOrNum = route[2];
       const order = await prisma.order.findFirst({
@@ -1389,6 +1425,28 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       return success({ settings, availability, history });
     }
 
+    if (path === "admin/delivery/settings") {
+      return success(await DeliveryService.getSettings());
+    }
+
+    if (path === "policies") {
+      const [policies, storeSettings, delivery] = await Promise.all([
+        SettingsService.getPolicySettings(),
+        SettingsService.getSettings(),
+        DeliveryService.getSettings(),
+      ]);
+      return success({
+        ...policies,
+        freeShippingThreshold: storeSettings.freeShippingThreshold,
+        deliveryEnabled: delivery.enabled,
+        deliveryServices: delivery.rules,
+      });
+    }
+
+    if (path === "admin/policies") {
+      return success(await SettingsService.getPolicySettings());
+    }
+
     if (path === "admin/payments/health") {
       return success(await PaymentService.getHealthSnapshot());
     }
@@ -1529,7 +1587,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
     // 1. Guest Session
     if (path === "sessions/guest") {
-      return success({ token: createGuestSession() });
+      const token = createGuestSession();
+      const setCookie = GuestOrderAccessService.buildGuestSessionSetCookie(token);
+      return success({ token }, 200, undefined, [setCookie]);
     }
 
     // 2. Auth: Customer & Admin Login
@@ -1578,7 +1638,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     if (path === "delivery/quote") {
       const country = body.country || "AE";
       const subtotal = Number(body.subtotal || 0);
-      const quote = DeliveryService.quote({ country, subtotal, currency: "AED" });
+      const quote = await DeliveryService.quote({ country, subtotal, currency: "AED" });
       const firstService = quote.services[0] || null;
 
       return success({
@@ -1608,6 +1668,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
     // 6. Cart Items Add
     if (path === "cart/items") {
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
       const { customerId, guestSessionId } = getAuth(req);
       if (!customerId && !guestSessionId) {
         return error("UNAUTHORIZED", "A verified storefront session is required", 401);
@@ -1629,7 +1692,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
     // 7. Checkout Process
     if (path === "checkout") {
-      const { customerId, guestSessionId } = getAuth(req);
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
+      const { customerId, guestSessionId, cookieHeader } = getAuth(req);
       if (!customerId && !guestSessionId) {
         return error("UNAUTHORIZED", "A verified storefront session is required", 401);
       }
@@ -1649,7 +1715,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
             }
             if (prior.orderId) {
               const priorOrder = await CheckoutService.getOrderById(prior.orderId);
-              if (priorOrder) return success(storefrontOrder(priorOrder), 200);
+              if (priorOrder) return success(storefrontCheckoutOrder(priorOrder), 200);
             }
             return error("CHECKOUT_IN_PROGRESS", "This checkout is already being processed. Please wait for its status to update.", 409);
           }
@@ -1721,7 +1787,22 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           });
         }
 
-        return success(storefrontOrder(orderToLog), 201);
+        const grant = GuestOrderAccessService.buildOrderAccessSetCookie(
+          cookieHeader,
+          {
+            orderId: orderToLog.id,
+            orderNumber: orderToLog.orderNumber,
+            epoch: (orderToLog as any).guestAccessEpoch ?? 1,
+            mode: "CHECKOUT_SESSION",
+          },
+          48,
+        );
+        const setCookies = [grant.cookieHeader];
+        if (!customerId && guestSessionId && req.headers.get("x-storefront-session")) {
+          setCookies.push(GuestOrderAccessService.buildGuestSessionSetCookie(getAuth(req).token || createGuestSession()));
+        }
+        const checkoutPayload = storefrontCheckoutOrder(orderToLog);
+        return success({ ...checkoutPayload, orderAccessToken: grant.orderAccessToken }, 201, undefined, setCookies);
       } catch (err: any) {
         if (idempotencyKey && err?.code === "P2002") {
           const existing = await prisma.idempotencyKey.findUnique({ where: { key: idempotencyKey } });
@@ -1731,7 +1812,20 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           }
           if (prior?.orderId) {
             const priorOrder = await CheckoutService.getOrderById(prior.orderId);
-            if (priorOrder) return success(storefrontOrder(priorOrder), 200);
+            if (priorOrder) {
+              const grant = GuestOrderAccessService.buildOrderAccessSetCookie(
+                cookieHeader,
+                {
+                  orderId: priorOrder.id,
+                  orderNumber: priorOrder.orderNumber,
+                  epoch: (priorOrder as any).guestAccessEpoch ?? 1,
+                  mode: "CHECKOUT_SESSION",
+                },
+                48,
+              );
+              const payload = storefrontCheckoutOrder(priorOrder);
+              return success({ ...payload, orderAccessToken: grant.orderAccessToken }, 200, undefined, [grant.cookieHeader]);
+            }
           }
           return error("CHECKOUT_IN_PROGRESS", "This checkout is already being processed. Please wait for its status to update.", 409);
         }
@@ -1748,32 +1842,73 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
     // 7b. Payment Session Initiation (Stripe Hosted Checkout / Apple Pay / Google Pay)
     if (path === "payments/session") {
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
       const { orderId, amount, currency, method, returnUrl, cancelUrl, customerEmail, customerPhone } = body || {};
       if (!orderId) {
         return error("INVALID_INPUT", "orderId is required", 400);
       }
 
+      const auth = getAuth(req);
+      const orderRecord = await prisma.order.findUnique({
+        where: { id: String(orderId) },
+        select: { id: true, orderNumber: true, customerId: true, guestEmail: true, guestAccessEpoch: true, customer: { select: { email: true } } },
+      });
+      if (!orderRecord) {
+        return error("ORDER_NOT_FOUND", "Order not found", 404);
+      }
+
+      const authz = await GuestOrderAccessService.authorizeOrderActor({
+        order: orderRecord,
+        customerId: auth.customerId,
+        guestSessionId: auth.guestSessionId,
+        cookieHeader: auth.cookieHeader,
+        orderAccessHeader: auth.orderAccessHeader,
+        trackToken: typeof body?.token === "string" ? body.token : null,
+      });
+      if (!authz.authorized) {
+        return error("UNAUTHORIZED", "Verified order ownership is required to initiate payment.", 401);
+      }
+
+      const grant = GuestOrderAccessService.buildOrderAccessSetCookie(
+        auth.cookieHeader,
+        {
+          orderId: orderRecord.id,
+          orderNumber: orderRecord.orderNumber,
+          epoch: orderRecord.guestAccessEpoch ?? 1,
+          mode: "CHECKOUT_SESSION",
+        },
+        48,
+      );
+
       // If Cash On Delivery or VIP Concierge payment
       if (method === "CASH_ON_DELIVERY" || method === "COD") {
-        return success({
-          id: `cod_${Date.now()}`,
-          redirectUrl: returnUrl,
-          status: "pending_cod",
-        });
+        return success(
+          {
+            id: `cod_${Date.now()}`,
+            redirectUrl: returnUrl,
+            status: "pending_cod",
+          },
+          200,
+          undefined,
+          [grant.cookieHeader],
+        );
       }
 
       try {
+        const normalizedMethod = String(method || "CREDIT_CARD").toUpperCase();
         const session = await (PaymentService as any).initiatePayment({
           orderId,
           amount: Number(amount),
           currency: currency || "AED",
-          method: "CREDIT_CARD",
+          method: normalizedMethod,
           returnUrl,
           cancelUrl,
           customerEmail,
           customerPhone,
         });
-        return success(session);
+        return success(session, 200, undefined, [grant.cookieHeader]);
       } catch (err: any) {
         console.error("Stripe initiation error:", err?.message || err);
         return error("PAYMENT_SESSION_FAILED", err?.message || "Failed to initiate payment session", err?.statusCode || 500);
@@ -1788,43 +1923,219 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       }
 
       try {
+        const auth = getAuth(req);
         const verifyRes = await (PaymentService as any).verifyPaymentSession(sessionId);
-        if (verifyRes.paid && verifyRes.order) {
-          const paidOrder = verifyRes.order;
+        const targetOrder = verifyRes?.order || null;
+        const setCookies: string[] = [];
+        let orderAccessToken: string | undefined;
 
+        if (targetOrder) {
+          const grant = GuestOrderAccessService.buildOrderAccessSetCookie(
+            auth.cookieHeader,
+            {
+              orderId: targetOrder.id,
+              orderNumber: targetOrder.orderNumber,
+              epoch: (targetOrder as any).guestAccessEpoch ?? 1,
+              mode: "CHECKOUT_SESSION",
+            },
+            48,
+          );
+          setCookies.push(grant.cookieHeader);
+          orderAccessToken = grant.orderAccessToken;
+        }
+
+        const enrichedOrder = targetOrder
+          ? await CheckoutService.enrichOrderForStorefront(targetOrder, {
+              accessMode: "CHECKOUT_SESSION",
+            })
+          : null;
+
+        if (verifyRes.paid && targetOrder) {
           // Dispatch confirmation email & admin alert if newly paid
           if (verifyRes.isNewlyPaid) {
             try {
               await Promise.allSettled([
                 NotificationService.notifyOrderEvent({
                   eventType: "PAYMENT_CONFIRMED",
-                  eventKey: `order:${paidOrder.id}:paid`,
-                  order: paidOrder,
+                  eventKey: `order:${targetOrder.id}:paid`,
+                  order: targetOrder,
                 }),
-                EmailService.sendAdminOrderAlert(paidOrder),
-                WhatsAppService.sendOrderConfirmation(paidOrder),
-                WhatsAppService.sendAdminOrderAlert(paidOrder),
+                EmailService.sendAdminOrderAlert(targetOrder),
+                WhatsAppService.sendOrderConfirmation(targetOrder),
+                WhatsAppService.sendAdminOrderAlert(targetOrder),
               ]);
             } catch (notifyErr) {
               console.error("Payment confirmation notification error:", notifyErr);
             }
           }
 
-          return success({
-            paid: true,
-            status: "PAID",
-            order: storefrontOrder(paidOrder),
-          });
+          return success(
+            {
+              paid: true,
+              status: "PAID",
+              paymentState: "PAID",
+              orderAccessToken,
+              order: enrichedOrder,
+            },
+            200,
+            undefined,
+            setCookies,
+          );
         }
 
-        return success({
-          paid: false,
-          status: verifyRes.status || "UNPAID",
-        });
+        return success(
+          {
+            paid: false,
+            status: verifyRes.status || "UNPAID",
+            sessionStatus: verifyRes.sessionStatus || null,
+            paymentState:
+              verifyRes.sessionStatus === "expired"
+                ? "EXPIRED"
+                : verifyRes.status === "FAILED"
+                ? "FAILED"
+                : "PROCESSING",
+            orderAccessToken,
+            order: enrichedOrder,
+          },
+          200,
+          undefined,
+          setCookies,
+        );
       } catch (err: any) {
         console.error("Payment session verification failed:", err);
         return error("PAYMENT_VERIFICATION_FAILED", err?.message || "Verification failed", err?.statusCode || 400);
       }
+    }
+
+    // 7e. Self-Service Guest Order Recovery & Cross-Device Access Exchange
+    if (path === "orders/recovery/request") {
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
+      const parsed = GuestRecoveryRequestSchema.safeParse(body || {});
+      if (!parsed.success) {
+        return error("INVALID_INPUT", parsed.error.issues[0]?.message || "Valid order number and email are required.", 400);
+      }
+
+      const policy = await SettingsService.getPolicySettings();
+      await GuestOrderAccessService.requestRecoveryChallenge({
+        orderNumber: parsed.data.orderNumber,
+        email: parsed.data.email,
+        locale: parsed.data.locale,
+        ipAddress: getRequestIp(req),
+        dispatchEmail: async (ctx) => {
+          await NotificationService.notifyOrderEvent({
+            eventType: "GUEST_ORDER_ACCESS_VERIFICATION",
+            eventKey: `order:${ctx.orderId}:recovery:${Date.now()}`,
+            order: {
+              id: ctx.orderId,
+              orderNumber: ctx.orderNumber,
+              customerId: ctx.customerId,
+              guestEmail: ctx.recipientEmail,
+              guestAccessEpoch: 1,
+              customer: { firstName: ctx.customerName, email: ctx.recipientEmail },
+              shippingAddress: { fullName: ctx.customerName, email: ctx.recipientEmail },
+            },
+            extra: {
+              locale: ctx.locale,
+              otpCode: ctx.otpCode,
+              magicLinkUrl: ctx.magicLinkUrl,
+              expiryMinutes: ctx.expiryMinutes,
+            },
+          });
+        },
+      });
+
+      return success({
+        submitted: true,
+        expiresInMinutes: policy.guestOtpExpiryMinutes,
+        message: "If an order matches those details, we have sent a 6-digit verification code and secure access link to your email.",
+      });
+    }
+
+    if (path === "orders/recovery/verify") {
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
+      const parsed = GuestRecoveryVerifySchema.safeParse(body || {});
+      if (!parsed.success) {
+        return error("INVALID_INPUT", parsed.error.issues[0]?.message || "Valid verification code, order number, and email are required.", 400);
+      }
+
+      const auth = getAuth(req);
+      const verified =
+        "token" in parsed.data
+          ? await GuestOrderAccessService.exchangeAccessOrMagicToken({
+              token: parsed.data.token,
+            })
+          : await GuestOrderAccessService.verifyRecoveryOtp(parsed.data);
+      const grant = GuestOrderAccessService.buildOrderAccessSetCookie(
+        auth.cookieHeader,
+        {
+          orderId: verified.orderId,
+          orderNumber: verified.orderNumber,
+          epoch: verified.epoch,
+          mode: verified.mode,
+        },
+        48,
+      );
+      const fullOrder = await GuestOrderAccessService.findOrderForPublicIdentifier(verified.orderNumber);
+      const enriched = fullOrder
+        ? await CheckoutService.enrichOrderForStorefront(fullOrder, { accessMode: verified.mode })
+        : null;
+
+      return success(
+        {
+          verified: true,
+          orderNumber: verified.orderNumber,
+          mode: verified.mode,
+          orderAccessToken: grant.orderAccessToken,
+          order: enriched,
+        },
+        200,
+        undefined,
+        [grant.cookieHeader],
+      );
+    }
+
+    if (path === "orders/recovery/exchange") {
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
+      const parsed = GuestOrderLinkExchangeSchema.safeParse(body || {});
+      if (!parsed.success) {
+        return error("INVALID_INPUT", "Access token is required", 400);
+      }
+
+      const auth = getAuth(req);
+      const verified = await GuestOrderAccessService.exchangeAccessOrMagicToken(parsed.data);
+      const grant = GuestOrderAccessService.buildOrderAccessSetCookie(
+        auth.cookieHeader,
+        {
+          orderId: verified.orderId,
+          orderNumber: verified.orderNumber,
+          epoch: verified.epoch,
+          mode: verified.mode,
+        },
+        48,
+      );
+      const fullOrder = await GuestOrderAccessService.findOrderForPublicIdentifier(verified.orderNumber);
+      const enriched = fullOrder
+        ? await CheckoutService.enrichOrderForStorefront(fullOrder, { accessMode: verified.mode })
+        : null;
+
+      return success(
+        {
+          verified: true,
+          orderNumber: verified.orderNumber,
+          mode: verified.mode,
+          orderAccessToken: grant.orderAccessToken,
+          order: enriched,
+        },
+        200,
+        undefined,
+        [grant.cookieHeader],
+      );
     }
 
     // 7d. Stripe Webhook Handler (PCI-DSS & SCA Compliant Settlement)
@@ -3072,38 +3383,33 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
     // 17. Customer Order Cancellation / Pre-Dispatch Request
     if (path === "orders/cancel") {
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
       const { orderNumber, reason, token: guestTrackToken } = body || {};
       if (!orderNumber) return error("INVALID_INPUT", "Order number is required", 400);
       const auth = getAuth(req);
-      let guestEmailVerified: string | undefined;
-      if (!auth.customerId) {
-        const ordRow = await prisma.order.findUnique({
-          where: { orderNumber: String(orderNumber).trim() },
-          include: { customer: true },
-        });
-        let allowed = false;
-        if (ordRow && NotificationService.verifyGuestTrackToken(guestTrackToken, ordRow)) {
-          allowed = true;
-        } else if (ordRow && auth.guestSessionId) {
-          try {
-            await assertOrderOwner(ordRow.id, auth.guestSessionId, auth.customerId);
-            allowed = true;
-          } catch {
-            allowed = false;
-          }
-        }
-        if (!allowed || !ordRow) {
-          return error("SESSION_REQUIRED", "A signed storefront session or verified tracking token is required", 401);
-        }
-        guestEmailVerified = ordRow.guestEmail || ordRow.customer?.email || undefined;
+      const ordRow = await CheckoutService.getOrderByNumber(String(orderNumber).trim());
+      if (!ordRow) return error("ORDER_NOT_FOUND", "Order not found", 404);
+
+      const authz = await GuestOrderAccessService.authorizeOrderActor({
+        order: ordRow,
+        customerId: auth.customerId,
+        guestSessionId: auth.guestSessionId,
+        cookieHeader: auth.cookieHeader,
+        orderAccessHeader: auth.orderAccessHeader,
+        trackToken: typeof guestTrackToken === "string" ? guestTrackToken : null,
+      });
+      if (!authz.authorized) {
+        return error("SESSION_REQUIRED", "Verified order ownership or recovery verification is required", 401);
       }
 
       const res = await OrderLifecycleService.customerCancelOrRequest({
-        orderNumber,
+        orderNumber: ordRow.orderNumber,
         reason,
         customerId: auth.customerId,
         guestSessionId: auth.guestSessionId,
-        email: guestEmailVerified,
+        ownershipVerifiedByGrant: true,
       } as any);
 
       const fullOrder = await CheckoutService.getOrderById(res.order.id).catch(() => res.order);
@@ -3397,6 +3703,36 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       return success(updated);
     }
 
+    if (path === "admin/delivery/settings") {
+      const admin = await verifyAdminAuth(req);
+      return success(await DeliveryService.updateSettings(body, admin?.id));
+    }
+
+    if (path === "admin/policies") {
+      const admin = await verifyAdminAuth(req);
+      const parsed = StorefrontPolicyConfigSchema.safeParse(body || {});
+      if (!parsed.success) {
+        return error("INVALID_INPUT", parsed.error.issues[0]?.message || "Invalid policy configuration", 400);
+      }
+      const updated = await SettingsService.updatePolicySettings(parsed.data, {
+        id: admin?.id,
+        email: admin?.email,
+        reason: body?.reason,
+      });
+      revalidateCatalogPaths();
+      return success(updated);
+    }
+
+    if (route[0] === "admin" && route[1] === "orders" && route[2] && route[3] === "revoke-access") {
+      const admin = await verifyAdminAuth(req);
+      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(route[2])) {
+        return error("INVALID_INPUT", "Order ID is invalid", 400);
+      }
+      const revoked = await GuestOrderAccessService.revokeOrderAccess(route[2], admin.id);
+      return success(revoked);
+    }
+
     if (path === "admin/design-config/draft") {
       const admin = await verifyAdminAuth(req);
       const saved = await SettingsService.saveDesignDraft(body, {
@@ -3583,34 +3919,40 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
     // 26. Customer Return Request (Ownership + Delivered + Remaining Qty Enforced)
     if (path === "returns") {
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
       const auth = getAuth(req);
       let resolvedOrderId = body.orderId ? String(body.orderId) : "";
       if (!resolvedOrderId && body.orderNumber) {
-        const ord = await prisma.order.findUnique({
-          where: { orderNumber: String(body.orderNumber).trim() },
-          select: { id: true },
-        });
+        const ord = await CheckoutService.getOrderByNumber(String(body.orderNumber).trim());
         if (ord) resolvedOrderId = ord.id;
       }
       if (!resolvedOrderId) return error("MISSING_ORDER_ID", "orderId is required", 400);
 
-      let verifiedGuestEmail = body.email as string | undefined;
-      if (!auth.customerId && !auth.guestSessionId) {
-        const ordRow = await prisma.order.findUnique({
-          where: { id: resolvedOrderId },
-          include: { customer: true },
-        });
-        if (!ordRow || !NotificationService.verifyGuestTrackToken(body.token, ordRow)) {
-          return error("SESSION_REQUIRED", "A signed storefront session is required", 401);
-        }
-        verifiedGuestEmail = ordRow.guestEmail || ordRow.customer?.email || undefined;
+      const ordRow = await prisma.order.findUnique({
+        where: { id: resolvedOrderId },
+        include: { customer: true },
+      });
+      if (!ordRow) return error("ORDER_NOT_FOUND", "Order not found", 404);
+
+      const authz = await GuestOrderAccessService.authorizeOrderActor({
+        order: ordRow,
+        customerId: auth.customerId,
+        guestSessionId: auth.guestSessionId,
+        cookieHeader: auth.cookieHeader,
+        orderAccessHeader: auth.orderAccessHeader,
+        trackToken: typeof body?.token === "string" ? body.token : null,
+      });
+      if (!authz.authorized) {
+        return error("SESSION_REQUIRED", "Verified order ownership is required before requesting a return", 401);
       }
 
       const returnReq = await ReturnsService.requestReturn({
         orderId: resolvedOrderId,
         customerId: auth.customerId,
         guestSessionId: auth.guestSessionId,
-        email: verifiedGuestEmail,
+        ownershipVerifiedByGrant: true,
         phone: body.phone,
         reason: body.reason || "Return request",
         requestedAction: body.requestedAction || "REFUND",
@@ -3805,6 +4147,21 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       const auth = getAuth(req);
       const guestToken = req.headers.get("x-support-token") || body?.guestToken;
       const ip = req.headers.get("x-forwarded-for") || "local";
+      let ownershipVerifiedByGrant = false;
+      if (body?.orderNumber) {
+        const ord = await CheckoutService.getOrderByNumber(String(body.orderNumber).trim());
+        if (ord) {
+          const authz = await GuestOrderAccessService.authorizeOrderActor({
+            order: ord,
+            customerId: auth.customerId,
+            guestSessionId: auth.guestSessionId,
+            cookieHeader: auth.cookieHeader,
+            orderAccessHeader: auth.orderAccessHeader,
+            trackToken: typeof body?.token === "string" ? body.token : null,
+          });
+          ownershipVerifiedByGrant = authz.authorized;
+        }
+      }
       const created = await SupportService.startConversation({
         customerId: auth.customerId,
         guestName: body?.guestName,
@@ -3812,6 +4169,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         guestToken,
         orderNumber: body?.orderNumber,
         returnRequestId: body?.returnRequestId,
+        ownershipVerifiedByGrant,
         subject: body?.subject,
         message: body?.message,
         clientMessageId: body?.clientMessageId,
@@ -3985,6 +4343,9 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
     // 2. Cart Items: Update Quantity
     if (route[0] === "cart" && route[1] === "items" && route[2]) {
       const itemId = route[2];
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
       const { customerId, guestSessionId } = getAuth(req);
       if (!customerId && !guestSessionId) {
         return error("UNAUTHORIZED", "A verified storefront session is required", 401);
@@ -4503,6 +4864,9 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ route:
     // 1. Cart Items: Remove
     if (route[0] === "cart" && route[1] === "items" && route[2]) {
       const itemId = route[2];
+      const csrfErr = assertCsrfOrigin(req);
+      if (csrfErr) return csrfErr;
+
       const { customerId, guestSessionId } = getAuth(req);
       if (!customerId && !guestSessionId) {
         return error("UNAUTHORIZED", "A verified storefront session is required", 401);
@@ -4537,34 +4901,36 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ route:
     // 4. Admin Delete Product
     if (route[0] === "admin" && route[1] === "products" && route[2]) {
       const productIdOrSlug = route[2];
-      try {
-        const prod = await prisma.product.findFirst({
-          where: { OR: [{ id: productIdOrSlug }, { slug: productIdOrSlug }] },
-          select: { id: true },
-        });
-        const targetId = prod?.id || productIdOrSlug;
+      const product = await prisma.product.findFirst({
+        where: { OR: [{ id: productIdOrSlug }, { slug: productIdOrSlug }] },
+        select: { id: true },
+      });
+      if (!product) return error("PRODUCT_NOT_FOUND", "Product not found", 404);
 
-        // Disassociate relations safely to avoid foreign key violation
-        await prisma.productTag.deleteMany({ where: { productId: targetId } }).catch(() => null);
-        await prisma.productNote.deleteMany({ where: { productId: targetId } }).catch(() => null);
-        await prisma.productCollection.deleteMany({ where: { productId: targetId } }).catch(() => null);
-        await prisma.productPerfumer.deleteMany({ where: { productId: targetId } }).catch(() => null);
-        await prisma.inventory.deleteMany({
-          where: { variant: { productId: targetId } },
-        }).catch(() => null);
-        await prisma.productVariant.deleteMany({ where: { productId: targetId } }).catch(() => null);
-        await prisma.product.delete({
-          where: { id: targetId },
-        });
+      const [orderItems, purchaseOrderItems] = await Promise.all([
+        prisma.orderItem.count({ where: { variant: { productId: product.id } } }),
+        prisma.purchaseOrderItem.count({ where: { variant: { productId: product.id } } }),
+      ]);
+      if (orderItems > 0 || purchaseOrderItems > 0) {
+        return error(
+          "PRODUCT_HAS_HISTORY",
+          "This product is linked to order or purchase history and cannot be permanently deleted. Unpublish it instead.",
+          409,
+        );
+      }
+
+      // Database cascades remove catalog-only relations atomically. Never report
+      // success after a failed delete or quietly turn a deletion into a draft.
+      try {
+        await prisma.product.delete({ where: { id: product.id } });
       } catch (err: any) {
-        console.warn("Product direct deletion failed, fallback to soft unpublish:", err);
-        await prisma.product.updateMany({
-          where: { OR: [{ id: productIdOrSlug }, { slug: productIdOrSlug }] },
-          data: { isPublished: false },
-        });
+        if (err?.code === "P2003") {
+          return error("PRODUCT_HAS_HISTORY", "This product has linked records and cannot be permanently deleted. Unpublish it instead.", 409);
+        }
+        throw err;
       }
       revalidateCatalogPaths();
-      return success({ success: true, deleted: productIdOrSlug });
+      return success({ deleted: product.id });
     }
 
     // 5. Admin Delete Collection

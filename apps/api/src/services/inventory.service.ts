@@ -204,6 +204,16 @@ export class InventoryService {
       }
 
       if (!reservations.length) {
+        const committed = await tx.stockLedger.findFirst({
+          where: {
+            referenceId: orderId,
+            referenceType: "ORDER_FULFILLMENT",
+            movementType: "FULFILLMENT_DISPATCH",
+          },
+          select: { id: true },
+        });
+        if (committed) return { committedReservations: 0, alreadyCommitted: true };
+
         // Fallback: If reservations were not pre-held, reconcile directly from order items
         // In luxury e-commerce, once payment is captured by the gateway, never fail the transaction.
         const order = (tx as any).order?.findUnique

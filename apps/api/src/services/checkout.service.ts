@@ -35,6 +35,55 @@ export function checkoutCartWhere(
   };
 }
 
+type TimelineBusinessEvent = {
+  id: string;
+  eventName: string;
+  payload: unknown;
+  createdAt: Date | string;
+};
+
+export function visibleOrderUpdates(
+  businessEvents: TimelineBusinessEvent[],
+  isAdmin = false,
+) {
+  const seenPayments = new Set<string>();
+  return businessEvents.flatMap((event) => {
+    const payload = (event.payload || {}) as Record<string, unknown>;
+    if (!isAdmin && (event.eventName === "ORDER_INTERNAL_NOTE" || payload.isInternal)) return [];
+    if (["GUEST_RECOVERY_CHALLENGE_CREATED", "GUEST_RECOVERY_VERIFIED", "ORDER_CREATED"].includes(event.eventName)) return [];
+
+    // Older payment return checks could record the same session more than once.
+    // Keep the audit rows, but show one customer event per payment session.
+    if (event.eventName === "ORDER_PAID") {
+      const paymentKey = String(payload.sessionId || payload.transactionId || "order-payment");
+      if (seenPayments.has(paymentKey)) return [];
+      seenPayments.add(paymentKey);
+    }
+
+    const newStatus = typeof payload.newStatus === "string" ? payload.newStatus
+      : ["ORDER_CANCELLED", "ORDER_REFUNDED"].includes(event.eventName) ? event.eventName.slice(6)
+      : null;
+    const detail = event.eventName === "ORDER_PAID" ? "Payment was confirmed."
+      : typeof payload.message === "string" ? payload.message
+      : typeof payload.note === "string" ? payload.note
+      : newStatus ? `Order status updated to ${newStatus.replace(/_/g, " ").toLowerCase()}.`
+      : "Order update recorded.";
+    return [{
+      id: event.id,
+      status: newStatus || (event.eventName === "ORDER_PAID" ? "PAID" : "UPDATE"),
+      titleEn: event.eventName === "ORDER_PAID" ? "Payment Confirmed"
+        : event.eventName === "ORDER_FULFILLING" ? "Preparing Order"
+        : event.eventName === "ORDER_CANCELLED" ? "Order Cancelled"
+        : event.eventName.replace(/_/g, " "),
+      titleAr: event.eventName === "ORDER_PAID" ? "تم تأكيد الدفع" : "تحديث حالة الطلب",
+      descriptionEn: detail,
+      descriptionAr: event.eventName === "ORDER_PAID" ? "تم تأكيد استلام الدفع." : "تم تسجيل تحديث جديد على حالة الطلب.",
+      timestamp: new Date(event.createdAt).toISOString(),
+      completed: true,
+    }];
+  });
+}
+
 export class CheckoutService {
   static async processCheckout(
     payload: CheckoutPayload,
@@ -190,7 +239,7 @@ export class CheckoutService {
         subtotal: subtotal.toNumber(),
         currency,
       });
-      const deliveryQuote = DeliveryService.quote(deliveryInput);
+      const deliveryQuote = await DeliveryService.quote(deliveryInput);
       if (!deliveryQuote.enabled || deliveryQuote.services.length === 0) {
         throw new ApiError(
           409,
@@ -569,7 +618,11 @@ export class CheckoutService {
     });
   }
 
-  static async getSessionOrders(sessionId: string, customerId?: string) {
+  static async getSessionOrders(
+    sessionId: string,
+    customerId?: string,
+    authorizedOrderIds: string[] = [],
+  ) {
     const reservations = await prisma.inventoryReservation.findMany({
       where: { sessionId, orderId: { not: null } },
       distinct: ["orderId"],
@@ -581,11 +634,16 @@ export class CheckoutService {
     const reservedOrderIds = reservations.flatMap((res) =>
       res.orderId ? [res.orderId] : [],
     );
+    const mergedOrderIds = Array.from(new Set([...reservedOrderIds, ...authorizedOrderIds]));
+
+    if (mergedOrderIds.length === 0 && !customerId) {
+      return [];
+    }
 
     return prisma.order.findMany({
       where: {
         OR: [
-          ...(reservedOrderIds.length > 0 ? [{ id: { in: reservedOrderIds } }] : []),
+          ...(mergedOrderIds.length > 0 ? [{ id: { in: mergedOrderIds } }] : []),
           ...(customerId ? [{ customerId }] : []),
         ],
       },
@@ -594,6 +652,7 @@ export class CheckoutService {
         items: true,
         shippingAddress: true,
         payments: { orderBy: { createdAt: "desc" } },
+        fulfillments: { include: { shipments: true } },
       },
     });
   }
@@ -617,5 +676,252 @@ export class CheckoutService {
         payments: true,
       },
     });
+  }
+
+  static async enrichOrderForStorefront(
+    order: any,
+    opts?: { isAdmin?: boolean; accessMode?: string },
+  ) {
+    if (!order) return null;
+    const { storefrontOrder } = await import("./storefront-order.js");
+    const { ReturnsService } = await import("./returns.service.js");
+    const { DeliveryService } = await import("./delivery.service.js");
+
+    const [businessEvents, redemptions, outboxJobs, delSettings] = await Promise.all([
+      (prisma as any).businessEvent?.findMany
+        ? prisma.businessEvent
+            .findMany({
+              where: { aggregateType: "ORDER", aggregateId: order.id },
+              orderBy: { createdAt: "asc" },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      (prisma as any).promotionRedemption?.findMany
+        ? prisma.promotionRedemption
+            .findMany({
+              where: { orderId: order.id },
+              include: { promotion: true, coupon: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      (prisma as any).notificationOutbox?.findMany
+        ? prisma.notificationOutbox
+            .findMany({
+              where: { orderId: order.id, channel: "EMAIL" },
+              orderBy: { createdAt: "desc" },
+              take: 5,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      DeliveryService.getSettings().catch(() => null),
+    ]);
+
+    const returnRequestsWithMeta = opts?.isAdmin
+      ? await ReturnsService.getReturnRequests()
+          .then((all: any[]) => all.filter((r: any) => r.orderId === order.id))
+          .catch(() => order.returnRequests || [])
+      : await ReturnsService.attachCustomerMetadata(order.returnRequests || []).catch(
+          () => order.returnRequests || [],
+        );
+
+    const shipment = order.fulfillments?.[0]?.shipments?.[0];
+    const trackingNumber = shipment?.trackingNumber || order.trackingNumber || null;
+
+    const events: Array<{
+      id: string;
+      status: string;
+      titleEn: string;
+      titleAr: string;
+      descriptionEn: string;
+      descriptionAr: string;
+      timestamp: string;
+      completed: boolean;
+    }> = [
+      {
+        id: `evt_created_${order.id}`,
+        status: "PENDING",
+        titleEn: "Order Placed",
+        titleAr: "تم استلام الطلب",
+        descriptionEn: `Order #${order.orderNumber} has been received.`,
+        descriptionAr: `تم استلام طلبك رقم #${order.orderNumber}.`,
+        timestamp: new Date(order.createdAt).toISOString(),
+        completed: true,
+      },
+    ];
+
+    const capturedPayment = (order.payments || []).find((p: any) => p.status === "CAPTURED");
+    const paidBusinessEvent = businessEvents.find((event: TimelineBusinessEvent) => event.eventName === "ORDER_PAID");
+    const previouslyPaid = (order.payments || []).some((p: any) => ["REFUNDED", "PARTIALLY_REFUNDED"].includes(p.status));
+    if (capturedPayment || paidBusinessEvent || previouslyPaid || ["PAID", "FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status)) {
+      events.push({
+        id: `evt_paid_${order.id}`,
+        status: "PAID",
+        titleEn: "Payment Confirmed",
+        titleAr: "تم تأكيد الدفع",
+        descriptionEn: `Payment of ${order.currency || "AED"} ${Number(order.totalAmount).toLocaleString()} confirmed.`,
+        descriptionAr: `تم تأكيد استلام مبلغ ${Number(order.totalAmount).toLocaleString()} ${order.currency || "AED"}.`,
+        timestamp: paidBusinessEvent?.createdAt
+          ? new Date(paidBusinessEvent.createdAt).toISOString()
+          : capturedPayment?.updatedAt
+          ? new Date(capturedPayment.updatedAt).toISOString()
+          : new Date(order.createdAt).toISOString(),
+        completed: true,
+      });
+    }
+
+    if (["FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status)) {
+      events.push({
+        id: `evt_fulfilling_${order.id}`,
+        status: "FULFILLING",
+        titleEn: "Preparing Order",
+        titleAr: "جاري تجهيز الطلب",
+        descriptionEn: "Your items are being prepared for dispatch.",
+        descriptionAr: "نقوم الآن بتجهيز وتغليف طلبك بعناية.",
+        timestamp: new Date(order.updatedAt).toISOString(),
+        completed: true,
+      });
+    }
+
+    if (["SHIPPED", "DELIVERED"].includes(order.status)) {
+      events.push({
+        id: `evt_shipped_${order.id}`,
+        status: "SHIPPED",
+        titleEn: "Dispatched",
+        titleAr: "تم الشحن",
+        descriptionEn: `Handed over to ${shipment?.carrier ? String(shipment.carrier).replace(/_/g, " ") : "Courier"}${trackingNumber ? ` (Tracking: ${trackingNumber})` : ""}.`,
+        descriptionAr: `تم تسليم الشحنة لشركة التوصيل${trackingNumber ? ` برقم تتبع: ${trackingNumber}` : ""}.`,
+        timestamp: shipment?.shippedAt
+          ? new Date(shipment.shippedAt).toISOString()
+          : new Date(order.updatedAt).toISOString(),
+        completed: true,
+      });
+    }
+
+    if (order.status === "DELIVERED") {
+      events.push({
+        id: `evt_delivered_${order.id}`,
+        status: "DELIVERED",
+        titleEn: "Delivered",
+        titleAr: "تم التوصيل",
+        descriptionEn: "Your package has been delivered.",
+        descriptionAr: "تم توصيل الطلب بنجاح.",
+        timestamp: shipment?.deliveredAt
+          ? new Date(shipment.deliveredAt).toISOString()
+          : new Date(order.updatedAt).toISOString(),
+        completed: true,
+      });
+    }
+
+    // The placed and paid milestones above represent those audit events once.
+    events.push(...visibleOrderUpdates(businessEvents, opts?.isAdmin).filter((event) => event.status !== "PAID"));
+
+    if (order.status === "REFUNDED" && !events.some((event) => event.status === "REFUNDED")) {
+      events.push({
+        id: `evt_refunded_${order.id}`,
+        status: "REFUNDED",
+        titleEn: "Refund Completed",
+        titleAr: "تم إكمال استرداد المبلغ",
+        descriptionEn: "Your payment has been refunded.",
+        descriptionAr: "تم استرداد مبلغ الدفع.",
+        timestamp: new Date(order.updatedAt).toISOString(),
+        completed: true,
+      });
+    }
+
+    const appliedPromotions = redemptions.map((r) => ({
+      code: r.coupon?.code || null,
+      nameEn: r.promotion?.nameEn || null,
+      nameAr: r.promotion?.nameAr || null,
+      discountAmount: Number(r.discountAmount || 0),
+    }));
+
+    const latestOrderEmailJob =
+      outboxJobs.find((j) => j.eventType === "PAYMENT_CONFIRMED" || j.eventType === "ORDER_PLACED") ||
+      outboxJobs[0] ||
+      null;
+
+    const notificationStatus = latestOrderEmailJob
+      ? {
+          state: latestOrderEmailJob.state,
+          eventType: latestOrderEmailJob.eventType,
+          recipientEmail: latestOrderEmailJob.recipientEmail,
+          updatedAt: latestOrderEmailJob.updatedAt ? new Date(latestOrderEmailJob.updatedAt).toISOString() : null,
+          detail: latestOrderEmailJob.lastError || null,
+        }
+      : {
+          state: "NOT_QUEUED" as const,
+          eventType: null,
+          recipientEmail: order.guestEmail || order.customer?.email || null,
+          updatedAt: null,
+          detail: null,
+        };
+
+    const shippingCountry = order.shippingAddress?.countryCode || "AE";
+    const matchingDeliveryRule = delSettings?.enabled
+      ? (delSettings.rules || []).find((r: any) => r.country === shippingCountry) || delSettings.rules?.[0]
+      : null;
+
+    const estimatedDelivery =
+      shipment?.estimatedDelivery
+        ? new Date(shipment.estimatedDelivery).toISOString()
+        : matchingDeliveryRule
+        ? new Date(
+            new Date(order.createdAt).getTime() +
+              matchingDeliveryRule.maxBusinessDays * 24 * 60 * 60 * 1000,
+          ).toISOString()
+        : null;
+
+    const base = storefrontOrder({
+      ...order,
+      returnRequests: returnRequestsWithMeta,
+      appliedPromotions,
+      notificationStatus,
+      accessMode: opts?.accessMode,
+    });
+
+    const safePayments = opts?.isAdmin
+      ? order.payments
+      : (order.payments || []).map((payment: any) => ({
+          id: payment.id,
+          provider: payment.provider,
+          status: payment.status,
+          amount: Number(payment.amount),
+          currency: payment.currency,
+          gatewayReference: payment.gatewayReference,
+        }));
+
+    return {
+      ...base,
+      payments: safePayments,
+      items: (order.items || []).map((item: any) => ({
+        id: item.id,
+        productNameEn: item.productNameEn,
+        productNameAr: item.productNameAr,
+        brandName: item.brandName || item.variant?.product?.brand?.name || "Muschio",
+        sizeLabel: item.sizeLabel || "Standard Bottle",
+        quantity: item.quantity,
+        unitPrice: Number(item.unitPrice || (item.totalPrice ? Number(item.totalPrice) / (item.quantity || 1) : 0)),
+        totalPrice: Number(item.totalPrice),
+        image: item.variant?.product?.images?.[0] || "/product-placeholder.svg",
+        slug: item.variant?.product?.slug || null,
+      })),
+      shippingAddress: order.shippingAddress
+        ? {
+            ...order.shippingAddress,
+            country: order.shippingAddress.countryCode || order.shippingAddress.country || "AE",
+            stateOrEmirate: order.shippingAddress.emirateState || order.shippingAddress.stateOrEmirate || null,
+          }
+        : null,
+      customerName:
+        order.shippingAddress?.fullName ||
+        (order.customer ? `${order.customer.firstName || ""} ${order.customer.lastName || ""}`.trim() : null) ||
+        null,
+      customerEmail: order.guestEmail || order.customer?.email || order.shippingAddress?.email || null,
+      customerPhone: order.shippingAddress?.phone || order.customer?.phone || null,
+      trackingNumber,
+      carrier: shipment?.carrier ? String(shipment.carrier).replace(/_/g, " ") : null,
+      estimatedDelivery,
+      events: events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()),
+    };
   }
 }

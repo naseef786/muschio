@@ -15,11 +15,15 @@ const mocks = vi.hoisted(() => ({
   orderOwner: vi.fn(),
   getCart: vi.fn(),
   getOrder: vi.fn(),
+  adminUser: vi.fn(),
+  adminOrder: vi.fn(),
 }));
 vi.mock("../src/prisma", () => ({
   prisma: {
     cart: { findFirst: mocks.cartOwner },
     inventoryReservation: { findFirst: mocks.orderOwner },
+    adminUser: { findFirst: mocks.adminUser },
+    order: { findUnique: mocks.adminOrder },
   },
 }));
 vi.mock("../src/services/cart.service", () => ({
@@ -34,6 +38,7 @@ vi.mock("../src/services/checkout.service", () => ({
 import { apiRouter } from "../src/routes";
 import { errorHandler } from "../src/middleware/error-handler";
 import { createGuestSession } from "../src/middleware/storefront-auth";
+import { NotificationService } from "../src/services/notification.service";
 let server: Server, base: string;
 beforeAll(async () => {
   const app = express();
@@ -57,6 +62,10 @@ beforeEach(() => {
   vi.stubEnv(
     "JWT_SECRET",
     "route-test-fixture-with-more-than-64-characters-abcdefghijklmnop",
+  );
+  vi.stubEnv(
+    "ADMIN_JWT_SECRET",
+    "admin-route-test-fixture-with-more-than-64-characters-abcdefgh",
   );
 });
 describe("protected HTTP routes", () => {
@@ -99,6 +108,57 @@ describe("protected HTTP routes", () => {
     );
     expect(response.status).toBe(404);
     expect(mocks.getOrder).not.toHaveBeenCalled();
+  });
+  it("recovers a guest order with its signed tracking token after the session changes", async () => {
+    const order = {
+      id: "11111111-1111-4111-8111-111111111111",
+      orderNumber: "MSC-test",
+      guestEmail: "guest@example.com",
+      status: "PENDING",
+      currency: "AED",
+      items: [],
+    };
+    mocks.getOrder.mockResolvedValue(order);
+    mocks.orderOwner.mockResolvedValue(null);
+    const token = NotificationService.signGuestTrackToken(order.id, order.orderNumber, order.guestEmail);
+    const session = createGuestSession();
+    const valid = await fetch(base + `/orders/lookup/${order.orderNumber}?token=${encodeURIComponent(token)}`, {
+      headers: { "x-storefront-session": session },
+    });
+    expect(valid.status).toBe(200);
+    expect((await valid.json()).data.orderNumber).toBe(order.orderNumber);
+    expect(mocks.orderOwner).not.toHaveBeenCalled();
+
+    const invalid = await fetch(base + `/orders/lookup/${order.orderNumber}?token=invalid`, {
+      headers: { "x-storefront-session": session },
+    });
+    expect(invalid.status).toBe(404);
+  });
+  it("issues an order access link only to an authenticated order administrator", async () => {
+    const path = "/admin/orders/11111111-1111-4111-8111-111111111111/customer-link";
+    const unauthenticated = await fetch(base + path);
+    expect(unauthenticated.status).toBe(401);
+    expect(mocks.adminOrder).not.toHaveBeenCalled();
+
+    mocks.adminUser.mockResolvedValue({ id: "admin-id", email: "admin@example.com", role: "ORDER_MANAGER" });
+    const order = {
+      id: "11111111-1111-4111-8111-111111111111",
+      orderNumber: "MSC-test",
+      guestEmail: "guest@example.com",
+      customer: null,
+    };
+    mocks.adminOrder.mockResolvedValue(order);
+    const adminToken = jwt.sign({ id: "admin-id", purpose: "admin" }, process.env.ADMIN_JWT_SECRET!, {
+      issuer: "muschio-api",
+      audience: "muschio-admin",
+      algorithm: "HS256",
+    });
+    const response = await fetch(base + path, { headers: { Authorization: `Bearer ${adminToken}` } });
+    expect(response.status).toBe(200);
+    const data = (await response.json()).data;
+    expect(data.orderNumber).toBe(order.orderNumber);
+    expect(NotificationService.verifyGuestTrackToken(data.token, order)).toBe(true);
+    expect(data).not.toHaveProperty("guestEmail");
   });
   it("disables unsigned legacy payment callbacks and customer-id impersonation in reviews", async () => {
     const callback = await fetch(base + "/webhooks/payments", {

@@ -74,9 +74,56 @@ export type StorefrontProduct = z.infer<typeof StorefrontProductSchema>;
 export const StorefrontOrderSchema = z.object({
   id: z.string().uuid(),
   orderNumber: z.string(),
+  trackingToken: z.string().optional(),
+  orderAccessToken: z.string().optional(),
   status: z.string(),
   currency: z.literal("AED"),
+  subtotal: z.number().nonnegative().optional(),
+  discountAmount: z.number().nonnegative().optional(),
+  taxAmount: z.number().nonnegative().optional(),
+  shippingAmount: z.number().nonnegative().optional(),
+  codFeeAmount: z.number().nonnegative().optional(),
   totalAmount: z.number().nonnegative(),
+  appliedPromotions: z
+    .array(
+      z.object({
+        code: z.string().nullable().optional(),
+        nameEn: z.string().nullable().optional(),
+        nameAr: z.string().nullable().optional(),
+        discountAmount: z.number().nonnegative(),
+      }),
+    )
+    .optional(),
+  notificationStatus: z
+    .object({
+      state: z.enum([
+        "QUEUED",
+        "SENDING",
+        "PROVIDER_ACCEPTED",
+        "DELIVERED",
+        "BOUNCED",
+        "FAILED",
+        "SKIPPED",
+        "NOT_QUEUED",
+      ]),
+      eventType: z.string().nullable().optional(),
+      recipientEmail: z.string().nullable().optional(),
+      updatedAt: z.string().nullable().optional(),
+      detail: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  accessMode: z
+    .enum([
+      "CHECKOUT_SESSION",
+      "STRIPE_SESSION",
+      "CUSTOMER_ACCOUNT",
+      "RECOVERY_SESSION",
+      "EMAIL_LINK",
+      "ADMIN",
+    ])
+    .optional(),
+  receiptUrl: z.string().nullable().optional(),
   paymentStatus: z.string().nullable().optional(),
   paymentMethod: z.string().nullable().optional(),
   paymentDetails: z
@@ -102,6 +149,7 @@ export const StorefrontOrderSchema = z.object({
   estimatedDelivery: z.string().nullable().optional(),
   refundSummary: z.any().nullable().optional(),
   shippingAddress: z.any().nullable().optional(),
+  billingAddress: z.any().nullable().optional(),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
   events: z.array(z.any()).optional(),

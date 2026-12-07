@@ -4,9 +4,11 @@ import { prisma, isDatabaseConfigured } from "../src/prisma";
 import { CheckoutService } from "../src/services/checkout.service";
 import { PaymentService } from "../src/services/payment.service";
 import { SettingsService } from "../src/services/settings.service";
+import { DeliveryService } from "../src/services/delivery.service";
 
 const TEST_SK = ["sk", "test", "paysettingsfixture01"].join("_");
 const TEST_WH = ["whsec", "paysettingsfixture01"].join("_");
+const TEST_SETTINGS_AGGREGATE = "payment_settings:local";
 
 function signPayload(rawBody: Buffer, secret = TEST_WH, ts = Math.floor(Date.now() / 1000)) {
   const sig = createHmac("sha256", secret).update(`${ts}.`).update(rawBody).digest("hex");
@@ -63,12 +65,12 @@ describe.skipIf(!isDatabaseConfigured)(
         await prisma.adminUser.deleteMany({ where: { id: adminId } }).catch(() => null);
       }
       await prisma.businessEvent.deleteMany({
-        where: { aggregateType: "SYSTEM", aggregateId: "payment_settings", id: { in: createdEventIds } },
+        where: { aggregateType: "SYSTEM", aggregateId: TEST_SETTINGS_AGGREGATE, id: { in: createdEventIds } },
       }).catch(() => null);
       await prisma.businessEvent.deleteMany({
         where: {
           aggregateType: "SYSTEM",
-          aggregateId: "payment_settings",
+          aggregateId: TEST_SETTINGS_AGGREGATE,
           payload: { path: ["reason"], string_contains: runTag },
         },
       }).catch(() => null);
@@ -78,7 +80,7 @@ describe.skipIf(!isDatabaseConfigured)(
           data: {
             eventName: "PAYMENT_SETTINGS_UPDATED",
             aggregateType: "SYSTEM",
-            aggregateId: "payment_settings",
+            aggregateId: TEST_SETTINGS_AGGREGATE,
             payload: baselineEvent.payload,
           },
         }).catch(() => null);
@@ -89,7 +91,7 @@ describe.skipIf(!isDatabaseConfigured)(
     async function ensureFixture() {
       if (variantId) return;
       baselineEvent = await prisma.businessEvent.findFirst({
-        where: { aggregateType: "SYSTEM", aggregateId: "payment_settings", eventName: "PAYMENT_SETTINGS_UPDATED" },
+        where: { aggregateType: "SYSTEM", aggregateId: TEST_SETTINGS_AGGREGATE, eventName: "PAYMENT_SETTINGS_UPDATED" },
         orderBy: { createdAt: "desc" },
         select: { payload: true },
       });
@@ -195,11 +197,10 @@ describe.skipIf(!isDatabaseConfigured)(
       vi.stubEnv("PAYMENT_PROVIDER", "stripe");
       vi.stubEnv("STRIPE_SECRET_KEY", TEST_SK);
       vi.stubEnv("STRIPE_WEBHOOK_SECRET", TEST_WH);
-      vi.stubEnv("DELIVERY_ENABLED", "true");
-      vi.stubEnv(
-        "DELIVERY_RULES_JSON",
-        JSON.stringify([{ id: "uae-std", country: "AE", name: "UAE Std", nameAr: "الإمارات", feeFils: 0, minBusinessDays: 1, maxBusinessDays: 2 }]),
-      );
+      vi.spyOn(DeliveryService, "getSettings").mockResolvedValue({
+        enabled: true,
+        rules: [{ id: "uae-std", country: "AE", name: "UAE Std", nameAr: "الإمارات", feeFils: 0, minBusinessDays: 1, maxBusinessDays: 2 }],
+      });
 
       const cur = await SettingsService.getPaymentSettings();
       await SettingsService.updatePaymentSettings(
