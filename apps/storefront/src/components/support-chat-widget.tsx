@@ -19,6 +19,7 @@ import { useCart } from "../context/cart-context";
 import { useSupportChat } from "../context/support-context";
 import { customerCopy } from "../lib/customer-copy";
 import { getStoredOrderAccessToken } from "../lib/api";
+import { SupportLauncher } from "./support-launcher";
 
 interface ChatMessage {
   id: string;
@@ -84,7 +85,13 @@ function getAuthHeaders(conversationId?: string): Record<string, string> {
   return headers;
 }
 
-export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
+export function SupportChatWidget({
+  locale = "en",
+  settings,
+}: {
+  locale?: "en" | "ar";
+  settings?: React.ComponentProps<typeof SupportLauncher>["settings"];
+}) {
   const isAr = locale === "ar";
   const c = useCallback((en: string, ar: string) => customerCopy(en, ar, isAr), [isAr]);
   const pathname = usePathname();
@@ -119,6 +126,18 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
   const [pendingMsgs, setPendingMsgs] = useState<ChatMessage[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
   const [reopening, setReopening] = useState(false);
+
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef(false);
+  useEffect(() => {
+    if (isOpen) {
+      closeButtonRef.current?.focus();
+    } else if (returnFocusRef.current) {
+      launcherRef.current?.focus();
+      returnFocusRef.current = false;
+    }
+  }, [isOpen]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -395,43 +414,27 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
   };
 
   const bottomClass = hasFloatingCartBar
-    ? "bottom-[calc(6.25rem+env(safe-area-inset-bottom))] md:bottom-6"
+    ? "bottom-[calc(6.75rem+env(safe-area-inset-bottom))] lg:bottom-6"
     : isPdp
       ? "bottom-[calc(5.75rem+env(safe-area-inset-bottom))] md:bottom-6"
       : "bottom-[calc(1.25rem+env(safe-area-inset-bottom))] md:bottom-6";
 
   return (
     <>
-      {/* Floating Support Launcher (hidden over checkout actions so checkout CTAs remain 100% clear) */}
       {!isOpen && !isExcludedFloating && (
-        <aside
-          aria-label={c("Human Customer Support", "دعم العملاء")}
-          className={`fixed ${bottomClass} start-4 md:start-6 z-30 pointer-events-auto`}
-        >
-          <button
-            type="button"
-            data-testid="support-chat-launcher"
-            onClick={() => openSupportChat()}
-            className="group relative flex items-center gap-2.5 h-12 px-4 rounded-full bg-luxury-text text-luxury-canvas border border-luxury-border shadow-lg hover:opacity-95 transition-all"
-          >
-            <MessageCircle size={18} className="shrink-0" />
-            <span className="text-xs font-medium tracking-wide hidden sm:inline">
-              {c("Support", "خدمة العملاء")}
-            </span>
-            <span
-              className={`w-2 h-2 rounded-full ${online ? "bg-emerald-400" : "bg-neutral-400"}`}
-              title={online ? c("Staff Online", "متاح الآن") : c("Team Offline", "غير متصل حالياً")}
-            />
-            {totalUnread > 0 && (
-              <span
-                data-testid="support-unread-badge"
-                className="min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white text-[10px] font-mono font-bold flex items-center justify-center"
-              >
-                {totalUnread}
-              </span>
-            )}
-          </button>
-        </aside>
+        <SupportLauncher
+          key={pathname}
+          locale={locale}
+          settings={settings}
+          bottomClass={bottomClass}
+          online={online}
+          totalUnread={totalUnread}
+          triggerRef={launcherRef}
+          onOpenChat={() => {
+            returnFocusRef.current = true;
+            openSupportChat();
+          }}
+        />
       )}
 
       {/* Persistent Human Support Drawer */}
@@ -439,7 +442,12 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
         <div
           role="dialog"
           aria-label={c("Customer Support", "دعم العملاء")}
-          className="fixed bottom-4 start-4 end-4 sm:end-auto sm:w-[390px] max-w-[calc(100vw-2rem)] h-[540px] max-h-[80vh] z-50 bg-luxury-surface border border-luxury-border shadow-2xl rounded-sm flex flex-col overflow-hidden"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            closeSupportChat();
+          }}
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] start-4 end-4 sm:start-auto sm:w-[390px] max-w-[calc(100vw-2rem)] h-[540px] max-h-[80dvh] z-50 bg-luxury-surface border border-luxury-border shadow-2xl rounded-2xl flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="px-4 py-3.5 bg-luxury-text text-luxury-canvas flex items-center justify-between gap-2 shrink-0">
@@ -475,6 +483,7 @@ export function SupportChatWidget({ locale = "en" }: { locale?: "en" | "ar" }) {
             </div>
             <button
               type="button"
+              ref={closeButtonRef}
               onClick={closeSupportChat}
               className="p-1.5 hover:opacity-75"
               aria-label={c("Close support", "إغلاق")}

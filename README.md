@@ -20,6 +20,18 @@ Muschio is architected as a high-performance Turborepo monorepo powered by `pnpm
 
 ## 💎 Core Capabilities & Verified Routes
 
+The homepage shows **Explore the Houses** directly below the hero when the section is enabled in the CMS. The brand carousel supports touch scrolling, previous and next controls, and pausable autoplay. It honors the visitor's reduced-motion preference.
+
+The storefront uses the supplied Muschio wordmark in the header, mobile menu, and footer. On screens up to 860px wide, a search row beneath the centered logo opens the dedicated search page. Wider screens use a labeled Search action in the compact header. The admin navigation and login screen use the same wordmark.
+
+The storefront Help bar expands to show store chat and WhatsApp. It stays above floating purchase controls and is hidden on the cart, checkout, and order confirmation pages.
+
+In **Banners → Banner buttons**, edit each button’s English and Arabic labels, destination URL, and position. You can independently move or hide each button and hide the visible headline using **Show headline**. The banner name stays available in the admin and as the image description. Use the labeled **Active / Inactive** control to publish each banner. Multiple active Hero Slider banners support mobile swipe and slide indicators.
+
+In **Banners → Homepage Visual Section Reordering → Manage**, control whether the hero and brand collection sections appear and whether they auto advance, with a selectable speed. The brand section also supports English and Arabic headings, a View all brands link toggle, card size and style, and a chosen brand order. Section order in the admin is the storefront order. Reduced-motion settings disable automatic movement.
+
+Choose **Content layout → Float content on image** to place the text, badge, and visible buttons together over the full-width artwork. Set the horizontal and vertical positions and choose light or dark text in the admin preview. The same controls apply to hero slides and mid-page campaign banners on mobile and desktop. The separate image and text layout retains the original button positions when selected again.
+
 1. **Dedicated Notes Discovery (`/notes` & `/notes/[slug]`)**:
    - Olfactory library featuring raw extracts: Royal Taif Rose, Silver Frankincense, Cambodian Oud, Florentine Iris, and Golden Ambergris.
    - Authoritative joins through `ProductNote` (`TOP | HEART | BASE`). Only published perfumes appear; zero fabricated relationships.

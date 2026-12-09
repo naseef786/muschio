@@ -1,23 +1,16 @@
-import { MetadataRoute } from "next";
+import type { MetadataRoute } from "next";
 import { prisma } from "@muschio/api";
+import { SITE_URL } from "../lib/site-url";
 
 // Catalog URLs must be resolved at request time; build-time database outages
 // must not freeze an incomplete sitemap into the deployed static output.
 export const dynamic = "force-dynamic";
 
-const BASE_URL =
-  (
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    process.env.NEXT_PUBLIC_STORE_URL ||
-    process.env.STOREFRONT_URL ||
-    "https://www.muschio.ae"
-  ).replace(/\/$/, "");
-
 function languageAlternates(path: string) {
   return {
-    "en-AE": `${BASE_URL}/en${path}`,
-    "ar-AE": `${BASE_URL}/ar${path}`,
-    "x-default": `${BASE_URL}/en${path}`,
+    "en-AE": `${SITE_URL}/en${path}`,
+    "ar-AE": `${SITE_URL}/ar${path}`,
+    "x-default": `${SITE_URL}/en${path}`,
   };
 }
 
@@ -45,7 +38,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   for (const page of staticPages) {
     for (const locale of locales) {
       routes.push({
-        url: `${BASE_URL}/${locale}${page.path}`,
+        url: `${SITE_URL}/${locale}${page.path}`,
         changeFrequency: page.changeFrequency,
         priority: page.priority,
         alternates: {
@@ -65,7 +58,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     for (const p of products) {
       for (const locale of locales) {
         routes.push({
-          url: `${BASE_URL}/${locale}/product/${p.slug}`,
+          url: `${SITE_URL}/${locale}/product/${p.slug}`,
           lastModified: p.updatedAt || new Date(),
           changeFrequency: "weekly",
           priority: 0.9,
@@ -88,7 +81,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     for (const b of brands) {
       for (const locale of locales) {
         routes.push({
-          url: `${BASE_URL}/${locale}/brands/${b.slug}`,
+          url: `${SITE_URL}/${locale}/brands/${b.slug}`,
           lastModified: b.updatedAt || new Date(),
           changeFrequency: "weekly",
           priority: 0.8,
@@ -113,7 +106,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (!n.slugEn) continue;
       for (const locale of locales) {
         routes.push({
-          url: `${BASE_URL}/${locale}/notes/${n.slugEn}`,
+          url: `${SITE_URL}/${locale}/notes/${n.slugEn}`,
           lastModified: n.updatedAt || new Date(),
           changeFrequency: "weekly",
           priority: 0.7,
@@ -138,7 +131,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (!p.slug) continue;
       for (const locale of locales) {
         routes.push({
-          url: `${BASE_URL}/${locale}/scent-profile/${p.slug}`,
+          url: `${SITE_URL}/${locale}/scent-profile/${p.slug}`,
           lastModified: p.updatedAt || new Date(),
           changeFrequency: "weekly",
           priority: 0.85,
@@ -162,7 +155,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     for (const post of posts) {
       for (const locale of locales) {
         routes.push({
-          url: `${BASE_URL}/${locale}/journal/${post.slug}`,
+          url: `${SITE_URL}/${locale}/journal/${post.slug}`,
           lastModified: post.updatedAt,
           changeFrequency: "weekly",
           priority: 0.8,

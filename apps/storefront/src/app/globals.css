@@ -97,14 +97,16 @@
    1. LEVEL SHOES INSPIRED ECOMMERCE & EDITORIAL UTILITIES
    ========================================================= */
 
-.eyebrow {
-  display: block;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  line-height: 1.6;
-  text-transform: uppercase;
-  color: var(--text-muted);
+@layer components {
+  .eyebrow {
+    display: block;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    line-height: 1.6;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
 }
 
 .announcement-bar {
@@ -165,6 +167,30 @@
   text-decoration: none;
   transition: opacity 0.2s;
   display: inline-block;
+}
+
+.masthead-logo img {
+  display: block;
+  width: 190px;
+  height: 45px;
+  object-fit: cover;
+  filter: brightness(0);
+}
+
+.dark .masthead-logo img,
+.dark .footer-wordmark {
+  filter: brightness(0) invert(1);
+}
+
+.desktop-search-trigger {
+  gap: 8px;
+  padding-inline: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.mobile-search-link {
+  display: none;
 }
 
 .masthead-logo:hover {
@@ -924,8 +950,8 @@
   .masthead {
     padding: 10px 14px;
     gap: 8px;
-    display: flex;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     width: 100%;
     max-width: 100%;
@@ -933,13 +959,35 @@
   }
 
   .masthead-logo {
-    font-size: 20px;
-    letter-spacing: 0.12em;
-    flex-shrink: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    text-align: center;
+    min-width: 0;
+  }
+
+  .masthead-logo img {
+    width: clamp(115px, 35vw, 170px);
+    height: clamp(30px, 9vw, 40px);
+  }
+
+  .desktop-search-trigger {
+    display: none !important;
+  }
+
+  .mobile-search-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    margin: 0 14px 12px;
+    padding: 0 16px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    color: var(--text-primary);
+    background: var(--bg-canvas);
+    font-size: 14px;
+  }
+
+  .mobile-search-link:focus-visible {
+    outline: 2px solid var(--accent-olive);
+    outline-offset: 2px;
   }
 
   .header-actions {
@@ -1173,6 +1221,72 @@ textarea {
 .no-scrollbar {
   -ms-overflow-style: none;  /* IE and Edge */
   scrollbar-width: none;  /* Firefox */
+}
+
+/* Continuous Full-Time Brand Houses Marquee */
+@keyframes housesMarqueeLtr {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes housesMarqueeRtl {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(50%, 0, 0);
+  }
+}
+
+.houses-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: housesMarqueeLtr var(--houses-marquee-duration, 48s) linear infinite;
+}
+
+[dir="rtl"] .houses-marquee-track {
+  animation-name: housesMarqueeRtl;
+}
+
+.houses-marquee-viewport {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 3%,
+    #000 97%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 3%,
+    #000 97%,
+    transparent 100%
+  );
+}
+
+@media (min-width: 768px) {
+  .houses-marquee-viewport {
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      #000 5%,
+      #000 95%,
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      #000 5%,
+      #000 95%,
+      transparent 100%
+    );
+  }
 }
 
 /* Keep WhatsApp actions inside the Muschio UI system instead of using

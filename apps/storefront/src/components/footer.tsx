@@ -1,4 +1,5 @@
 import React from "react";
+import Image from "next/image";
 import { Link } from "../navigation";
 import { ThemeToggle } from "./theme-toggle";
 import { ShieldCheck, Phone, Mail } from "lucide-react";
@@ -130,9 +131,10 @@ export function Footer({
           <div className="pt-2">
             <Link
               href="/"
-              className="font-serif text-3xl sm:text-4xl tracking-[0.16em] text-white hover:opacity-85 transition-opacity inline-block font-medium leading-none"
+              className="inline-block hover:opacity-85 transition-opacity"
+              aria-label="Muschio Home"
             >
-              MUSCHIO
+              <Image src="/brand/muschio-wordmark.png" alt="" width={144} height={36} className="footer-wordmark h-9 w-36 object-cover brightness-0 invert" />
             </Link>
           </div>
 

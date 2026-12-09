@@ -1,7 +1,18 @@
 import { prisma } from "../prisma";
-import { BannerSlot, HomepageSectionType } from "@prisma/client";
+import { BannerSlot, HomepageSectionType, type Prisma } from "@prisma/client";
 
-export interface BannerLayoutMeta {
+import { BannerContentLayoutSchema, HeroSectionConfigSchema, HousesSectionConfigSchema, type BannerContentLayout } from "@muschio/types";
+import { ApiError } from "../middleware/error-handler";
+
+function validateBannerContent(data: unknown) {
+  const parsed = BannerContentLayoutSchema.partial().safeParse(data);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new ApiError(400, "VALIDATION_ERROR", issue?.message || "Invalid banner content layout.");
+  }
+}
+
+export interface BannerLayoutMeta extends BannerContentLayout {
   mobileImagePosition: "TOP" | "BOTTOM";
   desktopImagePosition: "LEFT" | "RIGHT";
   showOnMobile: boolean;
@@ -13,7 +24,125 @@ const getDefaultBannerLayout = (slot: BannerSlot): BannerLayoutMeta => ({
   desktopImagePosition: slot === "CAMPAIGN_MID" ? "LEFT" : "RIGHT",
   showOnMobile: true,
   showOnDesktop: true,
+  showHeadline: true,
+  showEyebrow: true,
+  showSubtitle: true,
+  showOverlayBadge: true,
+  contentLayout: "SPLIT",
+  contentAlignment: "START",
+  splitRatio: "40_60",
+  bannerSize: slot === "CAMPAIGN_MID" ? "MEDIUM" : "LARGE",
+  bannerWidth: "CONTAINED",
+  imageFit: "COVER",
+  desktopAspect: "AUTO",
+  mobileAspect: "AUTO",
+  desktopHeightPx: null,
+  mobileHeightPx: null,
+  bannerPadding: "BALANCED",
+  showBorder: false,
+  borderRadius: "NONE",
+  surfaceTone: "DEFAULT",
+  headlineSize: "LG",
+  overlayHorizontal: "START",
+  overlayVertical: "BOTTOM",
+  overlayTone: "LIGHT",
+  overlayBackdrop: false,
+  overlayGradient: true,
+  bannerLinkUrl: "",
+  primaryButtonStyle: "SOLID",
+  secondaryButtonStyle: "OUTLINE",
+  buttonPlacement: "COPY",
 });
+
+const LAYOUT_KEYS: ReadonlyArray<keyof BannerLayoutMeta> = [
+  "contentLayout",
+  "contentAlignment",
+  "splitRatio",
+  "bannerSize",
+  "bannerWidth",
+  "imageFit",
+  "desktopAspect",
+  "mobileAspect",
+  "desktopHeightPx",
+  "mobileHeightPx",
+  "bannerPadding",
+  "showBorder",
+  "borderRadius",
+  "surfaceTone",
+  "headlineSize",
+  "showHeadline",
+  "showEyebrow",
+  "showSubtitle",
+  "showOverlayBadge",
+  "overlayHorizontal",
+  "overlayVertical",
+  "overlayTone",
+  "overlayBackdrop",
+  "overlayGradient",
+  "bannerLinkUrl",
+  "primaryButtonStyle",
+  "secondaryButtonStyle",
+  "buttonPlacement",
+  "primaryButtonPlacement",
+  "secondaryButtonPlacement",
+  "mobileImagePosition",
+  "desktopImagePosition",
+  "showOnMobile",
+  "showOnDesktop",
+];
+
+function pickLayoutFields(data: Record<string, any>): Partial<BannerLayoutMeta> {
+  const out: Partial<BannerLayoutMeta> = {};
+  for (const key of LAYOUT_KEYS) {
+    if (data[key] !== undefined) {
+      (out as Record<string, any>)[key] = data[key];
+    }
+  }
+  return out;
+}
+
+function pickBannerColumns(data: Record<string, any>) {
+  const cols: Record<string, any> = {};
+  const stringOrOptionalKeys = [
+    "slot",
+    "eyebrowEn",
+    "eyebrowAr",
+    "titleEn",
+    "titleAr",
+    "subtitleEn",
+    "subtitleAr",
+    "ctaTextEn",
+    "ctaTextAr",
+    "ctaUrl",
+    "secondaryCtaTextEn",
+    "secondaryCtaTextAr",
+    "secondaryCtaUrl",
+    "imageUrl",
+    "mobileImageUrl",
+    "overlayLabelEn",
+    "overlayLabelAr",
+  ] as const;
+
+  for (const key of stringOrOptionalKeys) {
+    if (data[key] !== undefined) {
+      cols[key] = data[key];
+    }
+  }
+  if (data.sortOrder !== undefined) {
+    const n = Number(data.sortOrder);
+    if (Number.isFinite(n)) cols.sortOrder = Math.trunc(n);
+  }
+  if (data.isActive !== undefined) {
+    cols.isActive = Boolean(data.isActive);
+  }
+  if (data.startsAt !== undefined) {
+    cols.startsAt = data.startsAt ? new Date(data.startsAt) : null;
+  }
+  if (data.endsAt !== undefined) {
+    cols.endsAt = data.endsAt ? new Date(data.endsAt) : null;
+  }
+  return cols;
+}
 
 export class BannerService {
   static readonly DEFAULT_SECTIONS: Array<{
@@ -56,6 +185,19 @@ export class BannerService {
   static async ensureDefaultBanners() {
     try {
       const count = await prisma.banner.count();
+      if (count > 0) return;
+      const alreadyInitialized = await prisma.businessEvent.findFirst({
+        where: { aggregateType: "BANNER_SEED", aggregateId: "DEFAULT_BANNERS" },
+      });
+      if (alreadyInitialized) return;
+      await prisma.businessEvent.create({
+        data: {
+          eventName: "DEFAULT_BANNERS_INITIALIZED",
+          aggregateType: "BANNER_SEED",
+          aggregateId: "DEFAULT_BANNERS",
+          payload: { seededAt: new Date().toISOString() },
+        },
+      });
       if (count === 0) {
         await prisma.banner.createMany({
           data: [
@@ -143,8 +285,8 @@ export class BannerService {
     }));
   }
 
-  private static async saveLayout(bannerId: string, slot: BannerSlot, data: Partial<BannerLayoutMeta>) {
-    const existing = await prisma.businessEvent.findFirst({
+  private static async saveLayout(tx: Prisma.TransactionClient, bannerId: string, slot: BannerSlot, data: Partial<BannerLayoutMeta>) {
+    const existing = await tx.businessEvent.findFirst({
       where: { aggregateType: "BANNER_LAYOUT", aggregateId: bannerId },
       orderBy: { createdAt: "desc" },
     });
@@ -154,6 +296,7 @@ export class BannerService {
     const merged: BannerLayoutMeta = {
       ...getDefaultBannerLayout(slot),
       ...prev,
+      ...pickLayoutFields(data),
       ...(data.mobileImagePosition === "TOP" || data.mobileImagePosition === "BOTTOM"
         ? { mobileImagePosition: data.mobileImagePosition }
         : {}),
@@ -163,7 +306,7 @@ export class BannerService {
       ...(data.showOnMobile !== undefined ? { showOnMobile: Boolean(data.showOnMobile) } : {}),
       ...(data.showOnDesktop !== undefined ? { showOnDesktop: Boolean(data.showOnDesktop) } : {}),
     };
-    await prisma.businessEvent.create({
+    await tx.businessEvent.create({
       data: {
         eventName: "BANNER_LAYOUT_UPDATED",
         aggregateType: "BANNER_LAYOUT",
@@ -223,7 +366,7 @@ export class BannerService {
   /**
    * Create a new banner
    */
-  static async createBanner(data: {
+  static async createBanner(data: Partial<BannerContentLayout> & {
     slot: BannerSlot;
     eyebrowEn?: string;
     eyebrowAr?: string;
@@ -250,33 +393,37 @@ export class BannerService {
     showOnMobile?: boolean;
     showOnDesktop?: boolean;
   }) {
-    const created = await prisma.banner.create({
-      data: {
-        slot: data.slot,
-        eyebrowEn: data.eyebrowEn,
-        eyebrowAr: data.eyebrowAr,
-        titleEn: data.titleEn,
-        titleAr: data.titleAr,
-        subtitleEn: data.subtitleEn,
-        subtitleAr: data.subtitleAr,
-        ctaTextEn: data.ctaTextEn,
-        ctaTextAr: data.ctaTextAr,
-        ctaUrl: data.ctaUrl,
-        secondaryCtaTextEn: data.secondaryCtaTextEn,
-        secondaryCtaTextAr: data.secondaryCtaTextAr,
-        secondaryCtaUrl: data.secondaryCtaUrl,
-        imageUrl: data.imageUrl,
-        mobileImageUrl: data.mobileImageUrl,
-        overlayLabelEn: data.overlayLabelEn,
-        overlayLabelAr: data.overlayLabelAr,
-        sortOrder: data.sortOrder ?? 0,
-        isActive: data.isActive ?? true,
-        startsAt: data.startsAt ? new Date(data.startsAt) : null,
-        endsAt: data.endsAt ? new Date(data.endsAt) : null,
-      },
+    const layoutFields = pickLayoutFields(data as Record<string, any>);
+    validateBannerContent(layoutFields);
+    return prisma.$transaction(async (tx) => {
+      const created = await tx.banner.create({
+        data: {
+          slot: data.slot,
+          eyebrowEn: data.eyebrowEn,
+          eyebrowAr: data.eyebrowAr,
+          titleEn: data.titleEn,
+          titleAr: data.titleAr,
+          subtitleEn: data.subtitleEn,
+          subtitleAr: data.subtitleAr,
+          ctaTextEn: data.ctaTextEn,
+          ctaTextAr: data.ctaTextAr,
+          ctaUrl: data.ctaUrl,
+          secondaryCtaTextEn: data.secondaryCtaTextEn,
+          secondaryCtaTextAr: data.secondaryCtaTextAr,
+          secondaryCtaUrl: data.secondaryCtaUrl,
+          imageUrl: data.imageUrl,
+          mobileImageUrl: data.mobileImageUrl,
+          overlayLabelEn: data.overlayLabelEn,
+          overlayLabelAr: data.overlayLabelAr,
+          sortOrder: data.sortOrder ?? 0,
+          isActive: data.isActive ?? true,
+          startsAt: data.startsAt ? new Date(data.startsAt) : null,
+          endsAt: data.endsAt ? new Date(data.endsAt) : null,
+        },
+      });
+      const layout = await this.saveLayout(tx, created.id, created.slot, layoutFields);
+      return { ...created, ...layout };
     });
-    const layout = await this.saveLayout(created.id, created.slot, data);
-    return { ...created, ...layout };
   }
 
   /**
@@ -284,7 +431,7 @@ export class BannerService {
    */
   static async updateBanner(
     id: string,
-    data: Partial<{
+    data: Partial<BannerContentLayout & {
       slot: BannerSlot;
       eyebrowEn: string;
       eyebrowAr: string;
@@ -312,37 +459,32 @@ export class BannerService {
       showOnDesktop: boolean;
     }>,
   ) {
-    const {
-      mobileImagePosition,
-      desktopImagePosition,
-      showOnMobile,
-      showOnDesktop,
-      ...bannerFields
-    } = data;
-    const updateData: Record<string, any> = { ...bannerFields };
-    if (data.startsAt !== undefined) {
-      updateData.startsAt = data.startsAt ? new Date(data.startsAt) : null;
-    }
-    if (data.endsAt !== undefined) {
-      updateData.endsAt = data.endsAt ? new Date(data.endsAt) : null;
-    }
-    const updated = await prisma.banner.update({
-      where: { id },
-      data: updateData,
+    const layoutFields = pickLayoutFields(data as Record<string, any>);
+    validateBannerContent(layoutFields);
+    const updateData = pickBannerColumns(data as Record<string, any>);
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Banner" WHERE id = ${id} FOR UPDATE`;
+      const updated = await tx.banner.update({
+        where: { id },
+        data: updateData,
+      });
+      const layout = await this.saveLayout(tx, updated.id, updated.slot, layoutFields);
+      return { ...updated, ...layout };
     });
-    const layout = await this.saveLayout(updated.id, updated.slot, {
-      mobileImagePosition,
-      desktopImagePosition,
-      showOnMobile,
-      showOnDesktop,
-    });
-    return { ...updated, ...layout };
   }
 
   /**
    * Delete a banner
    */
   static async deleteBanner(id: string) {
+    await prisma.businessEvent.create({
+      data: {
+        eventName: "DEFAULT_BANNERS_INITIALIZED",
+        aggregateType: "BANNER_SEED",
+        aggregateId: "DEFAULT_BANNERS",
+        payload: { deletedBannerId: id },
+      },
+    }).catch(() => {});
     await prisma.businessEvent.deleteMany({
       where: { aggregateType: "BANNER_LAYOUT", aggregateId: id },
     });
@@ -388,6 +530,14 @@ export class BannerService {
     isVisible?: boolean;
     config?: any;
   }) {
+    if (data.config !== undefined) {
+      const schema = data.sectionType === "HERO_BANNER"
+        ? HeroSectionConfigSchema
+        : data.sectionType === "HOUSES_GRID" ? HousesSectionConfigSchema : null;
+      if (schema && !schema.safeParse(data.config).success) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Invalid homepage carousel settings.");
+      }
+    }
     return prisma.homepageSection.upsert({
       where: { sectionType: data.sectionType },
       create: {

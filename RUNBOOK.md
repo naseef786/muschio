@@ -32,7 +32,11 @@ The local admin proxies `/api` requests through the storefront on port 3000. If 
 
 ### Local environment isolation
 
+- Set `NEXT_PUBLIC_SITE_URL` to the storefront's public origin for the target environment. The sitemap, robots.txt, and storefront canonical metadata use this origin first, followed by `NEXT_PUBLIC_STORE_URL` and `STOREFRONT_URL`. Verify the localized Contact, About, Delivery, Privacy, and Terms URLs in the sitemap and check that each page declares its own canonical URL.
+- Legacy URLs such as `/contact` redirect to the localized page. URLs without a locale use the language cookie when present and default to English. These responses use private, no-store caching so shared caches cannot reuse one visitor's language for another.
+
 - `next dev` and local `next build` load the ignored storefront `.env.local` before `.env.production`. The running Express API loads its own `.env.local` by absolute module path. Prisma CLI tooling still reads `apps/api/.env`.
+- On a product detail page, verify that the brand link is bold at 24 px and the product title is 16 px on mobile and desktop. Check that long names wrap in both locales and that the brand link shows a visible keyboard focus indicator.
 - The approved shared database remains the target. Local tests can still change real inventory and customer records; use only controlled fixtures. Normal API unit tests cannot connect to it by default.
 - Live Stripe credentials are blocked outside an explicit production deployment, including local production-mode builds. Local email is disabled unless `EMAIL_DELIVERY_MODE=allowlist` and `EMAIL_TEST_RECIPIENTS` is set. Local background reconciliation is disabled.
 - When testing checkout on a phone through a local HTTP/LAN URL, the browser may not expose `crypto.subtle`. The checkout fingerprint must still work there so an order can be submitted and a retry can recognize the same pending order.

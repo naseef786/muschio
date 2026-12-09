@@ -7,9 +7,7 @@
  * here as defaults.
  */
 
-const CANONICAL_DOMAIN = (
-  process.env.NEXT_PUBLIC_SITE_URL || "https://www.muschio.ae"
-).replace(/\/$/, "");
+import { SITE_URL } from "./site-url";
 
 export interface ProductJsonLdParams {
   name: string;
@@ -32,7 +30,7 @@ export function generateProductJsonLd(
   locale = "en",
 ) {
   const currency = params.currency || "AED";
-  const url = `${CANONICAL_DOMAIN}/${locale}/product/${params.slug}`;
+  const url = `${SITE_URL}/${locale}/product/${params.slug}`;
   const product: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -71,7 +69,7 @@ export function generateProductJsonLd(
       price: params.price.toFixed(2),
       seller: {
         "@type": "Organization",
-        "@id": `${CANONICAL_DOMAIN}/#organization`,
+        "@id": `${SITE_URL}/#organization`,
         name: "Muschio",
       },
     };
@@ -115,7 +113,7 @@ export function generateBreadcrumbJsonLd(
       "@type": "ListItem",
       position: index + 1,
       name: item.name,
-      item: `${CANONICAL_DOMAIN}${item.url.startsWith("/") ? item.url : `/${item.url}`}`,
+      item: `${SITE_URL}${item.url.startsWith("/") ? item.url : `/${item.url}`}`,
     })),
   };
 }
@@ -144,10 +142,10 @@ export function generateOrganizationJsonLd() {
   return {
     "@context": "https://schema.org",
     "@type": "Organization",
-    "@id": `${CANONICAL_DOMAIN}/#organization`,
+    "@id": `${SITE_URL}/#organization`,
     name: "Muschio Haute Parfumerie",
-    url: CANONICAL_DOMAIN,
-    logo: `${CANONICAL_DOMAIN}/icon.svg`,
+    url: SITE_URL,
+    logo: `${SITE_URL}/icon.png`,
     description:
       "Luxury & niche fragrance store serving Dubai and all seven Emirates of the United Arab Emirates.",
     sameAs: [
@@ -168,8 +166,8 @@ export function generateWebSiteJsonLd(locale = "en") {
   return {
     "@context": "https://schema.org",
     "@type": "WebSite",
-    "@id": `${CANONICAL_DOMAIN}/#website`,
-    url: `${CANONICAL_DOMAIN}/${locale}`,
+    "@id": `${SITE_URL}/#website`,
+    url: `${SITE_URL}/${locale}`,
     name: locale === "ar" ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
     alternateName: [
       "Muschio",
@@ -181,7 +179,7 @@ export function generateWebSiteJsonLd(locale = "en") {
       "@type": "SearchAction",
       target: {
         "@type": "EntryPoint",
-        urlTemplate: `${CANONICAL_DOMAIN}/${locale}/search?q={search_term_string}`,
+        urlTemplate: `${SITE_URL}/${locale}/search?q={search_term_string}`,
       },
       "query-input": "required name=search_term_string",
     },
@@ -201,7 +199,7 @@ export interface ArticleJsonLdParams {
 
 export function generateArticleJsonLd(params: ArticleJsonLdParams) {
   const locale = params.locale || "en";
-  const url = `${CANONICAL_DOMAIN}/${locale}/journal/${params.slug}`;
+  const url = `${SITE_URL}/${locale}/journal/${params.slug}`;
   return {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
@@ -218,11 +216,11 @@ export function generateArticleJsonLd(params: ArticleJsonLdParams) {
     },
     publisher: {
       "@type": "Organization",
-      "@id": `${CANONICAL_DOMAIN}/#organization`,
+      "@id": `${SITE_URL}/#organization`,
       name: "Muschio",
       logo: {
         "@type": "ImageObject",
-        url: `${CANONICAL_DOMAIN}/icon.svg`,
+        url: `${SITE_URL}/icon.png`,
       },
     },
     mainEntityOfPage: {

@@ -6,7 +6,6 @@ import { locales, Locale } from "../../i18n";
 import { ThemeProvider } from "next-themes";
 import { Header } from "../../components/header";
 import { Footer } from "../../components/footer";
-import { FloatingWhatsApp } from "../../components/floating-whatsapp";
 import { SupportChatWidget } from "../../components/support-chat-widget";
 import { AuthProvider } from "../../context/auth-context";
 import { CartProvider } from "../../context/cart-context";
@@ -20,6 +19,7 @@ import { FloatingCartBar } from "../../components/floating-cart-bar";
 import { AuthModal } from "../../components/auth-modal";
 import { generateOrganizationJsonLd, generateWebSiteJsonLd, safeJsonLd } from "../../lib/seo";
 import { CatalogService, NotesService, SettingsService } from "@muschio/api";
+import { SITE_URL } from "../../lib/site-url";
 import { muschioApi } from "../../lib/api";
 import { Figtree, Cairo } from "next/font/google";
 import "../globals.css";
@@ -51,10 +51,15 @@ export async function generateMetadata(
 
   const isAr = locale === "ar";
   return {
-    metadataBase: new URL("https://www.muschio.ae"),
+    metadataBase: new URL(SITE_URL),
     icons: {
-      icon: "/icon.svg",
-      shortcut: "/icon.svg",
+      icon: [
+        { url: "/favicon.ico", sizes: "any" },
+        { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+        { url: "/icon.png", sizes: "512x512", type: "image/png" },
+      ],
+      shortcut: "/favicon.ico",
+      apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
     },
     title: {
       default: isAr
@@ -91,13 +96,13 @@ export async function generateMetadata(
           "pure extrait de parfum",
         ],
     alternates: {
-      canonical: `https://www.muschio.ae/${locale}`,
+      canonical: `${SITE_URL}/${locale}`,
       languages: {
-        en: "https://www.muschio.ae/en",
-        ar: "https://www.muschio.ae/ar",
-        "en-AE": "https://www.muschio.ae/en",
-        "ar-AE": "https://www.muschio.ae/ar",
-        "x-default": "https://www.muschio.ae/en",
+        en: `${SITE_URL}/en`,
+        ar: `${SITE_URL}/ar`,
+        "en-AE": `${SITE_URL}/en`,
+        "ar-AE": `${SITE_URL}/ar`,
+        "x-default": `${SITE_URL}/en`,
       },
     },
     openGraph: {
@@ -107,11 +112,11 @@ export async function generateMetadata(
       description: isAr
         ? "مقتنيات عطرية فاخرة وخلاصات نادرة منتقاة لصفوة عشاق العطور في الإمارات العربية المتحدة."
         : "A considered collection. A personal discovery. Explore fragrance, notes, and the rituals that make a scent your own.",
-      url: `https://www.muschio.ae/${locale}`,
+      url: `${SITE_URL}/${locale}`,
       siteName: isAr ? "موسكيو للعطور الفاخرة" : "Muschio",
       images: [
         {
-          url: "https://www.muschio.ae/product-placeholder.svg",
+          url: `${SITE_URL}/product-placeholder.svg`,
           width: 1200,
           height: 630,
           alt: isAr ? "موسكيو للعطور الفاخرة" : "Muschio",
@@ -129,7 +134,7 @@ export async function generateMetadata(
       description: isAr
         ? "مقتنيات عطرية فاخرة وخلاصات نادرة منتقاة لصفوة عشاق العطور في الإمارات العربية المتحدة."
         : "A considered collection. A personal discovery. Explore fragrance, notes, and the rituals that make a scent your own.",
-      images: ["https://www.muschio.ae/product-placeholder.svg"],
+      images: [`${SITE_URL}/product-placeholder.svg`],
     },
   };
 }
@@ -204,8 +209,7 @@ export default async function RootLayout(
                           <Header locale={locale as Locale} initialBrands={liveBrands} initialNotes={liveNotes} initialSettings={liveSettings} />
                           <main id="main-content" className="flex-1 w-full max-w-full overflow-x-hidden">{children}</main>
                           <Footer locale={locale as Locale} brands={liveBrands} settings={liveSettings} footerDesign={liveDesignConfig?.footer} />
-                          <FloatingWhatsApp locale={locale as Locale} settings={liveSettings} />
-                          <SupportChatWidget locale={locale as Locale} />
+                          <SupportChatWidget locale={locale as Locale} settings={liveSettings} />
                           <CompareBar locale={locale as Locale} />
                           <FloatingCartBar locale={locale as Locale} />
                           <AuthModal locale={locale as Locale} />

@@ -79,6 +79,7 @@ import { MediaLibraryManager } from "./components/MediaLibraryManager";
 import { OrderDetailModal } from "./components/OrderDetailModal";
 import { MarketingPromotionsTab } from "./components/MarketingPromotionsTab";
 import { BannerModal, BannerFormState } from "./components/BannerModal";
+import { HomepageCarouselSettings, type EditableCarouselSection } from "./components/HomepageCarouselSettings";
 import { SupportInboxTab } from "./components/SupportInboxTab";
 import { NotificationsOutboxTab } from "./components/NotificationsOutboxTab";
 import { ReturnsWorkflowTab, AdminReturnRow } from "./components/ReturnsWorkflowTab";
@@ -90,6 +91,8 @@ import {
   DEFAULT_STOREFRONT_DESIGN_CONFIG,
   ScentProfile,
   StorefrontDesignConfig,
+  type HeroSectionConfig,
+  type HousesSectionConfig,
 } from "@muschio/types";
 
 const CustomerManager = lazy(() => import("./components/CustomerManager").then((module) => ({ default: module.CustomerManager })));
@@ -204,7 +207,7 @@ interface LiveToast {
 
 type BannerSlot = "HERO_SLIDER" | "CAMPAIGN_MID" | "PROMO_STRIP" | "ANNOUNCEMENT_BAR";
 
-interface BannerItem {
+interface BannerItem extends Partial<BannerFormState> {
   id: string;
   slot: BannerSlot;
   eyebrowEn: string;
@@ -227,10 +230,6 @@ interface BannerItem {
   isActive: boolean;
   startsAt: string;
   endsAt: string;
-  mobileImagePosition?: "TOP" | "BOTTOM";
-  desktopImagePosition?: "LEFT" | "RIGHT";
-  showOnMobile?: boolean;
-  showOnDesktop?: boolean;
 }
 
 interface HomepageSectionItem {
@@ -240,6 +239,7 @@ interface HomepageSectionItem {
   titleAr: string;
   sortOrder: number;
   isVisible: boolean;
+  config?: HeroSectionConfig | HousesSectionConfig | null;
 }
 
 interface AuditLogItem {
@@ -1520,6 +1520,8 @@ export function App() {
 
   // 7. HOMEPAGE SECTIONS
   const [sections, setSections] = usePersistentState<HomepageSectionItem[]>("sections", DEFAULT_HOMEPAGE_SECTIONS);
+  const [editingCarouselSection, setEditingCarouselSection] = useState<string | null>(null);
+  const [savingCarouselSection, setSavingCarouselSection] = useState(false);
 
   // 8. SOCIAL & STOREFRONT SETTINGS
   const [storeSettings, setStoreSettings] = usePersistentState<StoreSettings>("settings", {
@@ -1579,7 +1581,8 @@ export function App() {
   const [bannerSlotFilter, setBannerSlotFilter] = useState<string>("ALL");
   const [showBannerForm, setShowBannerForm] = useState(false);
   const [editingBanner, setEditingBanner] = useState<BannerItem | null>(null);
-  const [bannerForm, setBannerForm] = useState<BannerFormState>({
+  const [bannerSaveError, setBannerSaveError] = useState<string | null>(null);
+  const buildDefaultBannerForm = (): BannerFormState => ({
     slot: "HERO_SLIDER",
     eyebrowEn: "",
     eyebrowAr: "",
@@ -1597,26 +1600,50 @@ export function App() {
     mobileImageUrl: "",
     overlayLabelEn: "",
     overlayLabelAr: "",
+    sortOrder: 0,
+    isActive: true,
     startsAt: "",
     endsAt: "",
     mobileImagePosition: "BOTTOM",
     desktopImagePosition: "RIGHT",
     showOnMobile: true,
     showOnDesktop: true,
+    showHeadline: true,
+    showEyebrow: true,
+    showSubtitle: true,
+    showOverlayBadge: true,
+    contentLayout: "SPLIT",
+    contentAlignment: "START",
+    splitRatio: "40_60",
+    bannerSize: "LARGE",
+    bannerWidth: "CONTAINED",
+    imageFit: "COVER",
+    desktopAspect: "AUTO",
+    mobileAspect: "AUTO",
+    desktopHeightPx: null,
+    mobileHeightPx: null,
+    bannerPadding: "BALANCED",
+    showBorder: false,
+    borderRadius: "NONE",
+    surfaceTone: "DEFAULT",
+    headlineSize: "LG",
+    overlayHorizontal: "START",
+    overlayVertical: "BOTTOM",
+    overlayTone: "LIGHT",
+    overlayBackdrop: false,
+    overlayGradient: true,
+    bannerLinkUrl: "",
+    primaryButtonStyle: "SOLID",
+    secondaryButtonStyle: "OUTLINE",
+    buttonPlacement: "COPY",
+    primaryButtonPlacement: "COPY",
+    secondaryButtonPlacement: "COPY",
   });
+  const [bannerForm, setBannerForm] = useState<BannerFormState>(buildDefaultBannerForm);
 
   const resetBannerForm = () => {
-    setBannerForm({
-      slot: "HERO_SLIDER", eyebrowEn: "", eyebrowAr: "", titleEn: "", titleAr: "",
-      subtitleEn: "", subtitleAr: "", ctaTextEn: "", ctaTextAr: "", ctaUrl: "",
-      secondaryCtaTextEn: "", secondaryCtaTextAr: "", secondaryCtaUrl: "",
-      imageUrl: "", mobileImageUrl: "", overlayLabelEn: "", overlayLabelAr: "",
-      startsAt: "", endsAt: "",
-      mobileImagePosition: "BOTTOM",
-      desktopImagePosition: "RIGHT",
-      showOnMobile: true,
-      showOnDesktop: true,
-    });
+    setBannerForm(buildDefaultBannerForm());
+    setBannerSaveError(null);
     setEditingBanner(null);
     setShowBannerForm(false);
   };
@@ -1628,6 +1655,7 @@ export function App() {
   };
 
   const handleOpenEditBanner = (b: BannerItem) => {
+    setBannerSaveError(null);
     setEditingBanner(b);
     setBannerForm({
       slot: b.slot,
@@ -1647,12 +1675,44 @@ export function App() {
       mobileImageUrl: b.mobileImageUrl || "",
       overlayLabelEn: b.overlayLabelEn || "",
       overlayLabelAr: b.overlayLabelAr || "",
+      sortOrder: typeof b.sortOrder === "number" ? b.sortOrder : 0,
+      isActive: b.isActive !== false,
       startsAt: b.startsAt || "",
       endsAt: b.endsAt || "",
       mobileImagePosition: b.mobileImagePosition || "BOTTOM",
       desktopImagePosition: b.desktopImagePosition || (b.slot === "CAMPAIGN_MID" ? "LEFT" : "RIGHT"),
       showOnMobile: b.showOnMobile !== false,
       showOnDesktop: b.showOnDesktop !== false,
+      showHeadline: b.showHeadline !== false,
+      showEyebrow: b.showEyebrow !== false,
+      showSubtitle: b.showSubtitle !== false,
+      showOverlayBadge: b.showOverlayBadge !== false,
+      contentLayout: b.contentLayout ?? "SPLIT",
+      contentAlignment: b.contentAlignment ?? "START",
+      splitRatio: b.splitRatio ?? "40_60",
+      bannerSize: b.bannerSize ?? (b.slot === "CAMPAIGN_MID" ? "MEDIUM" : "LARGE"),
+      bannerWidth: b.bannerWidth ?? "CONTAINED",
+      imageFit: b.imageFit ?? "COVER",
+      desktopAspect: b.desktopAspect ?? "AUTO",
+      mobileAspect: b.mobileAspect ?? "AUTO",
+      desktopHeightPx: typeof b.desktopHeightPx === "number" ? b.desktopHeightPx : null,
+      mobileHeightPx: typeof b.mobileHeightPx === "number" ? b.mobileHeightPx : null,
+      bannerPadding: b.bannerPadding ?? "BALANCED",
+      showBorder: b.showBorder ?? false,
+      borderRadius: b.borderRadius ?? "NONE",
+      surfaceTone: b.surfaceTone ?? "DEFAULT",
+      headlineSize: b.headlineSize ?? "LG",
+      overlayHorizontal: b.overlayHorizontal ?? "START",
+      overlayVertical: b.overlayVertical ?? "BOTTOM",
+      overlayTone: b.overlayTone ?? "LIGHT",
+      overlayBackdrop: Boolean(b.overlayBackdrop),
+      overlayGradient: b.overlayGradient !== false,
+      bannerLinkUrl: b.bannerLinkUrl || "",
+      primaryButtonStyle: b.primaryButtonStyle ?? "SOLID",
+      secondaryButtonStyle: b.secondaryButtonStyle ?? "OUTLINE",
+      buttonPlacement: b.buttonPlacement ?? "COPY",
+      primaryButtonPlacement: b.primaryButtonPlacement ?? b.buttonPlacement ?? "COPY",
+      secondaryButtonPlacement: b.secondaryButtonPlacement ?? b.buttonPlacement ?? "COPY",
     });
     setShowBannerForm(true);
   };
@@ -1700,16 +1760,22 @@ export function App() {
   };
 
   const handleSaveBanner = async () => {
+    setBannerSaveError(null);
     if (!bannerForm.titleEn?.trim()) {
-      addToast("cancel", "Title Required", "Please enter a banner headline / title (English).");
+      const msg = "Please enter a banner headline / title (English).";
+      setBannerSaveError(msg);
+      addToast("cancel", "Title Required", msg);
       return;
     }
     if (!bannerForm.imageUrl?.trim()) {
-      addToast("cancel", "Image Required", "Please upload or provide a desktop banner image URL.");
+      const msg = "Please upload or provide a desktop banner image URL.";
+      setBannerSaveError(msg);
+      addToast("cancel", "Image Required", msg);
       return;
     }
 
     setIsSavingBanner(true);
+    const hidePrimary = (bannerForm.primaryButtonPlacement ?? bannerForm.buttonPlacement) === "HIDDEN";
     const payload = {
       ...bannerForm,
       titleEn: bannerForm.titleEn.trim(),
@@ -1718,11 +1784,22 @@ export function App() {
       subtitleAr: bannerForm.subtitleAr?.trim() || bannerForm.subtitleEn?.trim() || "",
       eyebrowEn: bannerForm.eyebrowEn?.trim() || "",
       eyebrowAr: bannerForm.eyebrowAr?.trim() || bannerForm.eyebrowEn?.trim() || "",
-      ctaTextEn: bannerForm.ctaTextEn?.trim() || "Explore Now",
-      ctaTextAr: bannerForm.ctaTextAr?.trim() || "استكشف الآن",
+      ctaTextEn: hidePrimary ? bannerForm.ctaTextEn.trim() : bannerForm.ctaTextEn?.trim() || "Explore Now",
+      ctaTextAr: hidePrimary ? bannerForm.ctaTextAr.trim() : bannerForm.ctaTextAr?.trim() || "استكشف الآن",
       ctaUrl: bannerForm.ctaUrl?.trim() || "/shop",
+      secondaryCtaTextEn: bannerForm.secondaryCtaTextEn.trim(),
+      secondaryCtaTextAr: bannerForm.secondaryCtaTextAr.trim(),
+      secondaryCtaUrl: bannerForm.secondaryCtaUrl.trim(),
       imageUrl: bannerForm.imageUrl.trim(),
       mobileImageUrl: bannerForm.mobileImageUrl?.trim() || "",
+      overlayLabelEn: bannerForm.overlayLabelEn?.trim() || "",
+      overlayLabelAr: bannerForm.overlayLabelAr?.trim() || "",
+      sortOrder: Number.isFinite(Number(bannerForm.sortOrder)) ? Math.trunc(Number(bannerForm.sortOrder)) : 0,
+      desktopHeightPx: bannerForm.desktopHeightPx ? Math.min(1000, Math.max(120, Math.trunc(Number(bannerForm.desktopHeightPx)))) : null,
+      mobileHeightPx: bannerForm.mobileHeightPx ? Math.min(900, Math.max(120, Math.trunc(Number(bannerForm.mobileHeightPx)))) : null,
+      isActive: bannerForm.isActive !== false,
+      startsAt: bannerForm.startsAt?.trim() ? bannerForm.startsAt.trim() : null,
+      endsAt: bannerForm.endsAt?.trim() ? bannerForm.endsAt.trim() : null,
     };
 
     try {
@@ -1734,7 +1811,7 @@ export function App() {
 
       if (editingBanner) {
         const res = await fetch(`/api/v1/admin/banners/${editingBanner.id}`, {
-          method: "POST",
+          method: "PATCH",
           headers: authHeaders,
           body: JSON.stringify(payload),
         });
@@ -1749,11 +1826,11 @@ export function App() {
           );
         } else {
           setBanners((prev) =>
-            prev.map((b) => (b.id === editingBanner.id ? { ...b, ...payload } : b))
+            prev.map((b) => (b.id === editingBanner.id ? { ...b, ...payload, startsAt: payload.startsAt || "", endsAt: payload.endsAt || "" } : b))
           );
         }
         addAuditLog("BANNER_UPDATED", `${payload.slot} ${editingBanner.id}`);
-        addToast("system", "Banner Updated", "Promotional offer banner saved to live database.");
+        addToast("system", "Banner Updated", "Banner changes saved to live database.");
       } else {
         const res = await fetch("/api/v1/admin/banners", {
           method: "POST",
@@ -1771,6 +1848,8 @@ export function App() {
           const newBanner: BannerItem = {
             id: `bnr-${Date.now()}`,
             ...payload,
+            startsAt: payload.startsAt || "",
+            endsAt: payload.endsAt || "",
             sortOrder: banners.filter((b) => b.slot === payload.slot).length,
             isActive: true,
           };
@@ -1781,32 +1860,65 @@ export function App() {
       }
       resetBannerForm();
     } catch (e: any) {
-      console.error("Error saving banner:", e);
-      addToast("cancel", "Save Error", e?.message || "Failed to communicate with banner service.");
+      const msg = e?.message || "Failed to communicate with banner service.";
+      setBannerSaveError(msg);
+      addToast("cancel", "Save Error", msg);
     } finally {
       setIsSavingBanner(false);
     }
   };
 
   const toggleBannerActive = async (id: string) => {
-    setBanners((prev) =>
-      prev.map((b) => (b.id === id ? { ...b, isActive: !b.isActive } : b))
-    );
+    const current = banners.find((banner) => banner.id === id);
+    if (!current) return;
     try {
       const token = authSession?.token;
       const authHeaders: Record<string, string> = {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
-      await fetch(`/api/v1/admin/banners/${id}/toggle`, {
+      const res = await fetch(`/api/v1/admin/banners/${id}/toggle`, {
         method: "POST",
         headers: authHeaders,
       });
-      addToast("system", "Banner Updated", "Banner status updated in live database.");
-    } catch (e) {
-      console.error("Error toggling banner:", e);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json.data) throw new Error(json?.error?.message || "Could not update banner status.");
+      setBanners((prev) => prev.map((banner) => banner.id === id ? json.data : banner));
+      addToast("system", "Banner Updated", `${current.titleEn} is now ${json.data.isActive ? "active" : "inactive"}.`);
+      addAuditLog("BANNER_TOGGLE", `Banner ${id} ${json.data.isActive ? "activated" : "deactivated"}`);
+    } catch (e: any) {
+      addToast("cancel", "Update Failed", e?.message || "Could not update banner status.");
     }
-    addAuditLog("BANNER_TOGGLE", `Banner ${id}`);
+  };
+
+  const saveCarouselSection = async (draft: EditableCarouselSection) => {
+    setSavingCarouselSection(true);
+    try {
+      const res = await fetch("/api/v1/admin/sections", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authSession?.token ? { Authorization: `Bearer ${authSession.token}` } : {}),
+        },
+        body: JSON.stringify({
+          sectionType: draft.sectionType,
+          titleEn: draft.titleEn,
+          titleAr: draft.titleAr,
+          isVisible: draft.isVisible,
+          config: draft.config || {},
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json.data) throw new Error(json?.error?.message || "Could not save section settings.");
+      setSections((current) => current.map((section) => section.sectionType === draft.sectionType ? json.data : section));
+      setEditingCarouselSection(null);
+      addToast("system", "Homepage Updated", `${SECTION_LABELS[draft.sectionType] || draft.sectionType} settings saved.`);
+      addAuditLog("HOMEPAGE_SECTION_UPDATED", draft.sectionType);
+    } catch (error: any) {
+      addToast("cancel", "Save Error", error?.message || "Could not save section settings.");
+    } finally {
+      setSavingCarouselSection(false);
+    }
   };
 
   // Section ordering with non-undefined array items and API persistence
@@ -1821,48 +1933,33 @@ export function App() {
         sectionType: s.sectionType,
         sortOrder: idx,
       }));
-      await fetch("/api/v1/admin/sections/reorder", {
+      const res = await fetch("/api/v1/admin/sections/reorder", {
         method: "POST",
         headers: authHeaders,
         body: JSON.stringify({ ordering }),
       });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !Array.isArray(json.data)) throw new Error(json?.error?.message || "Could not save section order.");
+      setSections(json.data);
       addToast("order", "Storefront Reordered", "Homepage section order saved to live database.");
-    } catch (e) {
-      console.error("Failed to persist section reordering:", e);
+    } catch (e: any) {
+      addToast("cancel", "Reorder Failed", e?.message || "Could not save section order.");
     }
   };
 
   const moveSectionUp = (idx: number) => {
     if (idx === 0) return;
-    setSections((prev) => {
-      const next = [...prev];
-      const current = next[idx];
-      const previous = next[idx - 1];
-      if (current && previous) {
-        next[idx - 1] = current;
-        next[idx] = previous;
-      }
-      const updated = next.map((s, i) => ({ ...s, sortOrder: i }));
-      saveSectionsOrder(updated);
-      return updated;
-    });
+    const next = [...sections];
+    [next[idx - 1], next[idx]] = [next[idx]!, next[idx - 1]!];
+    void saveSectionsOrder(next.map((s, i) => ({ ...s, sortOrder: i })));
     addAuditLog("HOMEPAGE_SECTION_REORDER", `Section index ${idx} moved up`);
   };
 
   const moveSectionDown = (idx: number) => {
-    setSections((prev) => {
-      if (idx >= prev.length - 1) return prev;
-      const next = [...prev];
-      const current = next[idx];
-      const nextItem = next[idx + 1];
-      if (current && nextItem) {
-        next[idx] = nextItem;
-        next[idx + 1] = current;
-      }
-      const updated = next.map((s, i) => ({ ...s, sortOrder: i }));
-      saveSectionsOrder(updated);
-      return updated;
-    });
+    if (idx >= sections.length - 1) return;
+    const next = [...sections];
+    [next[idx], next[idx + 1]] = [next[idx + 1]!, next[idx]!];
+    void saveSectionsOrder(next.map((s, i) => ({ ...s, sortOrder: i })));
     addAuditLog("HOMEPAGE_SECTION_REORDER", `Section index ${idx} moved down`);
   };
 
@@ -1872,25 +1969,24 @@ export function App() {
     const newVisible = !targetSection.isVisible;
     const sectionType = targetSection.sectionType;
 
-    setSections((prev) =>
-      prev.map((s) => (s.id === targetSection.id || s.sectionType === sectionType ? { ...s, isVisible: newVisible } : s))
-    );
-
     try {
       const token = authSession?.token;
       const authHeaders: Record<string, string> = {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
-      await fetch(`/api/v1/admin/sections/${sectionType}/toggle`, {
+      const res = await fetch(`/api/v1/admin/sections/${sectionType}/toggle`, {
         method: "POST",
         headers: authHeaders,
       });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json.data) throw new Error(json?.error?.message || "Could not change section visibility.");
+      setSections((prev) => prev.map((section) => section.sectionType === sectionType ? json.data : section));
       addToast("order", "Section Visibility Changed", `${SECTION_LABELS[sectionType] || sectionType} is now ${newVisible ? "visible" : "hidden"}`);
-    } catch (e) {
-      console.error("Failed to toggle section visibility:", e);
+      addAuditLog("HOMEPAGE_SECTION_VISIBILITY", `Section ${sectionType} set to ${newVisible ? "visible" : "hidden"}`);
+    } catch (e: any) {
+      addToast("cancel", "Update Failed", e?.message || "Could not change section visibility.");
     }
-    addAuditLog("HOMEPAGE_SECTION_VISIBILITY", `Section ${sectionType} set to ${newVisible ? "visible" : "hidden"}`);
   };
 
   // Product Actions
@@ -3482,7 +3578,7 @@ export function App() {
             <Menu size={20} />
           </button>
           <div className="flex items-center gap-1.5">
-            <span className="font-serif tracking-widest text-base font-bold text-neutral-900 dark:text-white">MUSCHIO</span>
+            <img src="/brand/muschio-wordmark.png" alt="Muschio" className="h-6 w-24 object-cover brightness-0 dark:invert" />
             <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-black text-white dark:bg-white dark:text-black font-mono">
               Admin
             </span>
@@ -3557,12 +3653,12 @@ export function App() {
         <div className={`shrink-0 border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black ${isSidebarCollapsed ? "p-3" : "px-4 py-3.5"}`}>
           <div className={`flex items-center ${isSidebarCollapsed ? "justify-center" : "justify-between"}`}>
             <div className="flex items-center gap-3 overflow-hidden">
-              <div className="w-8 h-8 rounded bg-black text-white dark:bg-white dark:text-black border border-neutral-300 dark:border-neutral-700 flex items-center justify-center font-serif font-bold text-sm shrink-0">
-                M
-              </div>
+              {isSidebarCollapsed && !isMobileNavOpen && (
+                <img src="/brand/muschio-wordmark.png" alt="Muschio" className="w-8 h-6 object-cover brightness-0 dark:invert shrink-0" />
+              )}
               {(!isSidebarCollapsed || isMobileNavOpen) && (
                 <div className="transition-opacity duration-200 overflow-hidden">
-                  <span className="font-serif tracking-widest text-base font-bold text-neutral-900 dark:text-white block whitespace-nowrap">MUSCHIO</span>
+                  <img src="/brand/muschio-wordmark.png" alt="Muschio" className="h-6 w-24 object-cover brightness-0 dark:invert" />
                   <span className="text-xs uppercase tracking-[0.15em] text-neutral-600 dark:text-neutral-400 font-semibold block font-mono whitespace-nowrap">Admin Panel</span>
                 </div>
               )}
@@ -7640,10 +7736,14 @@ export function App() {
                         </button>
                         <button
                           onClick={() => toggleBannerActive(b.id)}
-                          className={`p-1.5 rounded transition-colors ${b.isActive ? "text-emerald-600 dark:text-emerald-400 hover:bg-neutral-100 dark:hover:bg-neutral-800" : "text-neutral-400 hover:text-black dark:hover:text-white"}`}
-                          title={b.isActive ? "Deactivate" : "Activate"}
+                          role="switch"
+                          aria-checked={b.isActive}
+                          aria-label={`${b.isActive ? "Deactivate" : "Activate"} ${b.titleEn}`}
+                          className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${b.isActive ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300" : "border-neutral-300 bg-neutral-100 text-neutral-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"}`}
+                          title={b.isActive ? "Active: click to deactivate" : "Inactive: click to activate"}
                         >
-                          {b.isActive ? <Eye size={16} /> : <EyeOff size={16} />}
+                          {b.isActive ? <Eye size={14} /> : <EyeOff size={14} />}
+                          {b.isActive ? "Active" : "Inactive"}
                         </button>
                         <button
                           onClick={() => deleteBanner(b.id)}
@@ -7663,6 +7763,7 @@ export function App() {
               isOpen={showBannerForm}
               isEditing={Boolean(editingBanner)}
               isSaving={isSavingBanner}
+              saveError={bannerSaveError}
               bannerForm={bannerForm}
               setBannerForm={setBannerForm}
               onClose={resetBannerForm}
@@ -7674,33 +7775,48 @@ export function App() {
               <h3 className="font-serif text-base text-neutral-900 dark:text-white font-medium">Homepage Visual Section Reordering</h3>
               <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
                 {sections.map((section, idx) => (
-                  <div key={section.id} className="py-2.5 flex items-center justify-between">
+                  <div key={section.id}>
+                  <div className="py-2.5 flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-mono text-neutral-500">{idx + 1}.</span>
                       <span className="text-xs text-neutral-900 dark:text-white font-medium">{SECTION_LABELS[section.sectionType] || section.sectionType}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${section.isVisible ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" : "bg-neutral-100 text-neutral-500 dark:bg-neutral-800"}`}>{section.isVisible ? "Shown" : "Hidden"}</span>
                     </div>
                     <div className="flex items-center gap-1">
+                      {(section.sectionType === "HERO_BANNER" || section.sectionType === "HOUSES_GRID") && <button type="button" onClick={() => setEditingCarouselSection(editingCarouselSection === section.sectionType ? null : section.sectionType)} className="min-h-9 rounded-lg border border-neutral-300 px-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800">Manage</button>}
                       <button
                         onClick={() => moveSectionUp(idx)}
                         disabled={idx === 0}
-                        className="p-1 text-neutral-500 dark:text-neutral-400 hover:text-white disabled:opacity-30"
+                        aria-label={`Move ${SECTION_LABELS[section.sectionType] || section.sectionType} up`}
+                        className="grid size-9 place-items-center text-neutral-500 dark:text-neutral-400 disabled:opacity-30"
                       >
                         <ChevronUp size={14} />
                       </button>
                       <button
                         onClick={() => moveSectionDown(idx)}
                         disabled={idx === sections.length - 1}
-                        className="p-1 text-neutral-500 dark:text-neutral-400 hover:text-white disabled:opacity-30"
+                        aria-label={`Move ${SECTION_LABELS[section.sectionType] || section.sectionType} down`}
+                        className="grid size-9 place-items-center text-neutral-500 dark:text-neutral-400 disabled:opacity-30"
                       >
                         <ChevronDown size={14} />
                       </button>
                       <button
                         onClick={() => toggleSectionVisible(section.id)}
-                        className={`p-1 ${section.isVisible ? "text-emerald-400" : "text-neutral-500"}`}
+                        aria-label={`${section.isVisible ? "Hide" : "Show"} ${SECTION_LABELS[section.sectionType] || section.sectionType}`}
+                        className={`grid size-9 place-items-center ${section.isVisible ? "text-emerald-500" : "text-neutral-500"}`}
                       >
                         {section.isVisible ? <Eye size={14} /> : <EyeOff size={14} />}
                       </button>
                     </div>
+                  </div>
+                  {editingCarouselSection === section.sectionType && <HomepageCarouselSettings
+                    key={section.id}
+                    section={section}
+                    brands={brands.map((brand) => ({ name: brand.name, slug: brand.slug }))}
+                    saving={savingCarouselSection}
+                    onSave={saveCarouselSection}
+                    onCancel={() => setEditingCarouselSection(null)}
+                  />}
                   </div>
                 ))}
               </div>

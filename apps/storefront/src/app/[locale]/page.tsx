@@ -1,8 +1,8 @@
 import React from "react";
 import Image from "next/image";
 import { Link } from "../../navigation";
-import { ArrowRight, ArrowUpRight, ShieldCheck, Truck, RotateCcw, Sparkles } from "lucide-react";
-import { BrandHouseCard } from "../../components/BrandHouseCard";
+import { ArrowUpRight, ShieldCheck, Truck, RotateCcw, Sparkles } from "lucide-react";
+import { BrandHouseCarousel } from "../../components/BrandHouseCarousel";
 import { CollectionSlider } from "../../components/collection-slider";
 import { DiscoverScentSection } from "../../components/discover-scent-section";
 import { HeroBannerCarousel } from "../../components/hero-banner-carousel";
@@ -14,27 +14,6 @@ export const dynamic = "force-dynamic";
 
 const photo = (id: string, width = 1200) =>
   `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
-
-// Default hero banner fallback (used when no CMS banners are configured)
-const DEFAULT_HERO = {
-  eyebrowEn: "HAUTE PARFUMERIE · DUBAI, UAE",
-  eyebrowAr: "دار العطور الراقية · دبي، الإمارات",
-  titleEn: "The Art of",
-  titleAr: "فن",
-  titleEmEn: "Noble Sillage.",
-  titleEmAr: "الحضور المهيب.",
-  subtitleEn: "Curating rare perfumes, pure attars, and private blends for fragrance lovers across the United Arab Emirates.",
-  subtitleAr: "ننتقي أرقى خلاصات العطور العالمية المعتقة والزيوت النادرة لعشاق العطور الراقية في الإمارات.",
-  ctaTextEn: "Shop the Collection",
-  ctaTextAr: "تسوق المجموعة",
-  ctaUrl: "/shop",
-  secondaryCtaTextEn: "AI Sommelier",
-  secondaryCtaTextAr: "مستشار العطور",
-  secondaryCtaUrl: "/discover/ai",
-  imageUrl: photo("photo-1547887537-6158d64c35b3", 1400),
-  overlayLabelEn: "MUSCHIO SELECTION / 2026",
-  overlayLabelAr: "مختارات موسكيو / ٢٠٢٦",
-};
 
 // Default editorial campaign banner fallback (pure brand storytelling, zero unvalidated discount codes)
 const DEFAULT_OFFER_BANNER = {
@@ -166,8 +145,8 @@ export default async function HomePage(
   }
 
   // Resolve active sections (respecting admin sortOrder and isVisible)
-  let rawSections = liveSections && liveSections.length > 0 ? liveSections : null;
-  if (!rawSections) {
+  let rawSections = liveSections;
+  if (rawSections == null) {
     try {
       rawSections = await BannerService.getVisibleSections();
     } catch {
@@ -193,14 +172,17 @@ export default async function HomePage(
     visibleSections.sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   }
 
-  // Resolve promotional offer banners (CAMPAIGN_MID) per device breakpoint
-  const hasMidCampaignBanners = Array.isArray(midCampaignBanners) && midCampaignBanners.length > 0;
-  const desktopOfferBanner = hasMidCampaignBanners
-    ? midCampaignBanners.find((b: any) => b.showOnDesktop !== false) || null
-    : DEFAULT_OFFER_BANNER;
-  const mobileOfferBanner = hasMidCampaignBanners
-    ? midCampaignBanners.find((b: any) => b.showOnMobile !== false) || null
-    : DEFAULT_OFFER_BANNER;
+  const homepageSections = visibleSections;
+  const heroConfig = homepageSections.find((section: any) => section.sectionType === "HERO_BANNER")?.config || {};
+
+  // Resolve promotional offer banners (CAMPAIGN_MID)
+  const hasMidCampaignBanners = Array.isArray(midCampaignBanners);
+  const midBannerSlides = hasMidCampaignBanners
+    ? midCampaignBanners
+    : [DEFAULT_OFFER_BANNER];
+  const hasVisibleMidBanner = midBannerSlides.some(
+    (b: any) => b.showOnDesktop !== false || b.showOnMobile !== false,
+  );
   const promoStrip = promoStripBanners?.[0] || null;
 
   const toProductCardVariant = (variant: any) => ({
@@ -296,7 +278,7 @@ export default async function HomePage(
     }),
   }));
 
-  const prestigeHouses = (liveBrands || []).slice(0, 5).map((b: any) => ({
+  const availableHouses = (liveBrands || []).map((b: any) => ({
     name: b.name,
     slug: b.slug,
     logoUrl: b.logoUrl || null,
@@ -305,30 +287,16 @@ export default async function HomePage(
   // ─── SECTION RENDERERS ──────────────────────────────────────
 
   const renderHeroBanner = () => {
-    const slides =
-      heroBanners && heroBanners.length > 0
-        ? heroBanners
-        : [
-            {
-              eyebrowEn: DEFAULT_HERO.eyebrowEn,
-              eyebrowAr: DEFAULT_HERO.eyebrowAr,
-              titleEn: `${DEFAULT_HERO.titleEn} | ${DEFAULT_HERO.titleEmEn}`,
-              titleAr: `${DEFAULT_HERO.titleAr} | ${DEFAULT_HERO.titleEmAr}`,
-              subtitleEn: DEFAULT_HERO.subtitleEn,
-              subtitleAr: DEFAULT_HERO.subtitleAr,
-              ctaTextEn: DEFAULT_HERO.ctaTextEn,
-              ctaTextAr: DEFAULT_HERO.ctaTextAr,
-              ctaUrl: DEFAULT_HERO.ctaUrl,
-              secondaryCtaTextEn: DEFAULT_HERO.secondaryCtaTextEn,
-              secondaryCtaTextAr: DEFAULT_HERO.secondaryCtaTextAr,
-              secondaryCtaUrl: DEFAULT_HERO.secondaryCtaUrl,
-              imageUrl: DEFAULT_HERO.imageUrl,
-              overlayLabelEn: DEFAULT_HERO.overlayLabelEn,
-              overlayLabelAr: DEFAULT_HERO.overlayLabelAr,
-            },
-          ];
-
-    return <HeroBannerCarousel banners={slides} locale={locale} />;
+    if (!heroBanners?.length) return null;
+    return (
+      <HeroBannerCarousel
+        banners={heroBanners}
+        locale={locale}
+        autoplay={heroConfig.autoplay !== false}
+        intervalMs={heroConfig.intervalMs}
+        carouselMode={heroConfig.carouselMode || "PEEK_CARDS"}
+      />
+    );
   };
 
   const renderDiscoveryStrip = () => (
@@ -343,13 +311,13 @@ export default async function HomePage(
           <Link
             key={href}
             href={href!}
-            className="border border-luxury-border bg-luxury-surface hover:border-luxury-muted hover:bg-luxury-surface2 p-5 sm:p-6 flex flex-col justify-between group h-32 transition-all duration-300 rounded-sm"
+            className="rounded-xl border border-luxury-border/70 bg-luxury-surface2/45 hover:border-luxury-borderBold hover:bg-luxury-surface hover:shadow-luxury hover:-translate-y-0.5 p-4 sm:p-5 flex flex-col justify-between group min-h-[96px] sm:min-h-[116px] transition-all duration-300"
           >
             <div className="flex items-center justify-between mb-2">
               <span className="eyebrow text-[10px]">{subtitle}</span>
-              <ArrowUpRight size={14} className="text-luxury-muted group-hover:text-accent group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
+              <ArrowUpRight size={14} className="text-luxury-muted group-hover:text-accent group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all rtl:-scale-x-100" />
             </div>
-            <span className="font-serif text-lg text-luxury-text font-medium group-hover:text-accent transition-colors">
+            <span className="font-serif text-base sm:text-lg text-luxury-text font-medium group-hover:text-accent transition-colors">
               {title}
             </span>
           </Link>
@@ -404,51 +372,31 @@ export default async function HomePage(
     );
   };
 
-  const renderHousesGrid = (sec?: any) => (
-    <section
-      key="HOUSES_GRID"
-      aria-labelledby="fragrance-houses-heading"
-      className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10"
-    >
-      <div className="mb-6 flex flex-col gap-4 sm:mb-7 sm:flex-row sm:items-end sm:justify-between sm:gap-8">
-        <div className="min-w-0">
-          <h2 id="fragrance-houses-heading" className="font-serif text-2xl sm:text-3xl text-luxury-text font-normal leading-tight text-balance">
-            {c(
-              sec?.titleEn && sec.titleEn !== "Shop by Fragrance House"
-                ? sec.titleEn
-                : "Explore the Houses",
-              sec?.titleAr && sec.titleAr !== "تسوق حسب الدار"
-                ? sec.titleAr
-                : "استكشف دور العطور",
-            )}
-          </h2>
-        </div>
-        <Link
-          href="/brands"
-          className="inline-flex min-h-10 w-fit shrink-0 items-center gap-2 border-b border-luxury-text pb-1.5 text-xs font-medium tracking-wide text-luxury-text transition-colors hover:text-accent hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
-        >
-          {c("View all brands", "عرض جميع العلامات التجارية")}
-          <ArrowRight size={15} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
-        </Link>
-      </div>
+  const renderHouses = (sec: any) => {
+    const curatedSlugs = Array.isArray(sec.config?.brandSlugs) ? sec.config.brandSlugs : [];
+    const curatedHouses = curatedSlugs
+      .map((slug: string) => availableHouses.find((house: { slug: string }) => house.slug === slug))
+      .filter(Boolean);
+    const curatedSet = new Set(curatedSlugs);
+    const allHouses = curatedHouses.length > 0
+      ? [...curatedHouses, ...availableHouses.filter((house: { slug: string }) => !curatedSet.has(house.slug))]
+      : availableHouses;
 
-      <ul
-        aria-label={c("Fragrance houses", "دور العطور")}
-        className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5"
-      >
-        {prestigeHouses.map((house: any) => (
-          <li key={house.slug} className="min-w-0">
-            <BrandHouseCard
-              slug={house.slug}
-              name={house.name}
-              logoUrl={house.logoUrl}
-              ariaLabel={c(`Explore ${house.name}`, `اكتشف ${house.name}`)}
-            />
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+    return (
+      <BrandHouseCarousel
+        houses={allHouses}
+        locale={locale}
+        intervalMs={sec.config?.intervalMs}
+        showViewAll={sec.config?.showViewAll !== false}
+        cardSize={sec.config?.cardSize}
+        cardStyle={sec.config?.cardStyle}
+        title={c(
+          sec.titleEn && sec.titleEn !== "Shop by Fragrance House" ? sec.titleEn : "Explore the Houses",
+          sec.titleAr && sec.titleAr !== "تسوق حسب الدار" ? sec.titleAr : "استكشف دور العطور",
+        )}
+      />
+    );
+  };
 
   const renderScentProfiles = (sec?: any) => (
     <DiscoverScentSection
@@ -464,95 +412,65 @@ export default async function HomePage(
     />
   );
 
-  const renderCustomBannerCard = (banner: any, mode: "desktop" | "mobile") => {
-    const mobileImgPos = banner.mobileImagePosition === "TOP" ? "TOP" : "BOTTOM";
-    const desktopImgPos = banner.desktopImagePosition === "RIGHT" ? "RIGHT" : "LEFT";
-    const bannerImg = mode === "mobile" ? banner.mobileImageUrl || banner.imageUrl : banner.imageUrl;
-    const visibilityClass = mode === "desktop" ? "hidden lg:grid" : "grid lg:hidden";
-
-    return (
-      <div className={`${visibilityClass} grid-cols-1 lg:grid-cols-12 border border-luxury-border bg-luxury-surface overflow-hidden rounded-sm`}>
-        <div
-          className={`lg:col-span-7 relative min-h-[320px] lg:min-h-[460px] bg-luxury-surface2 ${
-            mobileImgPos === "TOP" ? "order-1" : "order-2"
-          } ${desktopImgPos === "LEFT" ? "lg:order-1" : "lg:order-2"}`}
-        >
-          <Image
-            src={bannerImg}
-            alt={c(banner.titleEn, banner.titleAr)}
-            fill
-            sizes={mode === "mobile" ? "100vw" : "60vw"}
-            className="object-cover"
-          />
-          {(banner.overlayLabelEn || banner.overlayLabelAr) && (
-            <div className="absolute top-4 start-4 bg-luxury-surface/95 px-3.5 py-1.5 text-[11px] font-mono uppercase tracking-[0.16em] text-accent border border-luxury-border font-semibold shadow-sm">
-              {c(banner.overlayLabelEn || "", banner.overlayLabelAr || "")}
-            </div>
-          )}
-        </div>
-        <div
-          className={`lg:col-span-5 p-8 sm:p-12 lg:p-16 flex flex-col justify-center items-start space-y-5 ${
-            mobileImgPos === "TOP" ? "order-2" : "order-1"
-          } ${desktopImgPos === "LEFT" ? "lg:order-2" : "lg:order-1"}`}
-        >
-          <span className="eyebrow text-accent">
-            {c(
-              banner.eyebrowEn || "LIMITED PROMOTIONAL OFFER · EXCLUSIVE DEALS",
-              banner.eyebrowAr || "عرض ترويجي حصري · صفقات خاصة",
-            )}
-          </span>
-          <h2 className="font-serif text-3xl sm:text-4xl text-luxury-text font-normal leading-tight">
-            {c(banner.titleEn, banner.titleAr)}
-          </h2>
-          {banner.subtitleEn && (
-            <p className="text-xs sm:text-sm text-luxury-muted leading-relaxed max-w-md">
-              {c(banner.subtitleEn, banner.subtitleAr || banner.subtitleEn)}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Link href={banner.ctaUrl || "/shop?deal=true"} className="editorial-button">
-              <span>{c(banner.ctaTextEn || "Explore Privé Deals", banner.ctaTextAr || "استكشف العروض الحصرية")}</span>
-              <ArrowUpRight size={16} />
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   const renderCustomBanner = () => {
-    if (!desktopOfferBanner && !mobileOfferBanner && dealProducts.length === 0) {
+    if (!hasVisibleMidBanner && dealProducts.length === 0) {
       return null;
     }
 
-    return (
-    <section key="CUSTOM_BANNER" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-      {/* Promotional Campaign & Offer Banner */}
-      {desktopOfferBanner && renderCustomBannerCard(desktopOfferBanner, "desktop")}
-      {mobileOfferBanner && renderCustomBannerCard(mobileOfferBanner, "mobile")}
+    const widthModes = midBannerSlides.map((b: any) => b.bannerWidth);
+    const isFullWidth = widthModes.includes("FULL_WIDTH");
+    const widthClass = isFullWidth
+      ? "w-full"
+      : widthModes.includes("NARROW_960")
+        ? "max-w-[960px] mx-auto px-4 sm:px-6 lg:px-10"
+        : widthModes.includes("STANDARD_1200")
+          ? "max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-10"
+          : "max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10";
 
-      {/* Special Offers & Discounted Flacons Showcase (Unified CollectionSlider UI) */}
-      {dealProducts.length > 0 && (
-        <div className="mt-10">
-          <CollectionSlider
-            eyebrow={c("PRIVÉ REDUCTIONS", "عروض خاصة")}
-            title={c("Featured Privé Reductions", "تخفيضات وعروض حصرية")}
-            viewAllHref="/shop?deal=true"
-            viewAllText={c("View All Deals", "عرض كل العروض")}
-            products={dealProducts}
+    return (
+      <section
+        key="CUSTOM_BANNER"
+        className={widthClass}
+      >
+        {/* Promotional Campaign & Offer Banner (sliding & finger-swipable when multiple) */}
+        {hasVisibleMidBanner && (
+          <HeroBannerCarousel
+            banners={midBannerSlides}
             locale={locale}
-            enableTabs={false}
+            isPrimaryHero={false}
+            autoplay={true}
+            intervalMs={6000}
+            defaultCtaEn="Explore Privé Deals"
+            defaultCtaAr="استكشف العروض الحصرية"
+            defaultCtaUrl="/shop?deal=true"
+            fallbackEyebrowEn="LIMITED PROMOTIONAL OFFER · EXCLUSIVE DEALS"
+            fallbackEyebrowAr="عرض ترويجي حصري · صفقات خاصة"
+            sectionClassName="w-full"
           />
-        </div>
-      )}
-    </section>
+        )}
+
+        {/* Special Offers & Discounted Flacons Showcase (Unified CollectionSlider UI) */}
+        {dealProducts.length > 0 && (
+          <div className={isFullWidth ? "max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 mt-10" : "mt-10"}>
+            <CollectionSlider
+              eyebrow={c("PRIVÉ REDUCTIONS", "عروض خاصة")}
+              title={c("Featured Privé Reductions", "تخفيضات وعروض حصرية")}
+              viewAllHref="/shop?deal=true"
+              viewAllText={c("View All Deals", "عرض كل العروض")}
+              products={dealProducts}
+              locale={locale}
+              enableTabs={false}
+            />
+          </div>
+        )}
+      </section>
     );
   };
 
   const renderDiscoverySets = (sec?: any) => (
     <section key="DISCOVERY_SETS" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-      <div className="grid grid-cols-1 md:grid-cols-12 border border-luxury-border bg-luxury-surface overflow-hidden rounded-sm">
-        <div className="md:col-span-5 relative min-h-[340px] bg-luxury-surface2">
+      <div className="grid grid-cols-1 md:grid-cols-12 bg-luxury-surface2/45 overflow-hidden rounded-2xl">
+        <div className="md:col-span-5 relative min-h-[260px] sm:min-h-[340px] bg-luxury-surface2">
           <Image
             src={(sec?.config as any)?.imageUrl || photo("photo-1592945403244-b3fbafd7f539", 1000)}
             alt={c(sec?.titleEn || "Muschio 5x2ml Discovery Set", sec?.titleAr || "مجموعة عينات موسكيو")}
@@ -561,11 +479,11 @@ export default async function HomePage(
             className="object-cover"
           />
         </div>
-        <div className="md:col-span-7 p-8 sm:p-12 lg:p-16 flex flex-col justify-center items-start space-y-5">
+        <div className="md:col-span-7 p-6 sm:p-10 lg:p-16 flex flex-col justify-center items-start space-y-4 sm:space-y-5">
           <span className="eyebrow text-accent">
             {c((sec?.config as any)?.eyebrowEn || "CURATED SAMPLING · 5 X 2ML", (sec?.config as any)?.eyebrowAr || "مجموعة العينات المخصصة · ٥ × ٢ مل")}
           </span>
-          <h2 className="font-serif text-3xl sm:text-4xl text-luxury-text font-normal leading-tight">
+          <h2 className="font-serif text-2xl sm:text-3xl lg:text-4xl text-luxury-text font-normal leading-tight">
             {c(sec?.titleEn || "A Signature Scent Starts with Discovery.", sec?.titleAr || "عطرك المميز يبدأ بتجربة حقيقية.")}
           </h2>
           <p className="text-xs sm:text-sm text-luxury-muted leading-relaxed max-w-lg">
@@ -574,7 +492,7 @@ export default async function HomePage(
               sec?.subtitleAr || "صمّم صندوقك الخاص المكون من ٥ عينات رسمية (٢ مل لكل عينة). جرّب كل عطر على بشرتك لعدة أيام قبل اختيار زجاجتك الكاملة، مع قسيمة شرائية تُخصم بالكامل عند شراء أي زجاجة.",
             )}
           </p>
-          <div className="pt-2">
+          <div className="pt-1 sm:pt-2">
             <Link href="/discover/sets" className="editorial-button">
               <span>{c("Build Discovery Set", "صمّم مجموعة العينات")}</span>
               <ArrowUpRight size={16} />
@@ -598,7 +516,7 @@ export default async function HomePage(
 
     return (
       <section key="JOURNAL_FEATURE" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-        <div className="flex items-end justify-between pb-6 border-b border-luxury-border mb-8">
+        <div className="flex items-end justify-between pb-5 border-b border-luxury-border/70 mb-6 sm:mb-8">
           <div>
             <span className="eyebrow mb-1">
               {c((sec?.config as any)?.eyebrowEn || "EDITORIAL & ESSAYS", (sec?.config as any)?.eyebrowAr || "المقالات والطقوس العطرية")}
@@ -608,11 +526,11 @@ export default async function HomePage(
             </h2>
           </div>
           <Link href="/journal" className="editorial-text-link">
-            {c("Visit Journal", "تصفح المجلة")} ↗
+            {c("Visit Journal", "تصفح المجلة")} <ArrowUpRight size={14} className="rtl:-scale-x-100" />
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-8 border border-luxury-border bg-luxury-surface p-6 sm:p-10 lg:p-12 overflow-hidden rounded-sm">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 bg-luxury-surface2/40 p-5 sm:p-10 lg:p-12 overflow-hidden rounded-2xl">
           <div className="md:col-span-7 space-y-4 flex flex-col justify-center">
             <span className="eyebrow text-accent">{postCategory}</span>
             <h3 className="font-serif text-2xl sm:text-3xl text-luxury-text font-normal leading-snug">
@@ -628,11 +546,11 @@ export default async function HomePage(
                 href={`/journal/${postSlug}`}
                 className="editorial-text-link"
               >
-                {c("Read the Essay", "اقرأ المقال الكامل")} ↗
+                {c("Read the Essay", "اقرأ المقال الكامل")} <ArrowUpRight size={14} className="rtl:-scale-x-100" />
               </Link>
             </div>
           </div>
-          <div className="md:col-span-5 relative min-h-[260px] bg-luxury-surface2 border border-luxury-border overflow-hidden rounded-sm">
+          <div className="md:col-span-5 relative min-h-[240px] sm:min-h-[260px] bg-luxury-surface2 overflow-hidden rounded-xl">
             <Image
               src={postImage}
               alt={postTitle}
@@ -648,9 +566,9 @@ export default async function HomePage(
 
   const renderTrustIndicators = (_sec?: any) => (
     <section key="TRUST_INDICATORS" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 p-8 border border-luxury-border bg-luxury-surface text-center rounded-sm">
-        <div className="flex flex-col items-center space-y-2 p-4">
-          <ShieldCheck size={24} className="text-accent" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 p-6 sm:p-8 bg-luxury-surface2/45 text-center rounded-2xl">
+        <div className="flex flex-col items-center space-y-2 p-3 sm:p-4">
+          <ShieldCheck size={22} className="text-accent" />
           <h4 className="text-xs font-sans font-medium uppercase tracking-wider text-luxury-text">
             {c("100% Authentic Flacons", "عطور أصلية ومضمونة ١٠٠٪")}
           </h4>
@@ -661,8 +579,8 @@ export default async function HomePage(
             )}
           </p>
         </div>
-        <div className="flex flex-col items-center space-y-2 p-4 border-t sm:border-t-0 sm:border-s border-luxury-border">
-          <Truck size={24} className="text-accent" />
+        <div className="flex flex-col items-center space-y-2 p-3 sm:p-4 border-t sm:border-t-0 sm:border-s border-luxury-border/60">
+          <Truck size={22} className="text-accent" />
           <h4 className="text-xs font-sans font-medium uppercase tracking-wider text-luxury-text">
             {c("UAE White-Glove Delivery", "شحن سريع لكافة إمارات الدولة")}
           </h4>
@@ -673,8 +591,8 @@ export default async function HomePage(
             )}
           </p>
         </div>
-        <div className="flex flex-col items-center space-y-2 p-4 border-t lg:border-t-0 lg:border-s border-luxury-border">
-          <RotateCcw size={24} className="text-accent" />
+        <div className="flex flex-col items-center space-y-2 p-3 sm:p-4 border-t lg:border-t-0 lg:border-s border-luxury-border/60">
+          <RotateCcw size={22} className="text-accent" />
           <h4 className="text-xs font-sans font-medium uppercase tracking-wider text-luxury-text">
             {c("Return Support", "دعم الإرجاع")}
           </h4>
@@ -685,8 +603,8 @@ export default async function HomePage(
             )}
           </p>
         </div>
-        <div className="flex flex-col items-center space-y-2 p-4 border-t sm:border-t-0 sm:border-s border-luxury-border">
-          <Sparkles size={24} className="text-accent" />
+        <div className="flex flex-col items-center space-y-2 p-3 sm:p-4 border-t sm:border-t-0 sm:border-s border-luxury-border/60">
+          <Sparkles size={22} className="text-accent" />
           <h4 className="text-xs font-sans font-medium uppercase tracking-wider text-luxury-text">
             {c("Fragrance Concierge", "مستشار العطور الخاص")}
           </h4>
@@ -702,15 +620,15 @@ export default async function HomePage(
   );
 
   return (
-    <div className="space-y-16 md:space-y-24 pb-16">
-      {/* Top Promotional Announcement Strip if active */}
+    <div className="pb-16">
+      {/* Top Promotional Announcement Strip if active (flush above first section) */}
       {promoStrip && (
-        <div className="bg-luxury-surface2/60 border-b border-luxury-border py-2 px-4 text-center">
+        <div className={`bg-luxury-surface2/70 py-2.5 px-4 text-center ${promoStrip.showBorder ? "border-b border-luxury-border" : ""}`}>
           <Link
             href={promoStrip.ctaUrl || "/shop"}
-            className="inline-flex items-center justify-center gap-2 text-xs font-sans text-luxury-text hover:text-accent transition-colors group"
+            className="inline-flex flex-wrap items-center justify-center gap-2 text-xs font-sans text-luxury-text hover:text-accent transition-colors group"
           >
-            <span className="shrink-0 whitespace-nowrap bg-accent/15 text-accent px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-sm">
+            <span className="shrink-0 whitespace-nowrap bg-accent/15 text-accent px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] rounded-full">
               {c(promoStrip.eyebrowEn || "OFFER", promoStrip.eyebrowAr || "عرض")}
             </span>
             <span className="font-medium text-xs text-luxury-text group-hover:text-accent transition-colors">
@@ -721,8 +639,9 @@ export default async function HomePage(
         </div>
       )}
 
-      {/* Dynamic Sections (rendered defensively in exact sortOrder from Neon DB) */}
-      {visibleSections.map((sec: any, idx: number) => {
+      <div className="space-y-12 sm:space-y-16 md:space-y-20">
+
+      {homepageSections.map((sec: any, idx: number) => {
         try {
           let sectionNode: React.ReactNode = null;
           switch (sec.sectionType) {
@@ -736,7 +655,7 @@ export default async function HomePage(
               sectionNode = renderFeaturedProducts(sec);
               break;
             case "HOUSES_GRID":
-              sectionNode = renderHousesGrid(sec);
+              sectionNode = renderHouses(sec);
               break;
             case "SCENT_PROFILES":
             case "DISCOVER_SCENT":
@@ -767,6 +686,7 @@ export default async function HomePage(
           return null;
         }
       })}
+      </div>
     </div>
   );
 }

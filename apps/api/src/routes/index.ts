@@ -1726,8 +1726,25 @@ router.post(
   },
 );
 
-// Admin: update a banner
+// Admin: update a banner (PATCH & POST supported)
 router.patch(
+  "/admin/banners/:id",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.EDITOR]),
+  async (req, res, next) => {
+    try {
+      const banner = await BannerService.updateBanner(
+        req.params.id as string,
+        req.body,
+      );
+      res.json({ success: true, data: banner, meta: { requestId: req.id } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.post(
   "/admin/banners/:id",
   requireAdminAuth,
   requireRoles([AdminRole.SUPER_ADMIN, AdminRole.EDITOR]),

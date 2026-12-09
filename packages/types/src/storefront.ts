@@ -1,4 +1,67 @@
 import { z } from "zod/v3";
+
+const BannerButtonPlacementSchema = z.enum(["COPY", "ABOVE_IMAGE", "BELOW_IMAGE", "HIDDEN"]);
+
+export const BannerContentLayoutSchema = z.object({
+  showHeadline: z.boolean(),
+  showEyebrow: z.boolean().optional(),
+  showSubtitle: z.boolean().optional(),
+  showOverlayBadge: z.boolean().optional(),
+  contentLayout: z.enum(["SPLIT", "STACKED", "TEXT_ABOVE", "TEXT_BELOW"]).optional(),
+  contentAlignment: z.enum(["START", "CENTER", "END"]).optional(),
+  splitRatio: z.enum(["50_50", "40_60", "33_67"]).optional(),
+  bannerSize: z.enum(["COMPACT", "MEDIUM", "LARGE", "FULL"]).optional(),
+  bannerWidth: z.enum(["CONTAINED", "FULL_WIDTH", "STANDARD_1200", "NARROW_960"]).optional(),
+  imageFit: z.enum(["COVER", "CONTAIN"]).optional(),
+  desktopAspect: z.enum(["AUTO", "CINEMATIC_21_9", "WIDE_16_9", "EDITORIAL_16_10", "LANDSCAPE_4_3"]).optional(),
+  mobileAspect: z.enum(["AUTO", "WIDE_16_9", "LANDSCAPE_4_3", "SQUARE_1_1", "PORTRAIT_4_5", "STORY_9_16"]).optional(),
+  desktopHeightPx: z.number().int().min(120).max(1000).nullable().optional(),
+  mobileHeightPx: z.number().int().min(120).max(900).nullable().optional(),
+  bannerPadding: z.enum(["NONE", "COMPACT", "BALANCED", "SPACIOUS"]).optional(),
+  showBorder: z.boolean().optional(),
+  borderRadius: z.enum(["NONE", "SM", "MD", "LG", "XL"]).optional(),
+  surfaceTone: z.enum(["DEFAULT", "TRANSPARENT", "MUTED", "DARK", "LIGHT"]).optional(),
+  headlineSize: z.enum(["SM", "MD", "LG", "XL"]).optional(),
+  overlayHorizontal: z.enum(["START", "CENTER", "END"]).optional(),
+  overlayVertical: z.enum(["TOP", "CENTER", "BOTTOM"]).optional(),
+  overlayTone: z.enum(["LIGHT", "DARK", "TRANSPARENT"]).optional(),
+  overlayBackdrop: z.boolean().optional(),
+  overlayGradient: z.boolean().optional(),
+  bannerLinkUrl: z.string().trim().max(500).optional(),
+  primaryButtonStyle: z.enum(["SOLID", "OUTLINE", "GLASS"]).optional(),
+  secondaryButtonStyle: z.enum(["SOLID", "OUTLINE", "GLASS"]).optional(),
+  buttonPlacement: BannerButtonPlacementSchema,
+  primaryButtonPlacement: BannerButtonPlacementSchema.optional(),
+  secondaryButtonPlacement: BannerButtonPlacementSchema.optional(),
+});
+
+export type BannerContentLayout = z.infer<typeof BannerContentLayoutSchema>;
+
+export const HeroSectionConfigSchema = z.object({
+  autoplay: z.boolean().optional(),
+  intervalMs: z.number().int().min(2000).max(20000).optional(),
+  carouselMode: z.enum(["PEEK_CARDS", "FULL_SLIDE"]).optional(),
+});
+
+export const HousesSectionConfigSchema = HeroSectionConfigSchema.extend({
+  showViewAll: z.boolean().optional(),
+  brandSlugs: z.array(z.string().min(1)).max(200).optional(),
+  cardSize: z.enum(["COMPACT", "BALANCED", "SPACIOUS"]).optional(),
+  cardStyle: z.enum(["GLASS", "OUTLINE", "MINIMAL"]).optional(),
+});
+
+export type HeroSectionConfig = z.infer<typeof HeroSectionConfigSchema>;
+export type HousesSectionConfig = z.infer<typeof HousesSectionConfigSchema>;
+
+export function resolveBannerButtonPlacement(
+  layout: Partial<BannerContentLayout>,
+  button: "primary" | "secondary",
+) {
+  const override = button === "primary" ? layout.primaryButtonPlacement : layout.secondaryButtonPlacement;
+  const placement = override ?? layout.buttonPlacement ?? "COPY";
+  return layout.contentLayout === "STACKED" && placement !== "HIDDEN" ? "COPY" : placement;
+}
+
 export const StorefrontProductSchema = z.object({
   id: z.string(),
   slug: z.string().min(1),

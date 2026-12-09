@@ -2,7 +2,7 @@
 
 import React, { use } from "react";
 import Image from "next/image";
-import { Link, useRouter } from "../../../navigation";
+import { Link } from "../../../navigation";
 import { Button, PriceDisplay, InstallmentBadge } from "@muschio/ui";
 import { Trash2, ArrowRight, ShoppingBag, Minus, Plus } from "lucide-react";
 import { useCart } from "../../../context/cart-context";
@@ -19,7 +19,6 @@ export default function CartPage(
   } = params;
 
   const isAr = locale === "ar";
-  const router = useRouter();
 
   const { items, updateQuantity, removeItem, subtotal, shipping, total } = useCart();
 
@@ -120,17 +119,10 @@ export default function CartPage(
 
             <InstallmentBadge price={total} locale={locale} />
 
-            <Button
-              onClick={() => router.push("/checkout")}
-              variant="accent"
-              size="lg"
-              className="w-full h-12 sm:h-14"
-            >
-              <span className="flex items-center justify-center gap-2">
-                <span>{isAr ? "متابعة الدفع الفاخر" : "Proceed to Secure Checkout"}</span>
-                <ArrowRight size={16} className="rtl:rotate-180" />
-              </span>
-            </Button>
+            <Link href="/checkout" className="editorial-button w-full text-center sm:min-h-14">
+              <span>{isAr ? "متابعة الدفع الفاخر" : "Proceed to Secure Checkout"}</span>
+              <ArrowRight size={16} className="shrink-0 rtl:rotate-180" />
+            </Link>
           </div>
         </div>
       ) : (

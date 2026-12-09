@@ -161,7 +161,12 @@ export default async function middleware(req: NextRequest) {
   if (redirectTarget) {
     const redirectUrl = new URL(redirectTarget, req.url);
     const response = NextResponse.redirect(redirectUrl, 301);
-    response.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    if (/^\/(en|ar)(?:\/|$)/.test(pathname)) {
+      response.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    } else {
+      response.headers.set("Cache-Control", "private, no-store");
+      response.headers.set("Vary", "Cookie");
+    }
     response.headers.set("X-Content-Type-Options", "nosniff");
     response.headers.set("X-Frame-Options", "SAMEORIGIN");
     response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");

@@ -92,13 +92,9 @@ export function AdminLoginGate({ onLoginSuccess }: AdminLoginGateProps) {
       <div className="relative w-full max-w-md bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 shadow-xl rounded-xl p-6 sm:p-8 space-y-6">
         {/* BRAND CREST & TITLE */}
         <div className="text-center space-y-3">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-black text-white dark:bg-white dark:text-black border border-neutral-300 dark:border-neutral-700">
-            <span className="font-serif font-bold text-xl tracking-tight">M</span>
-          </div>
-
           <div>
-            <h1 className="font-serif text-2xl font-light tracking-[0.25em] text-neutral-900 dark:text-white">
-              MUSCHIO
+            <h1 className="flex justify-center">
+              <img src="/brand/muschio-wordmark.png" alt="Muschio" className="h-12 w-48 max-w-full object-cover brightness-0 dark:invert" />
             </h1>
             <p className="text-xs uppercase tracking-[0.2em] text-neutral-600 dark:text-neutral-400 font-medium mt-1">
               HAUTE PARFUMERIE • DUBAI, UAE

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SITE_URL } from "./site-url";
 
 export type StorefrontLocale = "en" | "ar";
 
@@ -14,10 +15,6 @@ export const privateRouteMetadata: Metadata = {
     },
   },
 };
-
-const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || "https://www.muschio.ae"
-).replace(/\/$/, "");
 
 type LocalizedMetadataOptions = {
   locale: StorefrontLocale;

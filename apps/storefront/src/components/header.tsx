@@ -412,9 +412,10 @@ export function Header({
                 router.push("/search");
               }}
               aria-label={c("Search fragrances", "البحث في العطور")}
-              className="text-luxury-text hover:text-accent transition-colors"
+              className="desktop-search-trigger text-luxury-text hover:text-accent transition-colors"
             >
               <Search size={20} />
+              <span>{c("Search", "بحث")}</span>
             </button>
             <Link
               className="desktop-utility text-xs tracking-wider uppercase text-luxury-text hover:text-accent font-medium transition-colors hidden md:flex items-center gap-1.5"
@@ -441,9 +442,9 @@ export function Header({
             </Link>
           </div>
 
-          {/* Centered Prominent MUSCHIO Wordmark */}
+          {/* Centered brand mark */}
           <Link href="/" className="masthead-logo" aria-label="Muschio Home">
-            MUSCHIO
+            <Image src="/brand/muschio-wordmark.png" alt="" width={260} height={88} priority />
           </Link>
 
           {/* Right Actions (Theme Switcher + Language + Wishlist + Bag) */}
@@ -510,26 +511,6 @@ export function Header({
             <CustomerNotificationBell isAr={ar} />
 
             {/* Private Client Suite & Loyalty */}
-            <Link
-              className="desktop-utility relative flex items-center text-luxury-text hover:text-accent transition-colors"
-              href="/account"
-              title={
-                isLoggedIn && user
-                  ? c(`Private Client: ${user.name}`, `حساب العميل: ${user.name}`)
-                  : c("Private Client Suite & Loyalty", "جناح العميل والمكافآت")
-              }
-              aria-label={
-                isLoggedIn && user
-                  ? c(`Private Client Suite, ${user.name}`, `حساب العميل، ${user.name}`)
-                  : c("Private Client Suite", "جناح العميل")
-              }
-            >
-              <User size={20} />
-              {isLoggedIn && (
-                <span className="absolute top-1 end-1 w-2 h-2 rounded-full bg-accent ring-2 ring-luxury-canvas" />
-              )}
-            </Link>
-
             {/* Cart Trigger */}
             <button
               type="button"
@@ -559,6 +540,11 @@ export function Header({
             </button>
           </div>
         </div>
+
+        <Link href="/search" className="mobile-search-link" aria-label={c("Search fragrances and brands", "ابحث عن العطور والعلامات التجارية")}>
+          <Search size={20} aria-hidden="true" />
+          <span>{c("Search fragrances and brands", "ابحث عن العطور والعلامات التجارية")}</span>
+        </Link>
 
         {/* 3. Category Navigation Row with Luxury Dropdowns (Desktop) */}
         <nav
@@ -741,9 +727,10 @@ export function Header({
               <Link
                 href="/"
                 onClick={() => setMenu(false)}
-                className="masthead-logo text-2xl tracking-widest text-luxury-text"
+                className="masthead-logo text-luxury-text"
+                aria-label="Muschio Home"
               >
-                MUSCHIO
+                <Image src="/brand/muschio-wordmark.png" alt="" width={180} height={61} />
               </Link>
               <button
                 onClick={() => setMenu(false)}

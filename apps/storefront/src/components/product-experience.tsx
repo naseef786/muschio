@@ -449,11 +449,11 @@ export function ProductExperience({
             <div>
               <Link
                 href={`/brands/${brandSlug}`}
-                className="inline-block text-xs font-sans font-medium uppercase tracking-[0.16em] text-neutral-500 hover:text-neutral-900 dark:hover:text-white transition-colors"
+                className="inline-flex min-h-11 max-w-full items-center break-words rounded-sm text-2xl font-bold leading-8 text-neutral-900 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-neutral-50"
               >
-                {product.brand.name}
+                <span className="min-w-0">{product.brand.name}</span>
               </Link>
-              <h1 className="font-serif text-3xl sm:text-4xl text-neutral-900 dark:text-neutral-50 font-normal leading-tight mt-1.5">
+              <h1 className="break-words text-base font-medium leading-6 text-neutral-700 dark:text-neutral-200">
                 {c(product.nameEn, product.nameAr)}
               </h1>
               <p className="text-xs uppercase tracking-wider text-neutral-400 mt-1 font-sans">

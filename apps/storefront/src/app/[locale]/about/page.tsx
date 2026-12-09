@@ -5,9 +5,11 @@ import { EditorialReveal } from "../../../components/editorial-reveal";
 import styles from "../../../components/editorial-pages.module.css";
 import { customerCopy } from "../../../lib/customer-copy";
 
+import { buildLocalizedMetadata, type StorefrontLocale } from "../../../lib/page-metadata";
+
 export async function generateMetadata(
   props: {
-    params: Promise<{ locale: string }>;
+    params: Promise<{ locale: StorefrontLocale }>;
   }
 ) {
   const params = await props.params;
@@ -23,15 +25,7 @@ export async function generateMetadata(
   const description = ar
     ? "تعرف على فلسفة موسكيو في اختيار العطور، واستكشف دور العطور والنوتات ومجموعات الاكتشاف."
     : "Meet Muschio. Explore our approach to fragrance, discover the houses behind the scents, and find a collection that feels personal.";
-  return {
-    title,
-    description,
-    alternates: {
-      canonical: `/${locale}/about`,
-      languages: { "en-AE": "/en/about", "ar-AE": "/ar/about" },
-    },
-    openGraph: { title, description, url: `/${locale}/about`, type: "website" },
-  };
+  return buildLocalizedMetadata({ locale, path: "/about", title, description });
 }
 
 export default async function AboutPage(
