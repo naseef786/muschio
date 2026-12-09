@@ -98,6 +98,26 @@ export type ProductGalleryConfig = z.infer<typeof ProductGalleryConfigSchema>;
 
 export const FooterDesignConfigSchema = z.object({
   showBrandCountry: z.boolean().default(false),
+  showNewsletter: z.boolean().default(true),
+  showNewsletterPreferences: z.boolean().default(true),
+  newsletterEyebrowEn: z.string().trim().max(60).default("PRIVATE LIST"),
+  newsletterEyebrowAr: z.string().trim().max(60).default("القائمة الخاصة"),
+  newsletterTitleEn: z.string().trim().max(120).default("Stay Ahead of New Releases"),
+  newsletterTitleAr: z.string().trim().max(120).default("كن أول من يعرف عن الإصدارات الجديدة"),
+  newsletterSubtitleEn: z
+    .string()
+    .trim()
+    .max(240)
+    .default("Early access to rare bottles, seasonal restocks, and private UAE offers."),
+  newsletterSubtitleAr: z
+    .string()
+    .trim()
+    .max(240)
+    .default("وصول مبكر لأندر العطور، التوفرات الموسمية، والعروض الخاصة داخل الإمارات."),
+  newsletterPlaceholderEn: z.string().trim().max(80).default("Enter your email address"),
+  newsletterPlaceholderAr: z.string().trim().max(80).default("أدخل بريدك الإلكتروني"),
+  newsletterButtonEn: z.string().trim().max(40).default("Subscribe"),
+  newsletterButtonAr: z.string().trim().max(40).default("اشترك الآن"),
 });
 
 export type FooterDesignConfig = z.infer<typeof FooterDesignConfigSchema>;

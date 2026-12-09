@@ -7,6 +7,7 @@ import {
   PaymentMethodType,
   PaymentSessionRequest,
   PaymentSessionResponse,
+  StripeEnvironmentMode,
   resolvePaymentAvailability,
 } from "@muschio/types";
 import { prisma } from "../prisma";
@@ -87,52 +88,238 @@ export function verifyStripeSignature(
 
 const STRIPE_PROVIDERS: PaymentMethodType[] = ["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY"];
 
-function liveStripeKeyBlocked() {
-  return (process.env.STRIPE_SECRET_KEY || "").startsWith("sk_live_") &&
-    (applicationEnvironment() !== "production" || process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test");
+interface StripeCredentialPair {
+  mode: "TEST" | "LIVE";
+  secretKey: string;
+  webhookSecret: string;
+  publishableKey: string;
+  secretPresent: boolean;
+  webhookPresent: boolean;
+  publishablePresent: boolean;
+  valid: boolean;
 }
 
-function stripeCredentialsValid() {
+interface ResolvedStripeCredentials {
+  requestedMode: StripeEnvironmentMode;
+  activeMode: "UNCONFIGURED" | "TEST" | "LIVE";
+  secretKey: string;
+  webhookSecret: string;
+  publishableKey: string;
+  valid: boolean;
+  liveBlockedOutsideProd: boolean;
+}
+
+function isNonProductionDeployment() {
   return (
-    !liveStripeKeyBlocked() &&
-    /^sk_(test|live)_[A-Za-z0-9]+$/.test(process.env.STRIPE_SECRET_KEY || "") &&
-    /^whsec_[A-Za-z0-9]+$/.test(process.env.STRIPE_WEBHOOK_SECRET || "") &&
-    !/mock|replace/i.test(
-      (process.env.STRIPE_SECRET_KEY || "") +
-      (process.env.STRIPE_WEBHOOK_SECRET || ""),
-    )
+    applicationEnvironment() !== "production" ||
+    process.env.NODE_ENV === "development" ||
+    process.env.NODE_ENV === "test"
   );
 }
 
-function getStripeMode(): "UNCONFIGURED" | "TEST" | "LIVE" {
-  if (!stripeCredentialsValid()) return "UNCONFIGURED";
-  return (process.env.STRIPE_SECRET_KEY || "").startsWith("sk_live_") ? "LIVE" : "TEST";
+function isValidStripePair(
+  secret: string,
+  webhook: string,
+  prefix: "sk_test_" | "sk_live_",
+): boolean {
+  return (
+    new RegExp(`^${prefix}[A-Za-z0-9]+$`).test(secret) &&
+    /^whsec_[A-Za-z0-9]+$/.test(webhook) &&
+    !/mock|replace/i.test(secret + webhook)
+  );
 }
 
-function configured() {
+function resolveConfiguredStripePairs(): {
+  nonProduction: boolean;
+  legacyLiveBlocked: boolean;
+  test: StripeCredentialPair;
+  live: StripeCredentialPair;
+} {
+  const nonProduction = isNonProductionDeployment();
+  const legacySecret = (process.env.STRIPE_SECRET_KEY || "").trim();
+  const legacyWebhook = (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
+  const legacyPub = (process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "").trim();
+
+  const explicitTestSecret = (process.env.STRIPE_TEST_SECRET_KEY || "").trim();
+  const explicitTestWebhook = (process.env.STRIPE_TEST_WEBHOOK_SECRET || "").trim();
+  const explicitTestPub = (process.env.NEXT_PUBLIC_STRIPE_TEST_PUBLISHABLE_KEY || "").trim();
+
+  const explicitLiveSecret = (process.env.STRIPE_LIVE_SECRET_KEY || "").trim();
+  const explicitLiveWebhook = (process.env.STRIPE_LIVE_WEBHOOK_SECRET || "").trim();
+  const explicitLivePub = (process.env.NEXT_PUBLIC_STRIPE_LIVE_PUBLISHABLE_KEY || "").trim();
+
+  const testSecret =
+    explicitTestSecret || (legacySecret.startsWith("sk_test_") ? legacySecret : "");
+  const testWebhook =
+    explicitTestWebhook || (!legacySecret.startsWith("sk_live_") ? legacyWebhook : "");
+  const testPub =
+    explicitTestPub || (legacyPub.startsWith("pk_test_") ? legacyPub : "");
+
+  const liveSecret =
+    explicitLiveSecret || (legacySecret.startsWith("sk_live_") ? legacySecret : "");
+  const liveWebhook =
+    explicitLiveWebhook ||
+    (legacySecret.startsWith("sk_live_") || !explicitTestSecret ? legacyWebhook : "");
+  const livePub =
+    explicitLivePub || (legacyPub.startsWith("pk_live_") ? legacyPub : "");
+
+  return {
+    nonProduction,
+    legacyLiveBlocked: legacySecret.startsWith("sk_live_") && nonProduction,
+    test: {
+      mode: "TEST",
+      secretKey: testSecret,
+      webhookSecret: testWebhook,
+      publishableKey: testPub,
+      secretPresent: Boolean(testSecret),
+      webhookPresent: Boolean(testWebhook),
+      publishablePresent: Boolean(testPub),
+      valid: isValidStripePair(testSecret, testWebhook, "sk_test_"),
+    },
+    live: {
+      mode: "LIVE",
+      secretKey: liveSecret,
+      webhookSecret: liveWebhook,
+      publishableKey: livePub,
+      secretPresent: Boolean(liveSecret),
+      webhookPresent: Boolean(liveWebhook),
+      publishablePresent: Boolean(livePub),
+      valid: isValidStripePair(liveSecret, liveWebhook, "sk_live_"),
+    },
+  };
+}
+
+function resolveStripeCredentials(
+  requestedMode: StripeEnvironmentMode = "AUTO",
+): ResolvedStripeCredentials {
+  const pairs = resolveConfiguredStripePairs();
+  const hasExplicitTestSecret = Boolean((process.env.STRIPE_TEST_SECRET_KEY || "").trim());
+
+  if (requestedMode === "TEST") {
+    return {
+      requestedMode,
+      activeMode: pairs.test.valid ? "TEST" : "UNCONFIGURED",
+      secretKey: pairs.test.valid ? pairs.test.secretKey : "",
+      webhookSecret: pairs.test.valid ? pairs.test.webhookSecret : "",
+      publishableKey: pairs.test.valid ? pairs.test.publishableKey : "",
+      valid: pairs.test.valid,
+      liveBlockedOutsideProd: pairs.nonProduction && pairs.live.secretPresent,
+    };
+  }
+
+  if (requestedMode === "LIVE") {
+    if (pairs.nonProduction) {
+      return {
+        requestedMode,
+        activeMode: "UNCONFIGURED",
+        secretKey: "",
+        webhookSecret: "",
+        publishableKey: "",
+        valid: false,
+        liveBlockedOutsideProd: true,
+      };
+    }
+    return {
+      requestedMode,
+      activeMode: pairs.live.valid ? "LIVE" : "UNCONFIGURED",
+      secretKey: pairs.live.valid ? pairs.live.secretKey : "",
+      webhookSecret: pairs.live.valid ? pairs.live.webhookSecret : "",
+      publishableKey: pairs.live.valid ? pairs.live.publishableKey : "",
+      valid: pairs.live.valid,
+      liveBlockedOutsideProd: false,
+    };
+  }
+
+  if (pairs.nonProduction) {
+    if (pairs.legacyLiveBlocked && !hasExplicitTestSecret) {
+      return {
+        requestedMode,
+        activeMode: "UNCONFIGURED",
+        secretKey: "",
+        webhookSecret: "",
+        publishableKey: "",
+        valid: false,
+        liveBlockedOutsideProd: true,
+      };
+    }
+    return {
+      requestedMode,
+      activeMode: pairs.test.valid ? "TEST" : "UNCONFIGURED",
+      secretKey: pairs.test.valid ? pairs.test.secretKey : "",
+      webhookSecret: pairs.test.valid ? pairs.test.webhookSecret : "",
+      publishableKey: pairs.test.valid ? pairs.test.publishableKey : "",
+      valid: pairs.test.valid,
+      liveBlockedOutsideProd: pairs.legacyLiveBlocked,
+    };
+  }
+
+  const chosen = pairs.live.valid
+    ? pairs.live
+    : pairs.test.valid
+      ? pairs.test
+      : null;
+
+  return {
+    requestedMode,
+    activeMode: chosen ? chosen.mode : "UNCONFIGURED",
+    secretKey: chosen ? chosen.secretKey : "",
+    webhookSecret: chosen ? chosen.webhookSecret : "",
+    publishableKey: chosen ? chosen.publishableKey : "",
+    valid: Boolean(chosen),
+    liveBlockedOutsideProd: false,
+  };
+}
+
+function stripeCredentialsValid(requestedMode: StripeEnvironmentMode = "AUTO") {
+  return resolveStripeCredentials(requestedMode).valid;
+}
+
+function getStripeMode(
+  requestedMode: StripeEnvironmentMode = "AUTO",
+): "UNCONFIGURED" | "TEST" | "LIVE" {
+  return resolveStripeCredentials(requestedMode).activeMode;
+}
+
+function configured(requestedMode: StripeEnvironmentMode = "AUTO") {
   return (
     process.env.PAYMENTS_ENABLED === "true" &&
     process.env.PAYMENT_PROVIDER === "stripe" &&
-    stripeCredentialsValid()
+    stripeCredentialsValid(requestedMode)
   );
 }
 async function stripeRequest(
   path: string,
   body?: URLSearchParams,
   idempotencyKey?: string,
+  secretKey?: string,
 ) {
-  const payload = await stripeJsonRequest(path, body, idempotencyKey);
+  const payload = await stripeJsonRequest(path, body, idempotencyKey, secretKey);
   return SessionSchema.parse(payload);
 }
 async function stripeJsonRequest(
   path: string,
   body?: URLSearchParams,
   idempotencyKey?: string,
+  secretKey?: string,
 ) {
+  let resolvedSecret = secretKey;
+  if (!resolvedSecret) {
+    const settings = await SettingsService.getPaymentSettings().catch(() => null);
+    resolvedSecret = resolveStripeCredentials(
+      settings?.stripeEnvironmentMode ?? "AUTO",
+    ).secretKey;
+  }
+  if (!resolvedSecret) {
+    throw new ApiError(
+      503,
+      "PAYMENTS_UNAVAILABLE",
+      "Stripe secret key is not configured for the active payment mode",
+    );
+  }
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
     method: body ? "POST" : "GET",
     headers: {
-      Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`,
+      Authorization: `Bearer ${resolvedSecret}`,
       ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
@@ -169,11 +356,11 @@ function redirectFor(session: z.infer<typeof SessionSchema>) {
   return session.url;
 }
 export class PaymentService {
-  static stripeCredentialsValid() {
-    return stripeCredentialsValid();
+  static stripeCredentialsValid(requestedMode: StripeEnvironmentMode = "AUTO") {
+    return stripeCredentialsValid(requestedMode);
   }
-  static getStripeMode() {
-    return getStripeMode();
+  static getStripeMode(requestedMode: StripeEnvironmentMode = "AUTO") {
+    return getStripeMode(requestedMode);
   }
   static availableMethods(): PaymentMethodType[] {
     return configured()
@@ -190,12 +377,14 @@ export class PaymentService {
   }
   static async getEffectiveAvailability(context?: PaymentAvailabilityContext) {
     const settings = await SettingsService.getPaymentSettings();
+    const resolved = resolveStripeCredentials(settings.stripeEnvironmentMode);
     return resolvePaymentAvailability({
       settings,
       deploymentPaymentsEnabled:
         process.env.PAYMENTS_ENABLED === "true" && process.env.PAYMENT_PROVIDER === "stripe",
-      stripeCredentialsConfigured: stripeCredentialsValid(),
-      stripeMode: getStripeMode(),
+      stripeCredentialsConfigured: resolved.valid,
+      stripeRequestedMode: resolved.requestedMode,
+      stripeMode: resolved.activeMode,
       context,
     });
   }
@@ -225,7 +414,9 @@ export class PaymentService {
   static async initiatePayment(
     request: PaymentSessionRequest,
   ): Promise<PaymentSessionResponse> {
-    await this.assertMethodAvailableAsync(request.method, { subtotalAed: request.amount });
+    const availability = await this.assertMethodAvailableAsync(request.method, {
+      subtotalAed: request.amount,
+    });
     const allowedOrigins = [
       process.env.STOREFRONT_URL,
       process.env.NEXT_PUBLIC_SITE_URL,
@@ -355,10 +546,29 @@ export class PaymentService {
       });
       return { order, payment };
     }, { maxWait: 15000, timeout: 45000 });
+    const activeStripeCreds = resolveStripeCredentials(availability.stripeRequestedMode);
+    if (!activeStripeCreds.valid) {
+      throw new ApiError(
+        503,
+        "PAYMENTS_UNAVAILABLE",
+        activeStripeCreds.liveBlockedOutsideProd
+          ? "Live Stripe payments are blocked outside production"
+          : "Stripe credentials are not configured for the selected mode",
+      );
+    }
     let session;
     if (payment.gatewayReference) {
+      const pairs = resolveConfiguredStripePairs();
+      const sessionKey = payment.gatewayReference.startsWith("cs_test_") && pairs.test.valid
+        ? pairs.test.secretKey
+        : payment.gatewayReference.startsWith("cs_live_") && !pairs.nonProduction && pairs.live.valid
+          ? pairs.live.secretKey
+          : activeStripeCreds.secretKey;
       session = await stripeRequest(
         `checkout/sessions/${encodeURIComponent(payment.gatewayReference)}`,
+        undefined,
+        undefined,
+        sessionKey,
       );
     } else {
       const body = new URLSearchParams({
@@ -371,6 +581,7 @@ export class PaymentService {
         "metadata[orderId]": order.id,
         "metadata[orderNumber]": order.orderNumber,
         "metadata[requestedMethod]": request.method,
+        "metadata[stripeMode]": activeStripeCreds.activeMode,
         "payment_intent_data[metadata][orderId]": order.id,
         "payment_intent_data[metadata][orderNumber]": order.orderNumber,
         "payment_intent_data[description]": `Muschio Order #${order.orderNumber}`,
@@ -388,6 +599,7 @@ export class PaymentService {
         "checkout/sessions",
         body,
         `muschio-payment-${payment.id}`,
+        activeStripeCreds.secretKey,
       );
       await prisma.payment.update({
         where: { id: payment.id },
@@ -415,7 +627,15 @@ export class PaymentService {
       throw new ApiError(400, "INVALID_SESSION_ID", "Valid Stripe session id required");
     }
 
-    const stripeKey = process.env.STRIPE_SECRET_KEY;
+    const pairs = resolveConfiguredStripePairs();
+    const settings = await SettingsService.getPaymentSettings().catch(() => null);
+    const activeStripeCreds = resolveStripeCredentials(settings?.stripeEnvironmentMode ?? "AUTO");
+    const stripeKey =
+      sessionId.startsWith("cs_test_") && pairs.test.valid
+        ? pairs.test.secretKey
+        : sessionId.startsWith("cs_live_") && !pairs.nonProduction && pairs.live.valid
+          ? pairs.live.secretKey
+          : activeStripeCreds.secretKey;
     if (!stripeKey) {
       throw new ApiError(503, "PAYMENTS_UNAVAILABLE", "Stripe secret key not configured");
     }
@@ -597,22 +817,25 @@ export class PaymentService {
     signature?: string | string[],
   ) {
     // Webhooks must keep reconciling in-flight/historical payments even when an admin pauses new checkouts.
-    if (!stripeCredentialsValid())
+    const pairs = resolveConfiguredStripePairs();
+    const candidatePairs: StripeCredentialPair[] = [];
+    if (pairs.test.valid) candidatePairs.push(pairs.test);
+    if (!pairs.nonProduction && pairs.live.valid) candidatePairs.push(pairs.live);
+    if (candidatePairs.length === 0)
       throw new ApiError(
         503,
         "PAYMENTS_UNAVAILABLE",
         "Stripe is not configured",
       );
-    if (
-      !rawBody ||
-      typeof signature !== "string" ||
-      !verifyStripeSignature(
-        rawBody,
-        signature,
-        process.env.STRIPE_WEBHOOK_SECRET!,
-      )
-    )
+    if (!rawBody || typeof signature !== "string") {
       throw new ApiError(400, "INVALID_SIGNATURE", "Invalid Stripe signature");
+    }
+    const matchedPair = candidatePairs.find((pair) =>
+      verifyStripeSignature(rawBody, signature, pair.webhookSecret),
+    );
+    if (!matchedPair) {
+      throw new ApiError(400, "INVALID_SIGNATURE", "Invalid Stripe signature");
+    }
     const json: unknown = JSON.parse(rawBody.toString("utf8"));
     const envelope = z.object({ id: z.string(), type: z.string() }).parse(json);
     if (
@@ -629,7 +852,7 @@ export class PaymentService {
 
     if (envelope.type === "refund.updated" || envelope.type === "charge.refunded") {
       const refEvent = RefundWebhookSchema.parse(json);
-      if (refEvent.livemode !== process.env.STRIPE_SECRET_KEY!.startsWith("sk_live_")) {
+      if (refEvent.livemode !== (matchedPair.mode === "LIVE")) {
         throw new ApiError(400, "PAYMENT_MODE_MISMATCH", "Payment mode mismatch");
       }
       return prisma.$transaction(async (tx) => {
@@ -696,9 +919,7 @@ export class PaymentService {
     }
 
     const event = EventSchema.parse(json);
-    if (
-      event.livemode !== process.env.STRIPE_SECRET_KEY!.startsWith("sk_live_")
-    )
+    if (event.livemode !== (matchedPair.mode === "LIVE"))
       throw new ApiError(400, "PAYMENT_MODE_MISMATCH", "Payment mode mismatch");
     return prisma.$transaction(async (tx) => {
       const session = event.data.object;
@@ -936,6 +1157,13 @@ export class PaymentService {
       options?.idempotencyKey ||
       `muschio-refund-${payment.id}-${amountFils}-${Math.round(alreadyRefunded * 100)}`;
 
+    const pairs = resolveConfiguredStripePairs();
+    const refundSecretKey =
+      payment.gatewayReference?.startsWith("cs_test_") && pairs.test.valid
+        ? pairs.test.secretKey
+        : payment.gatewayReference?.startsWith("cs_live_") && !pairs.nonProduction && pairs.live.valid
+          ? pairs.live.secretKey
+          : undefined;
     let refund: any;
     try {
       refund = await stripeJsonRequest(
@@ -945,6 +1173,7 @@ export class PaymentService {
           amount: String(amountFils),
         }),
         idemKey,
+        refundSecretKey,
       );
     } catch (err: any) {
       await prisma.paymentEvent.create({
@@ -1239,9 +1468,23 @@ export class PaymentService {
    */
   static async getHealthSnapshot() {
     const availability = await this.getEffectiveAvailability();
-    const secretKeyPresent = Boolean((process.env.STRIPE_SECRET_KEY || "").trim());
-    const webhookSecretPresent = Boolean((process.env.STRIPE_WEBHOOK_SECRET || "").trim());
-    const publishableKeyPresent = Boolean((process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "").trim());
+    const pairs = resolveConfiguredStripePairs();
+    const creds = resolveStripeCredentials(availability.stripeRequestedMode);
+    const activePair =
+      creds.activeMode === "LIVE"
+        ? pairs.live
+        : creds.activeMode === "TEST"
+          ? pairs.test
+          : null;
+    const secretKeyPresent = activePair
+      ? activePair.secretPresent
+      : pairs.test.secretPresent || pairs.live.secretPresent;
+    const webhookSecretPresent = activePair
+      ? activePair.webhookPresent
+      : pairs.test.webhookPresent || pairs.live.webhookPresent;
+    const publishableKeyPresent = activePair
+      ? activePair.publishablePresent
+      : pairs.test.publishablePresent || pairs.live.publishablePresent;
     const storefrontUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.STOREFRONT_URL || "";
     const httpsReady = storefrontUrl.startsWith("https://");
 
@@ -1269,8 +1512,13 @@ export class PaymentService {
     ]);
 
     const warnings: string[] = [];
-    if (liveStripeKeyBlocked()) {
-      warnings.push("Live Stripe keys are blocked in development and preview environments. Configure a Stripe test key.");
+    if (creds.liveBlockedOutsideProd) {
+      warnings.push("Live Stripe keys are blocked in development and preview environments. Configure Stripe test keys or switch mode to TEST/AUTO.");
+    }
+    if (availability.stripeRequestedMode === "TEST" && !pairs.test.valid) {
+      warnings.push("Admin selected Stripe TEST mode, but STRIPE_TEST_SECRET_KEY / STRIPE_TEST_WEBHOOK_SECRET are missing or invalid.");
+    } else if (availability.stripeRequestedMode === "LIVE" && !pairs.nonProduction && !pairs.live.valid) {
+      warnings.push("Admin selected Stripe LIVE mode, but STRIPE_LIVE_SECRET_KEY / STRIPE_LIVE_WEBHOOK_SECRET are missing or invalid.");
     }
     if (!availability.stripeCredentialsConfigured) {
       warnings.push("Stripe secret/webhook keys are missing or invalid in server environment variables.");
@@ -1291,6 +1539,17 @@ export class PaymentService {
     return {
       stripeConfigured: availability.stripeCredentialsConfigured,
       stripeMode: availability.stripeMode,
+      stripeRequestedMode: availability.stripeRequestedMode,
+      testCredentialsConfigured: pairs.test.valid,
+      liveCredentialsConfigured: pairs.live.valid,
+      testSecretKeyPresent: pairs.test.secretPresent,
+      testWebhookSecretPresent: pairs.test.webhookPresent,
+      testPublishableKeyPresent: pairs.test.publishablePresent,
+      liveSecretKeyPresent: pairs.live.secretPresent,
+      liveWebhookSecretPresent: pairs.live.webhookPresent,
+      livePublishableKeyPresent: pairs.live.publishablePresent,
+      liveBlockedOutsideProduction: creds.liveBlockedOutsideProd,
+      isProductionEnvironment: !pairs.nonProduction,
       deploymentPaymentsEnabled: availability.stripeDeploymentEnabled,
       onlinePaymentsOperational: availability.stripeOperational,
       secretKeyPresent,

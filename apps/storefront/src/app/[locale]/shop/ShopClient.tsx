@@ -6,7 +6,19 @@ import { customerCopy } from "../../../lib/customer-copy";
 import { subscribeCatalogUpdates } from "../../../lib/catalog-updates";
 import { ProductCard } from "../../../components/product-card";
 import { ProductGridSkeleton } from "../../../components/skeletons";
+import {
+  CatalogFilterBottomSheet,
+  type CatalogAvailabilityFilter,
+  type CatalogSortOption,
+} from "../../../components/CatalogFilterBottomSheet";
 import { SlidersHorizontal, ArrowUpDown, X, Check } from "lucide-react";
+
+const SHOP_SORT_OPTIONS: CatalogSortOption[] = [
+  { value: "curated", labelEn: "Recommended", labelAr: "موصى به" },
+  { value: "price-asc", labelEn: "Price: Low to High", labelAr: "السعر: الأقل أولاً" },
+  { value: "price-desc", labelEn: "Price: High to Low", labelAr: "السعر: الأعلى أولاً" },
+  { value: "name", labelEn: "Alphabetically, A–Z", labelAr: "الاسم: أ–ي" },
+];
 
 export interface ShopClientProps {
   locale: "en" | "ar";
@@ -69,6 +81,9 @@ export function ShopClient({
   );
   const [search, setSearch] = useState(searchParams.search ?? "");
   const [sort, setSort] = useState("curated");
+  const [availability, setAvailability] = useState<CatalogAvailabilityFilter>("all");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
   const [live, setLive] = useState<any[]>(initialProducts || []);
   const [families, setFamilies] = useState<any[]>(initialFamilies || []);
   const [profiles, setProfiles] = useState<any[]>(initialProfiles || []);
@@ -189,17 +204,45 @@ export function ShopClient({
         tags: product.tags || [],
         collections: product.collections || [],
         variants: variantsList,
+        inStock:
+          variantsList.length === 0 ||
+          variantsList.some((v: any) => (v.stock ?? v.stockQuantity ?? v.availableQuantity ?? 0) > 0),
       };
     });
   }, [live, isAr]);
 
+  const { highestPrice, inStockCount, outOfStockCount } = useMemo(() => {
+    let maxP = 0;
+    let inStock = 0;
+    let outStock = 0;
+    for (const p of catalog) {
+      const price = Number(p.price || 0);
+      if (price > maxP) maxP = price;
+      if (p.inStock === false) outStock += 1;
+      else inStock += 1;
+    }
+    return {
+      highestPrice: maxP,
+      inStockCount: inStock,
+      outOfStockCount: outStock,
+    };
+  }, [catalog]);
+
   const filtered = useMemo(() => {
+    const minVal = minPrice.trim() ? Number(minPrice) : null;
+    const maxVal = maxPrice.trim() ? Number(maxPrice) : null;
+
     return catalog
       .filter((p) => {
         if (dealOnly && (!p.compareAtPrice || p.compareAtPrice <= p.price)) return false;
         if (selectedBrandType && p.brandType !== selectedBrandType) return false;
         if (selectedBrand && p.brand.toLowerCase() !== selectedBrand.toLowerCase()) return false;
         if (selectedFamily && p.family !== selectedFamily) return false;
+        if (availability === "in_stock" && p.inStock === false) return false;
+        if (availability === "out_of_stock" && p.inStock !== false) return false;
+        const price = Number(p.price || 0);
+        if (minVal !== null && Number.isFinite(minVal) && price < minVal) return false;
+        if (maxVal !== null && Number.isFinite(maxVal) && price > maxVal) return false;
         if (selectedProfile) {
           const hasProfile = (p.scentProfiles || []).some(
             (sp: any) =>
@@ -246,12 +289,12 @@ export function ShopClient({
         if (sort === "name") return a.nameEn.localeCompare(b.nameEn);
         return 0; // Default: newest / curated order
       });
-  }, [catalog, selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly]);
+  }, [catalog, selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly, availability, minPrice, maxPrice]);
 
   // Reset page to 1 whenever any filter or sort option changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly]);
+  }, [selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly, availability, minPrice, maxPrice]);
 
   const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE) || 1;
 
@@ -270,11 +313,24 @@ export function ShopClient({
     setSelectedCollection(null);
     setSearch("");
     setDealOnly(false);
+    setAvailability("all");
+    setMinPrice("");
+    setMaxPrice("");
+    setSort("curated");
     setCurrentPage(1);
   };
 
   const hasActiveFilters = Boolean(
-    selectedBrandType || selectedBrand || selectedFamily || selectedProfile || selectedTag || search.trim() || dealOnly,
+    selectedBrandType ||
+      selectedBrand ||
+      selectedFamily ||
+      selectedProfile ||
+      selectedTag ||
+      search.trim() ||
+      dealOnly ||
+      availability !== "all" ||
+      minPrice.trim() ||
+      maxPrice.trim(),
   );
 
   const activeFilterCount = [
@@ -284,6 +340,8 @@ export function ShopClient({
     selectedProfile ? 1 : 0,
     selectedTag ? 1 : 0,
     search.trim() ? 1 : 0,
+    availability !== "all" ? 1 : 0,
+    minPrice.trim() || maxPrice.trim() ? 1 : 0,
   ].reduce((a, b) => a + b, 0);
 
   return (
@@ -479,17 +537,21 @@ export function ShopClient({
         </div>
       )}
 
-      {/* 3. Mobile Filter and Sort Toolbar */}
-      <div className="flex md:hidden items-center justify-between gap-2 py-3 border-b border-neutral-100 dark:border-neutral-800">
+      {/* 3. Mobile Talabat-Style Pill Filter & Sort Toolbar */}
+      <div className="no-scrollbar flex md:hidden items-center gap-2 overflow-x-auto py-3 border-b border-neutral-100 dark:border-neutral-800">
         <button
           type="button"
           onClick={() => setMobileFilterOpen(true)}
-          className="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium text-neutral-900 dark:text-neutral-100 rounded-sm"
+          className={`inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 py-1.5 px-3.5 border rounded-full text-xs font-medium transition-colors ${
+            activeFilterCount > 0
+              ? "border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-neutral-950"
+              : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
+          }`}
         >
           <SlidersHorizontal size={14} />
           <span>{c("Filter", "تصفية")}</span>
           {activeFilterCount > 0 && (
-            <span className="w-4 h-4 rounded-full bg-neutral-900 text-white text-[10px] flex items-center justify-center">
+            <span className="min-w-4 h-4 px-1 rounded-full bg-accent text-white text-[10px] flex items-center justify-center font-bold">
               {activeFilterCount}
             </span>
           )}
@@ -498,10 +560,34 @@ export function ShopClient({
         <button
           type="button"
           onClick={() => setMobileSortOpen(true)}
-          className="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium text-neutral-900 dark:text-neutral-100 rounded-sm"
+          className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 py-1.5 px-3.5 border rounded-full border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium text-neutral-900 dark:text-neutral-100"
         >
           <ArrowUpDown size={14} />
           <span>{c("Sort", "ترتيب")}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAvailability(availability === "in_stock" ? "all" : "in_stock")}
+          className={`inline-flex min-h-9 shrink-0 items-center justify-center py-1.5 px-3.5 border rounded-full text-xs font-medium transition-colors ${
+            availability === "in_stock"
+              ? "border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-neutral-950"
+              : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
+          }`}
+        >
+          {c("In stock", "متوفر")}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSelectedBrandType(selectedBrandType === "NICHE" ? null : "NICHE")}
+          className={`inline-flex min-h-9 shrink-0 items-center justify-center py-1.5 px-3.5 border rounded-full text-xs font-medium transition-colors ${
+            selectedBrandType === "NICHE"
+              ? "border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-neutral-950"
+              : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
+          }`}
+        >
+          {c("Niche", "نيش")}
         </button>
       </div>
 
@@ -581,6 +667,33 @@ export function ShopClient({
                 type="button"
                 onClick={() => setDealOnly(false)}
                 aria-label="Remove deal filter"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          )}
+          {availability !== "all" && (
+            <span className="filter-chip">
+              {availability === "in_stock" ? c("In stock", "متوفر") : c("Out of stock", "غير متوفر")}
+              <button
+                type="button"
+                onClick={() => setAvailability("all")}
+                aria-label="Remove availability filter"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          )}
+          {(minPrice.trim() || maxPrice.trim()) && (
+            <span className="filter-chip">
+              {c("Price:", "السعر:")} {minPrice.trim() || "0"}–{maxPrice.trim() || "∞"} {c("AED", "د.إ")}
+              <button
+                type="button"
+                onClick={() => {
+                  setMinPrice("");
+                  setMaxPrice("");
+                }}
+                aria-label="Remove price filter"
               >
                 <X size={12} />
               </button>
@@ -709,197 +822,38 @@ export function ShopClient({
         )}
       </div>
 
-      {/* 6. Mobile Filter Drawer */}
-      {mobileFilterOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end md:hidden"
-          onClick={() => setMobileFilterOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm h-full bg-luxury-canvas p-6 flex flex-col justify-between shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="space-y-6 overflow-y-auto">
-              <div className="flex items-center justify-between pb-4 border-b border-luxury-border">
-                <h3 className="font-serif text-xl font-medium text-luxury-text">
-                  {c("Filter Fragrances", "تصفية العطور")}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setMobileFilterOpen(false)}
-                  className="p-1 text-luxury-text"
-                >
-                  <X size={20} />
-                </button>
-              </div>
-
-              {/* Maison Category */}
-              <div>
-                <span className="text-xs font-medium uppercase tracking-wider text-luxury-text block mb-3">
-                  {c("House Category", "تصنيف الدار")}
-                </span>
-                <div className="space-y-2">
-                  {[
-                    { label: c("All Maisons", "كل الدور"), value: null },
-                    { label: "Haute Niche", value: "NICHE" },
-                    { label: "Designer Privé", value: "DESIGNER" },
-                  ].map((option) => (
-                    <button
-                      key={String(option.value)}
-                      type="button"
-                      onClick={() => setSelectedBrandType(option.value)}
-                      className={`w-full flex items-center justify-between p-3 border text-xs text-start transition-colors ${selectedBrandType === option.value
-                          ? "border-luxury-borderBold bg-luxury-surface font-medium text-luxury-text"
-                          : "border-luxury-border bg-luxury-surface/50 text-luxury-muted"
-                        }`}
-                    >
-                      <span>{option.label}</span>
-                      {selectedBrandType === option.value && <Check size={14} />}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Scent Family */}
-              <div>
-                <span className="text-xs font-medium uppercase tracking-wider text-luxury-text block mb-3">
-                  {c("Scent Family", "العائلة العطرية")}
-                </span>
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFamily("")}
-                    className={`w-full flex items-center justify-between p-3 border text-xs text-start transition-colors ${selectedFamily === ""
-                        ? "border-luxury-borderBold bg-luxury-surface font-medium text-luxury-text"
-                        : "border-luxury-border bg-luxury-surface/50 text-luxury-muted"
-                      }`}
-                  >
-                    <span>{c("All Scent Families", "جميع العائلات العطرية")}</span>
-                    {selectedFamily === "" && <Check size={14} />}
-                  </button>
-                  {families.map((fam) => (
-                    <button
-                      key={fam.slug}
-                      type="button"
-                      onClick={() => setSelectedFamily(fam.slug)}
-                      className={`w-full flex items-center justify-between p-3 border text-xs text-start transition-colors ${selectedFamily === fam.slug
-                          ? "border-luxury-borderBold bg-luxury-surface font-medium text-luxury-text"
-                          : "border-luxury-border bg-luxury-surface/50 text-luxury-muted"
-                        }`}
-                    >
-                      <span>{isAr ? fam.nameAr : fam.nameEn}</span>
-                      {selectedFamily === fam.slug && <Check size={14} />}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Scent Profiles */}
-              {profiles.length > 0 && (
-                <div>
-                  <span className="text-xs font-medium uppercase tracking-wider text-luxury-text block mb-3">
-                    {c("Scent Profile", "المجموعة العطرية")}
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedProfile("")}
-                      className={`px-3 py-1.5 border text-xs rounded-full transition-colors ${selectedProfile === ""
-                          ? "border-luxury-borderBold bg-luxury-surface font-medium text-luxury-text"
-                          : "border-luxury-border bg-luxury-surface/50 text-luxury-muted"
-                        }`}
-                    >
-                      {c("All Profiles", "جميع المجموعات")}
-                    </button>
-                    {profiles.map((prof) => {
-                      const isSelected = selectedProfile === prof.slug || selectedProfile === prof.id;
-                      return (
-                        <button
-                          key={prof.id || prof.slug}
-                          type="button"
-                          onClick={() => setSelectedProfile(isSelected ? "" : prof.slug)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs rounded-full transition-colors ${isSelected
-                              ? "border-luxury-borderBold bg-luxury-surface font-medium text-luxury-text"
-                              : "border-luxury-border bg-luxury-surface/50 text-luxury-muted"
-                            }`}
-                        >
-                          {prof.colorHex && (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full"
-                              style={{ backgroundColor: prof.colorHex }}
-                            />
-                          )}
-                          <span>{isAr ? prof.nameAr : prof.nameEn}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Fragrance Tags & Curations */}
-              {tags.length > 0 && (
-                <div>
-                  <span className="text-xs font-medium uppercase tracking-wider text-luxury-text block mb-3">
-                    {c("Curation / Scent Profile", "المختارات والصفات العطرية")}
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTag(null)}
-                      className={`px-3 py-1.5 border text-xs rounded-full transition-colors ${selectedTag === null
-                          ? "border-luxury-borderBold bg-luxury-surface font-medium text-luxury-text"
-                          : "border-luxury-border bg-luxury-surface/50 text-luxury-muted"
-                        }`}
-                    >
-                      {c("All Tags", "الكل")}
-                    </button>
-                    {tags.map((tg) => {
-                      const isSelected = selectedTag === tg.slug || selectedTag === tg.id;
-                      return (
-                        <button
-                          key={tg.id || tg.slug}
-                          type="button"
-                          onClick={() => setSelectedTag(isSelected ? null : tg.slug)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs rounded-full transition-colors ${isSelected
-                              ? "border-luxury-borderBold bg-luxury-surface font-medium text-luxury-text"
-                              : "border-luxury-border bg-luxury-surface/50 text-luxury-muted"
-                            }`}
-                        >
-                          {tg.colorHex && (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full"
-                              style={{ backgroundColor: tg.colorHex }}
-                            />
-                          )}
-                          <span>{isAr ? tg.nameAr : tg.nameEn}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-4 border-t border-luxury-border flex gap-3">
-              <button
-                type="button"
-                onClick={clearAllFilters}
-                className="editorial-button-secondary flex-1 py-3 text-xs"
-              >
-                {c("Reset", "إعادة ضبط")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileFilterOpen(false)}
-                className="editorial-button flex-1 py-3 text-xs"
-              >
-                {c("Show Results", "عرض النتائج")} ({filtered.length})
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 6. Mobile Bottom Sheet Filter (Talabat Style) */}
+      <CatalogFilterBottomSheet
+        open={mobileFilterOpen}
+        onClose={() => setMobileFilterOpen(false)}
+        locale={locale}
+        activeCount={activeFilterCount}
+        resultCount={filtered.length}
+        sort={sort}
+        onSortChange={setSort}
+        sortOptions={SHOP_SORT_OPTIONS}
+        availability={availability}
+        onAvailabilityChange={setAvailability}
+        inStockCount={inStockCount}
+        outOfStockCount={outOfStockCount}
+        minPrice={minPrice}
+        maxPrice={maxPrice}
+        onMinPriceChange={setMinPrice}
+        onMaxPriceChange={setMaxPrice}
+        highestPrice={highestPrice}
+        brandType={selectedBrandType}
+        onBrandTypeChange={setSelectedBrandType}
+        families={families}
+        selectedFamily={selectedFamily}
+        onFamilyChange={setSelectedFamily}
+        profiles={profiles}
+        selectedProfile={selectedProfile}
+        onProfileChange={setSelectedProfile}
+        tags={tags}
+        selectedTag={selectedTag}
+        onTagChange={setSelectedTag}
+        onClearAll={clearAllFilters}
+      />
 
       {/* 7. Mobile Sort Drawer */}
       {mobileSortOpen && (

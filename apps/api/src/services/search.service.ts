@@ -6,12 +6,28 @@ export interface SearchResultItem {
   nameEn: string;
   nameAr: string;
   brandName: string;
+  brandType: string;
   concentration: string;
   price: number;
+  compareAtPrice: number | null;
   image: string;
+  secondaryImage?: string;
+  images: string[];
+  inStock: boolean;
   scentFamily?: string;
+  scentFamilySlug?: string;
   topAccords: string[];
   prominentNotes: string[];
+  variants: Array<{
+    id: string;
+    sku: string;
+    volume: string;
+    volumeMl: number;
+    price: number;
+    compareAtPrice: number | null;
+    stock: number;
+    isSampleVial: boolean;
+  }>;
 }
 
 export class SearchService {
@@ -57,25 +73,54 @@ export class SearchService {
       include: {
         brand: true,
         scentFamily: true,
-        variants: { orderBy: { price: "asc" }, take: 1 },
+        variants: {
+          include: { inventory: true },
+          orderBy: { price: "asc" },
+        },
         accords: { include: { accord: true }, orderBy: { prominence: "desc" }, take: 3 },
         notes: { include: { note: true }, take: 4 },
       },
       take: limit,
     });
 
-    return products.map((p) => ({
-      id: p.id,
-      slug: p.slug,
-      nameEn: p.nameEn,
-      nameAr: p.nameAr,
-      brandName: p.brand.name,
-      concentration: p.concentration,
-      price: Number(p.variants[0]?.price || 0),
-      image: p.images[0] || "",
-      scentFamily: p.scentFamily?.nameEn,
-      topAccords: p.accords.map((a) => a.accord.nameEn),
-      prominentNotes: p.notes.map((n) => n.note.nameEn),
-    }));
+    return products.map((p) => {
+      const mappedVariants = p.variants.map((v) => ({
+        id: String(v.id),
+        sku: v.sku,
+        volume: v.volume || (v.volumeMl ? `${v.volumeMl}ml` : "100ml"),
+        volumeMl: v.volumeMl || 100,
+        price: Number(v.price) || 0,
+        compareAtPrice: v.compareAtPrice !== null && v.compareAtPrice !== undefined ? Number(v.compareAtPrice) : null,
+        stock: Math.max(
+          0,
+          (v.inventory?.sealedQuantity ?? 0) - (v.inventory?.reservedQuantity ?? 0),
+        ),
+        isSampleVial: Boolean(v.isSampleVial),
+      }));
+      const primaryVariant = mappedVariants.find((v) => !v.isSampleVial) || mappedVariants[0];
+      const images = Array.isArray(p.images) && p.images.length > 0 ? p.images : [];
+      const inStock = mappedVariants.length === 0 || mappedVariants.some((v) => v.stock > 0);
+
+      return {
+        id: p.id,
+        slug: p.slug,
+        nameEn: p.nameEn,
+        nameAr: p.nameAr,
+        brandName: p.brand.name,
+        brandType: p.brand.type || "NICHE",
+        concentration: (p.concentration || "").replaceAll("_", " "),
+        price: primaryVariant?.price || 0,
+        compareAtPrice: primaryVariant?.compareAtPrice ?? null,
+        image: images[0] || "",
+        secondaryImage: images[1],
+        images,
+        inStock,
+        scentFamily: p.scentFamily?.nameEn,
+        scentFamilySlug: p.scentFamily?.slug,
+        topAccords: p.accords.map((a) => a.accord.nameEn),
+        prominentNotes: p.notes.map((n) => n.note.nameEn),
+        variants: mappedVariants,
+      };
+    });
   }
 }

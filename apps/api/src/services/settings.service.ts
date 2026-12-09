@@ -599,6 +599,7 @@ export class SettingsService {
 
     const changedMethods: string[] = [];
     if (current.stripeEnabled !== parsed.data.stripeEnabled) changedMethods.push("STRIPE_MASTER");
+    if (current.stripeEnvironmentMode !== parsed.data.stripeEnvironmentMode) changedMethods.push("STRIPE_MODE");
     if (current.cardEnabled !== parsed.data.cardEnabled) changedMethods.push("CREDIT_CARD");
     if (current.applePayEnabled !== parsed.data.applePayEnabled) changedMethods.push("APPLE_PAY");
     if (current.googlePayEnabled !== parsed.data.googlePayEnabled) changedMethods.push("GOOGLE_PAY");

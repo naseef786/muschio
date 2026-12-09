@@ -23,6 +23,7 @@ const SUPER_ADMIN_RESOURCES = new Set([
   "reviews",
   "audit-logs",
   "notifications",
+  "newsletter",
 ]);
 
 /**

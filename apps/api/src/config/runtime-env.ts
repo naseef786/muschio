@@ -31,9 +31,38 @@ export function assertRuntimeEnvironment(options: { requireCors?: boolean } = {}
   if (mode !== "production" && process.env.EMAIL_DELIVERY_MODE === "live") errors.push("Live email delivery is not permitted outside production");
   if (options.requireCors && mode === "production" && !process.env.CORS_ORIGIN) errors.push("CORS_ORIGIN is required in production");
   if (process.env.PAYMENTS_ENABLED === "true" && process.env.PAYMENT_PROVIDER === "stripe") {
-    if (!/^sk_(test|live)_/.test(process.env.STRIPE_SECRET_KEY || "")) errors.push("Stripe key is required when payments are enabled");
-    if (!/^whsec_/.test(process.env.STRIPE_WEBHOOK_SECRET || "")) errors.push("Stripe webhook secret is required when payments are enabled");
-    if (mode === "production" && !process.env.STRIPE_SECRET_KEY?.startsWith("sk_live_")) errors.push("Production payments require a live Stripe key");
+    const legacySecret = (process.env.STRIPE_SECRET_KEY || "").trim();
+    const legacyWebhook = (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
+    const testSecret = (
+      process.env.STRIPE_TEST_SECRET_KEY ||
+      (legacySecret.startsWith("sk_test_") ? legacySecret : "")
+    ).trim();
+    const testWebhook = (
+      process.env.STRIPE_TEST_WEBHOOK_SECRET ||
+      (!legacySecret.startsWith("sk_live_") ? legacyWebhook : "")
+    ).trim();
+    const liveSecret = (
+      process.env.STRIPE_LIVE_SECRET_KEY ||
+      (legacySecret.startsWith("sk_live_") ? legacySecret : "")
+    ).trim();
+    const liveWebhook = (
+      process.env.STRIPE_LIVE_WEBHOOK_SECRET ||
+      (legacySecret.startsWith("sk_live_") || !process.env.STRIPE_TEST_SECRET_KEY
+        ? legacyWebhook
+        : "")
+    ).trim();
+
+    const hasTestSecret = /^sk_test_/.test(testSecret);
+    const hasTestWebhook = /^whsec_/.test(testWebhook);
+    const hasLiveSecret = /^sk_live_/.test(liveSecret);
+    const hasLiveWebhook = /^whsec_/.test(liveWebhook);
+
+    if (!hasTestSecret && !hasLiveSecret) errors.push("Stripe key is required when payments are enabled");
+    if (!hasTestWebhook && !hasLiveWebhook) errors.push("Stripe webhook secret is required when payments are enabled");
+    if (mode === "production") {
+      if (!hasLiveSecret) errors.push("Production payments require a live Stripe key");
+      else if (!hasLiveWebhook) errors.push("Production Stripe webhook secret is required when payments are enabled");
+    }
   }
   if (mode === "production" && !process.env.SENDGRID_API_KEY && !(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)) {
     errors.push("Production email requires SendGrid or complete SMTP credentials");

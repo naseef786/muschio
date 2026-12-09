@@ -43,6 +43,7 @@ export function BrandHouseCard({
       href={`/brands/${slug}`}
       aria-label={ariaLabel || name}
       tabIndex={tabIndex}
+      draggable={false}
       className={`group flex h-full w-full min-w-0 items-center justify-center rounded-xl border text-center transition-all duration-300 ease-out hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none motion-reduce:hover:translate-y-0 ${sizeClasses[cardSize]} ${styleClasses[cardStyle]}`}
     >
       <BrandLogoOrName

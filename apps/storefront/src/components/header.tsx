@@ -34,6 +34,13 @@ import { PriceDisplay } from "@muschio/ui";
 import { ThemeToggle } from "./theme-toggle";
 import { CustomerNotificationBell } from "./customer-notifications";
 import { repairMojibake } from "../lib/customer-copy";
+import {
+  deleteRecentSearch,
+  purgeRecentSearches,
+  pushRecentSearch,
+  readRecentSearches,
+  subscribeRecentSearches,
+} from "../lib/recent-searches";
 
 function SearchDialog({
   open,
@@ -135,52 +142,24 @@ export function Header({
     prominentNotes: string[];
   }>>([]);
 
-  const RECENT_SEARCHES_KEY = "muschio_recent_searches";
-
-  // Load recent searches from localStorage on mount and when modal opens
+  // Load & sync recent searches with localStorage + /search page
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(RECENT_SEARCHES_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          setRecentSearches(parsed.slice(0, 6));
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
+    setRecentSearches(readRecentSearches().slice(0, 6));
+    return subscribeRecentSearches((items) => setRecentSearches(items.slice(0, 6)));
   }, [search]);
 
   const saveRecentSearch = (term: string) => {
-    const clean = term.trim();
-    if (!clean) return;
-    setRecentSearches((prev) => {
-      const updated = [clean, ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
-      try {
-        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
+    setRecentSearches(pushRecentSearch(term).slice(0, 6));
   };
 
   const removeRecentSearch = (term: string, e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    setRecentSearches((prev) => {
-      const updated = prev.filter((item) => item !== term);
-      try {
-        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
+    setRecentSearches(deleteRecentSearch(term).slice(0, 6));
   };
 
   const clearRecentSearches = () => {
-    setRecentSearches([]);
-    try {
-      localStorage.removeItem(RECENT_SEARCHES_KEY);
-    } catch {}
+    setRecentSearches(purgeRecentSearches());
   };
 
   // 300ms Debounce on query to prevent UI and network churn
@@ -541,10 +520,12 @@ export function Header({
           </div>
         </div>
 
-        <Link href="/search" className="mobile-search-link" aria-label={c("Search fragrances and brands", "ابحث عن العطور والعلامات التجارية")}>
-          <Search size={20} aria-hidden="true" />
-          <span>{c("Search fragrances and brands", "ابحث عن العطور والعلامات التجارية")}</span>
-        </Link>
+        {pathname !== "/search" && (
+          <Link href="/search" className="mobile-search-link" aria-label={c("Search fragrances and brands", "ابحث عن العطور والعلامات التجارية")}>
+            <Search size={20} aria-hidden="true" />
+            <span>{c("Search fragrances and brands", "ابحث عن العطور والعلامات التجارية")}</span>
+          </Link>
+        )}
 
         {/* 3. Category Navigation Row with Luxury Dropdowns (Desktop) */}
         <nav

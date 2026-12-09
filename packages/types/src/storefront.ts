@@ -233,3 +233,25 @@ export const StorefrontOrderSchema = z.object({
   ),
 });
 export type StorefrontOrder = z.infer<typeof StorefrontOrderSchema>;
+
+export const NEWSLETTER_PREFERENCE_KEYS = [
+  "new_arrivals",
+  "oud_rare",
+  "sample_sets",
+  "private_offers",
+] as const;
+
+export const NewsletterPreferenceSchema = z.enum(NEWSLETTER_PREFERENCE_KEYS);
+export type NewsletterPreference = z.infer<typeof NewsletterPreferenceSchema>;
+
+export const NewsletterSubscribeSchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address").max(254),
+  locale: z.enum(["en", "ar"]).default("en"),
+  preferences: z.array(NewsletterPreferenceSchema).max(4).optional().default([]),
+  source: z.string().trim().max(80).optional().default("storefront_footer"),
+  _honeypot: z.string().max(120).optional(),
+  honeypot: z.string().max(120).optional(),
+  website: z.string().max(120).optional(),
+  _timeElapsed: z.number().finite().nonnegative().optional(),
+});
+export type NewsletterSubscribeInput = z.infer<typeof NewsletterSubscribeSchema>;

@@ -155,6 +155,8 @@ export function BannerModal({
   const overlayLabel = showOverlayBadge ? (isAr ? bannerForm.overlayLabelAr || bannerForm.overlayLabelEn : bannerForm.overlayLabelEn) : "";
 
   const hasBannerButtons = bannerForm.slot === "HERO_SLIDER" || bannerForm.slot === "CAMPAIGN_MID";
+  const isPromoStrip = bannerForm.slot === "PROMO_STRIP";
+  const showDesignControls = hasBannerButtons || isPromoStrip;
   const ctaText = isAr ? bannerForm.ctaTextAr.trim() || "استكشف الآن" : bannerForm.ctaTextEn.trim() || "Explore Now";
   const secCtaText = (isAr ? bannerForm.secondaryCtaTextAr : bannerForm.secondaryCtaTextEn).trim();
 
@@ -332,6 +334,78 @@ export function BannerModal({
             buttonPlacement: "COPY",
             primaryButtonPlacement: "COPY",
             secondaryButtonPlacement: "HIDDEN",
+          };
+      }
+    });
+  };
+
+  const applyStripPreset = (
+    preset: "MUTED_STRIP" | "DARK_STRIP" | "PILL_CARD" | "MINIMAL_LINK",
+  ) => {
+    setBannerForm((prev) => {
+      const base = {
+        ...prev,
+        showHeadline: true,
+        showSubtitle: false,
+      };
+      switch (preset) {
+        case "MUTED_STRIP":
+          return {
+            ...base,
+            bannerWidth: "FULL_WIDTH",
+            surfaceTone: "MUTED",
+            borderRadius: "NONE",
+            bannerPadding: "COMPACT",
+            headlineSize: "MD",
+            contentAlignment: "CENTER",
+            showBorder: false,
+            showEyebrow: true,
+            primaryButtonPlacement: "HIDDEN",
+            buttonPlacement: "HIDDEN",
+          };
+        case "DARK_STRIP":
+          return {
+            ...base,
+            bannerWidth: "FULL_WIDTH",
+            surfaceTone: "DARK",
+            borderRadius: "NONE",
+            bannerPadding: "COMPACT",
+            headlineSize: "MD",
+            contentAlignment: "CENTER",
+            showBorder: false,
+            showEyebrow: true,
+            primaryButtonPlacement: "COPY",
+            buttonPlacement: "COPY",
+            primaryButtonStyle: "SOLID",
+          };
+        case "PILL_CARD":
+          return {
+            ...base,
+            bannerWidth: "CONTAINED",
+            surfaceTone: "MUTED",
+            borderRadius: "LG",
+            bannerPadding: "COMPACT",
+            headlineSize: "MD",
+            contentAlignment: "START",
+            showBorder: true,
+            showEyebrow: true,
+            primaryButtonPlacement: "COPY",
+            buttonPlacement: "COPY",
+            primaryButtonStyle: "OUTLINE",
+          };
+        case "MINIMAL_LINK":
+          return {
+            ...base,
+            bannerWidth: "FULL_WIDTH",
+            surfaceTone: "DEFAULT",
+            borderRadius: "NONE",
+            bannerPadding: "NONE",
+            headlineSize: "SM",
+            contentAlignment: "CENTER",
+            showBorder: true,
+            showEyebrow: false,
+            primaryButtonPlacement: "HIDDEN",
+            buttonPlacement: "HIDDEN",
           };
       }
     });
@@ -529,6 +603,31 @@ export function BannerModal({
               </div>
             )}
 
+            {isPromoStrip && (
+              <div className="space-y-1.5 rounded-xl border border-neutral-200 bg-neutral-50/80 p-3 dark:border-neutral-800 dark:bg-neutral-900/50">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-200">
+                  Promo Strip Presets
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: "MUTED_STRIP", label: "Clean Muted Strip" },
+                    { id: "DARK_STRIP", label: "Dark Luxury Strip" },
+                    { id: "PILL_CARD", label: "Contained Card + Button" },
+                    { id: "MINIMAL_LINK", label: "Minimal Thin Bar" },
+                  ].map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyStripPreset(preset.id as any)}
+                      className="rounded-full border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-800 transition-colors hover:border-black hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:border-white dark:hover:bg-neutral-800"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Slot, Status, Sort Order */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
@@ -586,37 +685,46 @@ export function BannerModal({
 
             {/* Artwork (Web & Mobile) + Whole Banner Clickable Link */}
             <fieldset className="space-y-3 rounded-xl border border-neutral-300 p-3.5 dark:border-neutral-700">
-              <legend className="px-1 text-sm font-semibold">Web &amp; Mobile Artwork + Click URL</legend>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <MediaUploadField
-                  label="Web / Desktop Image"
-                  value={bannerForm.imageUrl}
-                  onChange={(url) => setBannerForm({ ...bannerForm, imageUrl: url })}
-                  folder="muschio/banners/desktop"
-                  hint="Recommended wide artwork (e.g. 1920x800)"
-                />
-                <MediaUploadField
-                  label="Mobile Image (Separate crop)"
-                  value={bannerForm.mobileImageUrl}
-                  onChange={(url) => setBannerForm({ ...bannerForm, mobileImageUrl: url })}
-                  folder="muschio/banners/mobile"
-                  hint="Optional phone artwork (falls back to Web image)"
-                />
-              </div>
+              <legend className="px-1 text-sm font-semibold">
+                {isPromoStrip ? "Destination URL & Optional Artwork" : "Web & Mobile Artwork + Click URL"}
+              </legend>
               {hasBannerButtons && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <MediaUploadField
+                    label="Web / Desktop Image"
+                    value={bannerForm.imageUrl}
+                    onChange={(url) => setBannerForm({ ...bannerForm, imageUrl: url })}
+                    folder="muschio/banners/desktop"
+                    hint="Recommended wide artwork (e.g. 1920x800)"
+                  />
+                  <MediaUploadField
+                    label="Mobile Image (Separate crop)"
+                    value={bannerForm.mobileImageUrl}
+                    onChange={(url) => setBannerForm({ ...bannerForm, mobileImageUrl: url })}
+                    folder="muschio/banners/mobile"
+                    hint="Optional phone artwork (falls back to Web image)"
+                  />
+                </div>
+              )}
+              {(hasBannerButtons || isPromoStrip) ? (
                 <label className="flex flex-col gap-1 font-medium">
                   <span className="inline-flex items-center gap-1.5">
-                    <Link2 size={13} /> Whole-Banner Click URL (makes entire image/banner clickable)
+                    <Link2 size={13} /> {isPromoStrip ? "Strip Click URL" : "Whole-Banner Click URL (makes entire image/banner clickable)"}
                   </span>
                   <input
-                    value={bannerForm.bannerLinkUrl || ""}
-                    placeholder="/shop or /brands/amouage (leave empty if only buttons click)"
-                    onChange={(event) => setBannerForm({ ...bannerForm, bannerLinkUrl: event.target.value })}
+                    value={bannerForm.bannerLinkUrl || bannerForm.ctaUrl || ""}
+                    placeholder="/shop or /brands/amouage"
+                    onChange={(event) =>
+                      setBannerForm({
+                        ...bannerForm,
+                        bannerLinkUrl: event.target.value,
+                        ...(isPromoStrip ? { ctaUrl: event.target.value } : {}),
+                      })
+                    }
                     className={fieldClass}
                   />
                 </label>
-              )}
-              {!hasBannerButtons && (
+              ) : (
                 <label className="flex flex-col gap-1 font-medium">
                   Target URL
                   <input
@@ -630,53 +738,59 @@ export function BannerModal({
             </fieldset>
 
             {/* Template, Size, Border & Surface Controls */}
-            {hasBannerButtons && (
+            {showDesignControls && (
               <fieldset className="space-y-3 rounded-xl border border-neutral-300 p-3.5 dark:border-neutral-700">
-                <legend className="px-1 text-sm font-semibold">Layout, Size, Card &amp; Border</legend>
+                <legend className="px-1 text-sm font-semibold">
+                  {isPromoStrip ? "Strip Design, Surface, Spacing & Border" : "Layout, Size, Card & Border"}
+                </legend>
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1 font-medium">
-                    Content layout template
-                    <select
-                      value={layoutMode}
-                      className={fieldClass}
-                      onChange={(event) =>
-                        setBannerForm({
-                          ...bannerForm,
-                          contentLayout: event.target.value as BannerContentLayout["contentLayout"],
-                        })
-                      }
-                    >
-                      <option value="SPLIT">Separate image &amp; text (side-by-side)</option>
-                      <option value="TEXT_ABOVE">Texts &amp; buttons above image</option>
-                      <option value="TEXT_BELOW">Texts &amp; buttons below image</option>
-                      <option value="STACKED">Float content over image</option>
-                    </select>
-                  </label>
+                  {hasBannerButtons && (
+                    <>
+                      <label className="flex flex-col gap-1 font-medium">
+                        Content layout template
+                        <select
+                          value={layoutMode}
+                          className={fieldClass}
+                          onChange={(event) =>
+                            setBannerForm({
+                              ...bannerForm,
+                              contentLayout: event.target.value as BannerContentLayout["contentLayout"],
+                            })
+                          }
+                        >
+                          <option value="SPLIT">Separate image &amp; text (side-by-side)</option>
+                          <option value="TEXT_ABOVE">Texts &amp; buttons above image</option>
+                          <option value="TEXT_BELOW">Texts &amp; buttons below image</option>
+                          <option value="STACKED">Float content over image</option>
+                        </select>
+                      </label>
 
-                  <label className="flex flex-col gap-1 font-medium">
-                    Banner size preset (height)
-                    <select
-                      value={bannerSize}
-                      className={fieldClass}
-                      onChange={(event) =>
-                        setBannerForm({
-                          ...bannerForm,
-                          bannerSize: event.target.value as BannerContentLayout["bannerSize"],
-                        })
-                      }
-                    >
-                      <option value="COMPACT">Compact</option>
-                      <option value="MEDIUM">Medium</option>
-                      <option value="LARGE">Large</option>
-                      <option value="FULL">Full showcase</option>
-                    </select>
-                  </label>
+                      <label className="flex flex-col gap-1 font-medium">
+                        Banner size preset (height)
+                        <select
+                          value={bannerSize}
+                          className={fieldClass}
+                          onChange={(event) =>
+                            setBannerForm({
+                              ...bannerForm,
+                              bannerSize: event.target.value as BannerContentLayout["bannerSize"],
+                            })
+                          }
+                        >
+                          <option value="COMPACT">Compact</option>
+                          <option value="MEDIUM">Medium</option>
+                          <option value="LARGE">Large</option>
+                          <option value="FULL">Full showcase</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
 
                   <label className="flex flex-col gap-1 font-medium">
                     Banner width
                     <select
-                      value={bannerForm.bannerWidth ?? "CONTAINED"}
+                      value={bannerForm.bannerWidth ?? (isPromoStrip ? "FULL_WIDTH" : "CONTAINED")}
                       className={fieldClass}
                       onChange={(event) =>
                         setBannerForm({
@@ -692,103 +806,107 @@ export function BannerModal({
                     </select>
                   </label>
 
-                  <label className="flex flex-col gap-1 font-medium">
-                    Web / Desktop aspect ratio
-                    <select
-                      value={desktopAspect}
-                      className={fieldClass}
-                      onChange={(event) =>
-                        setBannerForm({
-                          ...bannerForm,
-                          desktopAspect: event.target.value as BannerContentLayout["desktopAspect"],
-                        })
-                      }
-                    >
-                      <option value="AUTO">Auto (follows size / px height)</option>
-                      <option value="CINEMATIC_21_9">Cinematic 21:9 (Slim wide)</option>
-                      <option value="WIDE_16_9">Wide 16:9</option>
-                      <option value="EDITORIAL_16_10">Editorial 16:10</option>
-                      <option value="LANDSCAPE_4_3">Landscape 4:3</option>
-                    </select>
-                  </label>
+                  {hasBannerButtons && (
+                    <>
+                      <label className="flex flex-col gap-1 font-medium">
+                        Web / Desktop aspect ratio
+                        <select
+                          value={desktopAspect}
+                          className={fieldClass}
+                          onChange={(event) =>
+                            setBannerForm({
+                              ...bannerForm,
+                              desktopAspect: event.target.value as BannerContentLayout["desktopAspect"],
+                            })
+                          }
+                        >
+                          <option value="AUTO">Auto (follows size / px height)</option>
+                          <option value="CINEMATIC_21_9">Cinematic 21:9 (Slim wide)</option>
+                          <option value="WIDE_16_9">Wide 16:9</option>
+                          <option value="EDITORIAL_16_10">Editorial 16:10</option>
+                          <option value="LANDSCAPE_4_3">Landscape 4:3</option>
+                        </select>
+                      </label>
 
-                  <label className="flex flex-col gap-1 font-medium">
-                    Mobile framing / aspect ratio
-                    <select
-                      value={mobileAspect}
-                      className={fieldClass}
-                      onChange={(event) =>
-                        setBannerForm({
-                          ...bannerForm,
-                          mobileAspect: event.target.value as BannerContentLayout["mobileAspect"],
-                        })
-                      }
-                    >
-                      <option value="AUTO">Auto (follows size / px height)</option>
-                      <option value="WIDE_16_9">Wide 16:9</option>
-                      <option value="LANDSCAPE_4_3">Landscape 4:3</option>
-                      <option value="SQUARE_1_1">Square 1:1</option>
-                      <option value="PORTRAIT_4_5">Portrait 4:5 (Mobile editorial)</option>
-                      <option value="STORY_9_16">Tall Story 9:16</option>
-                    </select>
-                  </label>
+                      <label className="flex flex-col gap-1 font-medium">
+                        Mobile framing / aspect ratio
+                        <select
+                          value={mobileAspect}
+                          className={fieldClass}
+                          onChange={(event) =>
+                            setBannerForm({
+                              ...bannerForm,
+                              mobileAspect: event.target.value as BannerContentLayout["mobileAspect"],
+                            })
+                          }
+                        >
+                          <option value="AUTO">Auto (follows size / px height)</option>
+                          <option value="WIDE_16_9">Wide 16:9</option>
+                          <option value="LANDSCAPE_4_3">Landscape 4:3</option>
+                          <option value="SQUARE_1_1">Square 1:1</option>
+                          <option value="PORTRAIT_4_5">Portrait 4:5 (Mobile editorial)</option>
+                          <option value="STORY_9_16">Tall Story 9:16</option>
+                        </select>
+                      </label>
 
-                  <label className="flex flex-col gap-1 font-medium">
-                    Exact Web height (px, optional)
-                    <input
-                      type="number"
-                      min={120}
-                      max={1000}
-                      step={10}
-                      placeholder="Auto (e.g. 420)"
-                      value={desktopHeightPx ?? ""}
-                      onChange={(event) => {
-                        const raw = event.target.value;
-                        setBannerForm({
-                          ...bannerForm,
-                          desktopHeightPx: raw === "" ? null : Number(raw),
-                        });
-                      }}
-                      className={fieldClass}
-                    />
-                  </label>
+                      <label className="flex flex-col gap-1 font-medium">
+                        Exact Web height (px, optional)
+                        <input
+                          type="number"
+                          min={120}
+                          max={1000}
+                          step={10}
+                          placeholder="Auto (e.g. 420)"
+                          value={desktopHeightPx ?? ""}
+                          onChange={(event) => {
+                            const raw = event.target.value;
+                            setBannerForm({
+                              ...bannerForm,
+                              desktopHeightPx: raw === "" ? null : Number(raw),
+                            });
+                          }}
+                          className={fieldClass}
+                        />
+                      </label>
 
-                  <label className="flex flex-col gap-1 font-medium">
-                    Exact Mobile height (px, optional)
-                    <input
-                      type="number"
-                      min={120}
-                      max={900}
-                      step={10}
-                      placeholder="Auto (e.g. 260)"
-                      value={mobileHeightPx ?? ""}
-                      onChange={(event) => {
-                        const raw = event.target.value;
-                        setBannerForm({
-                          ...bannerForm,
-                          mobileHeightPx: raw === "" ? null : Number(raw),
-                        });
-                      }}
-                      className={fieldClass}
-                    />
-                  </label>
+                      <label className="flex flex-col gap-1 font-medium">
+                        Exact Mobile height (px, optional)
+                        <input
+                          type="number"
+                          min={120}
+                          max={900}
+                          step={10}
+                          placeholder="Auto (e.g. 260)"
+                          value={mobileHeightPx ?? ""}
+                          onChange={(event) => {
+                            const raw = event.target.value;
+                            setBannerForm({
+                              ...bannerForm,
+                              mobileHeightPx: raw === "" ? null : Number(raw),
+                            });
+                          }}
+                          className={fieldClass}
+                        />
+                      </label>
 
-                  <label className="flex flex-col gap-1 font-medium">
-                    Image fit
-                    <select
-                      value={imageFit}
-                      className={fieldClass}
-                      onChange={(event) =>
-                        setBannerForm({
-                          ...bannerForm,
-                          imageFit: event.target.value as BannerContentLayout["imageFit"],
-                        })
-                      }
-                    >
-                      <option value="COVER">Cover (fill frame)</option>
-                      <option value="CONTAIN">Contain (full artwork, no crop)</option>
-                    </select>
-                  </label>
+                      <label className="flex flex-col gap-1 font-medium">
+                        Image fit
+                        <select
+                          value={imageFit}
+                          className={fieldClass}
+                          onChange={(event) =>
+                            setBannerForm({
+                              ...bannerForm,
+                              imageFit: event.target.value as BannerContentLayout["imageFit"],
+                            })
+                          }
+                        >
+                          <option value="COVER">Cover (fill frame)</option>
+                          <option value="CONTAIN">Contain (full artwork, no crop)</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
 
                   <label className="flex flex-col gap-1 font-medium">
                     Background surface
@@ -1026,6 +1144,68 @@ export function BannerModal({
                       onChange={(event) => setBannerForm({ ...bannerForm, showOverlayBadge: event.target.checked })}
                     />
                     Show badge
+                  </label>
+                </div>
+              </fieldset>
+            )}
+
+            {/* Promo Strip Optional CTA Button Controls */}
+            {isPromoStrip && (
+              <fieldset className="space-y-3 rounded-xl border border-neutral-300 p-3 dark:border-neutral-700">
+                <legend className="px-1 text-sm font-semibold">Strip Action Button</legend>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1 font-medium">
+                    Action display
+                    <select
+                      value={primaryPlacement === "HIDDEN" ? "HIDDEN" : "COPY"}
+                      className={fieldClass}
+                      onChange={(event) =>
+                        setBannerForm({
+                          ...bannerForm,
+                          buttonPlacement: event.target.value as BannerContentLayout["buttonPlacement"],
+                          primaryButtonPlacement: event.target.value as BannerContentLayout["buttonPlacement"],
+                        })
+                      }
+                    >
+                      <option value="HIDDEN">Text + inline arrow only (compact)</option>
+                      <option value="COPY">Show CTA button pill (e.g. Claim Offer)</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 font-medium">
+                    Pill style
+                    <select
+                      value={primaryButtonStyle}
+                      className={fieldClass}
+                      onChange={(event) =>
+                        setBannerForm({
+                          ...bannerForm,
+                          primaryButtonStyle: event.target.value as "SOLID" | "OUTLINE" | "GLASS",
+                        })
+                      }
+                    >
+                      <option value="OUTLINE">Clean outline</option>
+                      <option value="SOLID">Solid high-contrast</option>
+                      <option value="GLASS">Translucent glass</option>
+                    </select>
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 font-medium">
+                    Button label (EN)
+                    <input
+                      value={bannerForm.ctaTextEn}
+                      placeholder="Claim Offer"
+                      onChange={(event) => setBannerForm({ ...bannerForm, ctaTextEn: event.target.value })}
+                      className={fieldClass}
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 font-medium">
+                    Button label (AR)
+                    <input
+                      dir="rtl"
+                      value={bannerForm.ctaTextAr}
+                      placeholder="استفد من العرض"
+                      onChange={(event) => setBannerForm({ ...bannerForm, ctaTextAr: event.target.value })}
+                      className={fieldClass}
+                    />
                   </label>
                 </div>
               </fieldset>
@@ -1394,6 +1574,97 @@ export function BannerModal({
                   <p className="text-[11px] opacity-80">
                     Toggle visibility on the left to display this banner on {previewDevice}.
                   </p>
+                </div>
+              ) : isPromoStrip ? (
+                <div
+                  dir={isAr ? "rtl" : "ltr"}
+                  className={previewDevice === "mobile" ? "w-[320px]" : "w-full"}
+                >
+                  <div
+                    className={`${SURFACE_PREVIEW_MAP[surfaceTone]} ${
+                      bannerForm.bannerWidth === "FULL_WIDTH"
+                        ? "w-full rounded-none"
+                        : bannerForm.bannerWidth === "NARROW_960"
+                          ? `max-w-[74%] mx-auto ${RADIUS_PREVIEW_MAP[borderRadius]}`
+                          : bannerForm.bannerWidth === "STANDARD_1200"
+                            ? `max-w-[86%] mx-auto ${RADIUS_PREVIEW_MAP[borderRadius]}`
+                            : `w-full ${RADIUS_PREVIEW_MAP[borderRadius]}`
+                    } ${
+                      bannerPadding === "NONE"
+                        ? "py-2 px-3"
+                        : bannerPadding === "SPACIOUS"
+                          ? "py-4 px-5"
+                          : bannerPadding === "BALANCED"
+                            ? "py-3 px-4"
+                            : "py-2.5 px-4"
+                    } ${
+                      showBorder
+                        ? bannerForm.bannerWidth === "FULL_WIDTH"
+                          ? "border-b border-neutral-300 dark:border-neutral-700"
+                          : "border border-neutral-300 dark:border-neutral-700"
+                        : ""
+                    } shadow-sm`}
+                  >
+                    <div
+                      className={`flex flex-wrap items-center gap-x-2.5 gap-y-1.5 ${
+                        contentAlignment === "START"
+                          ? "justify-between text-start"
+                          : contentAlignment === "END"
+                            ? "justify-end text-end"
+                            : "justify-center text-center"
+                      }`}
+                    >
+                      <div
+                        className={`flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 ${
+                          contentAlignment === "CENTER" ? "justify-center" : ""
+                        }`}
+                      >
+                        {eyebrow && (
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] ${
+                              surfaceTone === "DARK"
+                                ? "bg-white/15 text-neutral-200"
+                                : "bg-[#46513B]/15 text-[#46513B] dark:text-[#9CAF88]"
+                            }`}
+                          >
+                            {eyebrow}
+                          </span>
+                        )}
+                        {showHeadline && (
+                          <span
+                            className={`font-medium leading-snug ${
+                              headlineSize === "SM"
+                                ? "text-[11px]"
+                                : headlineSize === "LG"
+                                  ? "text-sm"
+                                  : headlineSize === "XL"
+                                    ? "text-[15px] font-semibold"
+                                    : "text-xs"
+                            }`}
+                          >
+                            {rawTitle.replaceAll("|", " ")}
+                            {primaryPlacement === "HIDDEN" && (
+                              <ArrowUpRight size={12} className="ms-1 inline-block align-[-1px] opacity-70 rtl:-scale-x-100" />
+                            )}
+                          </span>
+                        )}
+                        {subtitle && (
+                          <span className="text-[11px] opacity-75">{subtitle}</span>
+                        )}
+                      </div>
+                      {primaryPlacement !== "HIDDEN" && Boolean((isAr ? bannerForm.ctaTextAr : bannerForm.ctaTextEn).trim()) && (
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium ${getButtonClass(
+                            primaryButtonStyle,
+                            surfaceTone === "DARK",
+                          )}`}
+                        >
+                          <span>{isAr ? bannerForm.ctaTextAr : bannerForm.ctaTextEn}</span>
+                          <ArrowUpRight size={11} className="rtl:-scale-x-100" />
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div

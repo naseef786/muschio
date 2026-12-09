@@ -3,6 +3,7 @@ import {
   DEFAULT_PAYMENT_SETTINGS,
   ManageablePaymentMethod,
   PaymentSettingsConfig,
+  StripeEnvironmentMode,
 } from "@muschio/types";
 import {
   AlertTriangle,
@@ -289,49 +290,122 @@ export const AdminPaymentSettings: React.FC<AdminPaymentSettingsProps> = ({
         )}
 
         {/* Hierarchy + Master Stripe Toggle */}
-        <div className="p-4 rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold text-neutral-900 dark:text-white">
-                Stripe Online Payments (Master Control)
-              </span>
-              <span
-                className={`px-2 py-0.5 text-[10px] font-mono rounded ${
-                  health?.stripeMode === "LIVE"
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    : health?.stripeMode === "TEST"
-                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                      : "bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300"
-                }`}
-              >
-                MODE: {health?.stripeMode || "UNCONFIGURED"}
-              </span>
-              <span
-                className={`px-2 py-0.5 text-[10px] font-mono rounded ${
-                  health?.deploymentPaymentsEnabled
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                }`}
-              >
-                ENV SAFEGUARD: {health?.deploymentPaymentsEnabled ? "PAYMENTS_ENABLED=true" : "PAYMENTS_ENABLED=false"}
-              </span>
+        <div className="p-4 rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/40 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-neutral-900 dark:text-white">
+                  Stripe Online Payments (Master Control)
+                </span>
+                <span
+                  className={`px-2 py-0.5 text-[10px] font-mono rounded ${
+                    health?.stripeMode === "LIVE"
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : health?.stripeMode === "TEST"
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        : "bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300"
+                  }`}
+                >
+                  ACTIVE: {health?.stripeMode || "UNCONFIGURED"}
+                </span>
+                <span
+                  className={`px-2 py-0.5 text-[10px] font-mono rounded ${
+                    health?.deploymentPaymentsEnabled
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  ENV SAFEGUARD: {health?.deploymentPaymentsEnabled ? "PAYMENTS_ENABLED=true" : "PAYMENTS_ENABLED=false"}
+                </span>
+              </div>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Disabling pauses new Card, Apple Pay, and Google Pay checkouts immediately while keeping existing webhooks, pending settlement, and refunds active.
+              </p>
             </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Disabling pauses new Card, Apple Pay, and Google Pay checkouts immediately while keeping existing webhooks, pending settlement, and refunds active.
-            </p>
+            <label className="flex items-center gap-2 cursor-pointer shrink-0 select-none">
+              <input
+                type="checkbox"
+                data-testid="toggle-stripe-master"
+                checked={settings.stripeEnabled}
+                onChange={(e) => setSettings((s) => ({ ...s, stripeEnabled: e.target.checked }))}
+                className="w-4 h-4 accent-black dark:accent-white"
+              />
+              <span className="text-xs font-semibold text-neutral-900 dark:text-white">
+                {settings.stripeEnabled ? "Enabled" : "Disabled"}
+              </span>
+            </label>
           </div>
-          <label className="flex items-center gap-2 cursor-pointer shrink-0 select-none">
-            <input
-              type="checkbox"
-              data-testid="toggle-stripe-master"
-              checked={settings.stripeEnabled}
-              onChange={(e) => setSettings((s) => ({ ...s, stripeEnabled: e.target.checked }))}
-              className="w-4 h-4 accent-black dark:accent-white"
-            />
-            <span className="text-xs font-semibold text-neutral-900 dark:text-white">
-              {settings.stripeEnabled ? "Enabled" : "Disabled"}
-            </span>
-          </label>
+
+          <div className="pt-3 border-t border-neutral-200/80 dark:border-neutral-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                  Stripe Key Environment Mode
+                </span>
+                <span
+                  className={`px-2 py-0.5 text-[10px] font-mono rounded ${
+                    health?.testCredentialsConfigured
+                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      : "bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400"
+                  }`}
+                >
+                  TEST KEYS: {health?.testCredentialsConfigured ? "READY" : "MISSING"}
+                </span>
+                <span
+                  className={`px-2 py-0.5 text-[10px] font-mono rounded ${
+                    health?.liveCredentialsConfigured
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400"
+                  }`}
+                >
+                  LIVE KEYS: {health?.liveCredentialsConfigured ? "READY" : "MISSING"}
+                </span>
+              </div>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                Choose whether Stripe uses Test (`STRIPE_TEST_*`), Live (`STRIPE_LIVE_*`), or Auto by deployment. Live keys remain blocked outside production.
+              </p>
+            </div>
+            <div
+              data-testid="select-stripe-mode"
+              role="group"
+              aria-label="Stripe Key Environment Mode"
+              className="inline-flex rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 p-0.5 shrink-0"
+            >
+              {(
+                [
+                  { value: "AUTO", label: "Auto (Env)" },
+                  { value: "TEST", label: "Test Keys" },
+                  { value: "LIVE", label: "Live Keys" },
+                ] as { value: StripeEnvironmentMode; label: string }[]
+              ).map((option) => {
+                const active = (settings.stripeEnvironmentMode ?? "AUTO") === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-testid={`stripe-mode-${option.value.toLowerCase()}`}
+                    onClick={() =>
+                      setSettings((s) => ({
+                        ...s,
+                        stripeEnvironmentMode: option.value,
+                      }))
+                    }
+                    className={`px-3 py-1.5 text-[11px] font-semibold rounded transition-colors ${
+                      active
+                        ? option.value === "LIVE"
+                          ? "bg-emerald-600 text-white"
+                          : option.value === "TEST"
+                            ? "bg-amber-600 text-white"
+                            : "bg-black dark:bg-white text-white dark:text-black"
+                        : "text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Individual Method Toggles + Labels + Sort Order */}
@@ -648,16 +722,34 @@ export const AdminPaymentSettings: React.FC<AdminPaymentSettingsProps> = ({
                 Payment Configuration Health (Secrets Redacted)
               </span>
               <span className="font-mono text-[11px] text-neutral-500">
-                Mode: <strong>{health.stripeMode}</strong> · Online Operational:{" "}
+                Active: <strong>{health.stripeMode}</strong> (Setting:{" "}
+                <strong>{health.stripeRequestedMode || settings.stripeEnvironmentMode || "AUTO"}</strong>) ·
+                Online Operational:{" "}
                 <strong>{health.onlinePaymentsOperational ? "YES" : "NO"}</strong>
               </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
               <div className="p-2.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black/40">
-                <span className="text-neutral-500 block">Stripe Secret / Webhook</span>
+                <span className="text-neutral-500 block">Test Keys (STRIPE_TEST_*)</span>
                 <span className="font-mono font-semibold">
-                  {health.secretKeyPresent && health.webhookSecretPresent ? "Configured" : "Missing"}
+                  {health.testCredentialsConfigured
+                    ? "Ready"
+                    : health.testSecretKeyPresent || health.testWebhookSecretPresent
+                      ? "Partial / Invalid"
+                      : "Missing"}
+                </span>
+              </div>
+              <div className="p-2.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black/40">
+                <span className="text-neutral-500 block">Live Keys (STRIPE_LIVE_*)</span>
+                <span className="font-mono font-semibold">
+                  {health.liveCredentialsConfigured
+                    ? health.liveBlockedOutsideProduction
+                      ? "Set (Blocked Non-Prod)"
+                      : "Ready"
+                    : health.liveSecretKeyPresent || health.liveWebhookSecretPresent
+                      ? "Partial / Invalid"
+                      : "Missing"}
                 </span>
               </div>
               <div className="p-2.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black/40">
@@ -667,15 +759,13 @@ export const AdminPaymentSettings: React.FC<AdminPaymentSettingsProps> = ({
                 </span>
               </div>
               <div className="p-2.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black/40">
-                <span className="text-neutral-500 block">Latest Captured Payment</span>
+                <span className="text-neutral-500 block">Latest Captured / Refund</span>
                 <span className="font-mono font-semibold truncate block">
-                  {health.latestCapturedPayment ? `${health.latestCapturedPayment.amount} ${health.latestCapturedPayment.currency}` : "None yet"}
-                </span>
-              </div>
-              <div className="p-2.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black/40">
-                <span className="text-neutral-500 block">Refund Processing</span>
-                <span className="font-mono font-semibold">
-                  {health.refundProcessingOperational ? "Ready (Stripe Keys Set)" : "Manual COD Only"}
+                  {health.latestCapturedPayment
+                    ? `${health.latestCapturedPayment.amount} ${health.latestCapturedPayment.currency}`
+                    : health.refundProcessingOperational
+                      ? "Ready (Stripe Keys Set)"
+                      : "Manual COD Only"}
                 </span>
               </div>
             </div>

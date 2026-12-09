@@ -9,6 +9,7 @@ import {
   CustomerAdminService,
   AIScentDiscoveryService,
   BannerService,
+  NewsletterService,
   JournalService,
   CartService,
   CheckoutService,
@@ -1398,6 +1399,16 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     if (path === "admin/sections") {
       const sections = await BannerService.getAllSections();
       return success(sections);
+    }
+
+    // 20b. Admin Newsletter Subscribers List & Metrics
+    if (path === "admin/newsletter/subscribers") {
+      const statusParam = (url.searchParams.get("status") || "ALL").toUpperCase();
+      const status =
+        statusParam === "ACTIVE" || statusParam === "UNSUBSCRIBED" ? statusParam : "ALL";
+      const search = url.searchParams.get("search") || undefined;
+      const summary = await NewsletterService.listSubscribers({ status, search });
+      return success(summary);
     }
 
     // 21. Store Settings & Published Design Config (Public only sees published!)
@@ -3241,6 +3252,24 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       return success({ success: true, enquiryId, eventId: event.id }, 201);
     }
 
+    // 15b. Public Newsletter Subscribe & Unsubscribe
+    if (path === "newsletter/subscribe") {
+      const result = await NewsletterService.subscribe(body);
+      if (result.status === "subscribed" && result.subscriber && !result.botDiscarded) {
+        after(async () => {
+          await NewsletterService.sendWelcomeEmail(result.subscriber).catch((err) =>
+            console.warn("[Newsletter] Welcome email dispatch failed:", err),
+          );
+        });
+      }
+      return success(result, result.status === "subscribed" ? 201 : 200);
+    }
+
+    if (path === "newsletter/unsubscribe") {
+      const result = await NewsletterService.unsubscribe(String(body?.email || ""));
+      return success(result, 200);
+    }
+
     // 16. Admin Order Status Workflow & Cancellation
     if (path === "admin/orders/status") {
       const admin = await verifyAdminAuth(req);
@@ -5031,6 +5060,12 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ route:
         },
       });
       return success({ success: true, deleted: enquiryId });
+    }
+
+    // 10b. Admin Delete Newsletter Subscriber
+    if (route[0] === "admin" && route[1] === "newsletter" && route[2] === "subscribers" && route[3]) {
+      const deleted = await NewsletterService.deleteSubscriber(decodeURIComponent(route[3]));
+      return success(deleted);
     }
 
     // 11. Admin Delete Review

@@ -11,6 +11,8 @@ export { CustomerService } from "./services/customer.service";
 export { CustomerAdminService } from "./services/customer-admin.service";
 export { AIScentDiscoveryService } from "./services/ai-discovery.service";
 export { BannerService } from "./services/banner.service";
+export { NewsletterService } from "./services/newsletter.service";
+export type { NewsletterSubscriberRecord, NewsletterSubscribersSummary } from "./services/newsletter.service";
 export { JournalService } from "./services/journal.service";
 export { storefrontProduct } from "./services/storefront-catalog";
 export { CartService } from "./services/cart.service";

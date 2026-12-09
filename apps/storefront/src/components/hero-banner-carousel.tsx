@@ -39,26 +39,27 @@ function BannerSlideTrack({
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
 
   const [activeIndex, setActiveIndex] = useState(0);
-  const [dragOffset, setDragOffset] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
+  const [isMouseDragging, setIsMouseDragging] = useState(false);
+  const [isProgrammaticScroll, setIsProgrammaticScroll] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
-  const [stepPx, setStepPx] = useState(0);
-  const [maxOffsetPx, setMaxOffsetPx] = useState(0);
 
   const viewportRef = useRef<HTMLDivElement>(null);
-  const trackRowRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{
-    pointerId: number;
+  const activeIndexRef = useRef(0);
+  const isTouchingRef = useRef(false);
+  const isHoveredRef = useRef(false);
+  const lastManualInteractionRef = useRef(0);
+  const programmaticTimerRef = useRef<number | null>(null);
+  const dragStateRef = useRef<{
     startX: number;
-    startY: number;
-    startTime: number;
-    axis: "pending" | "x" | "y";
+    startScrollLeft: number;
     didDrag: boolean;
   } | null>(null);
-  const suppressClickUntil = useRef(0);
+  const suppressClickUntilRef = useRef(0);
 
   const total = slides.length;
   const safeIndex = total > 0 ? activeIndex % total : 0;
+  activeIndexRef.current = safeIndex;
+
   const isFullWidthBanner = slides.some((b) => b.bannerWidth === "FULL_WIDTH");
   const usePeekCards = total > 1 && carouselMode === "PEEK_CARDS" && !isFullWidthBanner;
 
@@ -66,213 +67,234 @@ function BannerSlideTrack({
     const pref = window.matchMedia("(prefers-reduced-motion: reduce)");
     const sync = () => setReduceMotion(pref.matches);
     sync();
-    pref.addEventListener("change", sync);
-    return () => pref.removeEventListener("change", sync);
+    pref.addEventListener?.("change", sync);
+    return () => pref.removeEventListener?.("change", sync);
   }, []);
 
   useEffect(() => {
-    if (!usePeekCards) return;
-    const viewport = viewportRef.current;
-    const row = trackRowRef.current;
-    if (!viewport || !row) return;
-
-    const measure = () => {
-      const first = row.children.item(0) as HTMLElement | null;
-      const second = row.children.item(1) as HTMLElement | null;
-      if (first && second) {
-        const delta = Math.abs(second.getBoundingClientRect().left - first.getBoundingClientRect().left);
-        setStepPx(delta);
-      } else if (first) {
-        setStepPx(first.getBoundingClientRect().width);
+    return () => {
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current);
       }
-      setMaxOffsetPx(Math.max(0, row.scrollWidth - viewport.clientWidth));
     };
+  }, []);
 
-    const observer = new ResizeObserver(measure);
-    observer.observe(viewport);
-    observer.observe(row);
-    measure();
-    return () => observer.disconnect();
-  }, [usePeekCards, total, variant]);
+  const getSlideMetrics = useCallback(() => {
+    const rail = viewportRef.current;
+    if (!rail || rail.clientWidth <= 0) {
+      return { offsets: [] as number[], maxScroll: 0 };
+    }
 
-  const goNext = useCallback(() => {
-    if (total <= 1) return;
-    setActiveIndex((prev) => (prev + 1) % total);
-  }, [total]);
+    const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
+    const children = Array.from(rail.children).slice(0, total) as HTMLElement[];
+    if (children.length === 0) {
+      return { offsets: [] as number[], maxScroll };
+    }
 
-  const goPrev = useCallback(() => {
-    if (total <= 1) return;
-    setActiveIndex((prev) => (prev - 1 + total) % total);
-  }, [total]);
+    const railRect = rail.getBoundingClientRect();
+    const currentAbs = Math.abs(rail.scrollLeft);
+    const rawOffsets = children.map((el) => {
+      const rect = el.getBoundingClientRect();
+      return isAr
+        ? railRect.right - rect.right + currentAbs
+        : rect.left - railRect.left + currentAbs;
+    });
+
+    const leadingPadding = Math.max(0, rawOffsets[0] || 0);
+    const offsets = rawOffsets.map((raw) =>
+      Math.min(maxScroll, Math.max(0, Math.round(raw - leadingPadding))),
+    );
+
+    return { offsets, maxScroll };
+  }, [isAr, total]);
+
+  const scrollToSlide = useCallback(
+    (index: number, instant = false) => {
+      const rail = viewportRef.current;
+      if (!rail || rail.clientWidth <= 0 || total <= 1) return;
+
+      const targetIndex = ((index % total) + total) % total;
+      const { offsets, maxScroll } = getSlideMetrics();
+      if (offsets.length === 0 || maxScroll <= 0) return;
+
+      const targetOffset =
+        targetIndex === total - 1
+          ? maxScroll
+          : Math.min(maxScroll, offsets[targetIndex] ?? 0);
+
+      activeIndexRef.current = targetIndex;
+      setActiveIndex(targetIndex);
+
+      if (!instant && !reduceMotion) {
+        setIsProgrammaticScroll(true);
+        if (programmaticTimerRef.current !== null) {
+          window.clearTimeout(programmaticTimerRef.current);
+        }
+        programmaticTimerRef.current = window.setTimeout(() => {
+          setIsProgrammaticScroll(false);
+          programmaticTimerRef.current = null;
+        }, 600);
+      }
+
+      rail.scrollTo({
+        left: isAr ? -targetOffset : targetOffset,
+        behavior: instant || reduceMotion ? "auto" : "smooth",
+      });
+    },
+    [getSlideMetrics, isAr, reduceMotion, total],
+  );
+
+  const handleScroll = useCallback(() => {
+    const rail = viewportRef.current;
+    if (!rail || rail.clientWidth <= 0 || total <= 1 || isProgrammaticScroll) return;
+
+    const { offsets, maxScroll } = getSlideMetrics();
+    if (offsets.length === 0 || maxScroll <= 0) return;
+
+    const currentAbs = Math.abs(rail.scrollLeft);
+    let nearestIndex = 0;
+    let smallestDist = Infinity;
+
+    offsets.forEach((offset, idx) => {
+      const dist = Math.abs(offset - currentAbs);
+      if (dist < smallestDist) {
+        smallestDist = dist;
+        nearestIndex = idx;
+      }
+    });
+
+    if (nearestIndex !== activeIndexRef.current) {
+      activeIndexRef.current = nearestIndex;
+      setActiveIndex(nearestIndex);
+    }
+  }, [getSlideMetrics, isProgrammaticScroll, total]);
 
   useEffect(() => {
-    if (!autoplay || total <= 1 || isDragging || reduceMotion) return;
-    const timer = setInterval(() => {
-      if (document.hidden || viewportRef.current?.matches(":focus-within")) return;
-      goNext();
-    }, intervalMs);
-    return () => clearInterval(timer);
-  }, [autoplay, intervalMs, total, isDragging, reduceMotion, goNext]);
+    if (!autoplay || total <= 1 || reduceMotion) return;
+
+    const safeInterval = Math.max(2500, intervalMs);
+    const timer = window.setInterval(() => {
+      const rail = viewportRef.current;
+      if (!rail || rail.clientWidth <= 0) return;
+      if (document.hidden || isTouchingRef.current || isMouseDragging || isHoveredRef.current) return;
+      if (Date.now() - lastManualInteractionRef.current < safeInterval) return;
+
+      const { offsets, maxScroll } = getSlideMetrics();
+      if (maxScroll <= 4 || offsets.length <= 1) return;
+
+      const currentAbs = Math.abs(rail.scrollLeft);
+      let nextIndex = (activeIndexRef.current + 1) % total;
+      const candidateOffset = offsets[nextIndex] ?? 0;
+
+      // In multi-card desktop view, if the next clamped offset is already reached, wrap back smoothly to slide 0.
+      if (nextIndex !== 0 && candidateOffset <= currentAbs + 8) {
+        nextIndex = 0;
+      }
+
+      scrollToSlide(nextIndex);
+    }, safeInterval);
+
+    return () => window.clearInterval(timer);
+  }, [autoplay, intervalMs, total, reduceMotion, isMouseDragging, getSlideMetrics, scrollToSlide]);
 
   if (total === 0) return null;
 
   const activeSlide = slides[safeIndex]!;
 
-  const finishGesture = (clientX?: number) => {
-    const current = gesture.current;
-    gesture.current = null;
-    if (!current) return;
-
-    if (current.axis === "x" && typeof clientX === "number") {
-      const dx = clientX - current.startX;
-      const elapsed = Math.max(1, Date.now() - current.startTime);
-      const velocity = Math.abs(dx) / elapsed;
-      const containerWidth = viewportRef.current?.clientWidth || 320;
-      const threshold = Math.min(72, containerWidth * 0.16);
-
-      if (Math.abs(dx) > threshold || (Math.abs(dx) > 22 && velocity > 0.3)) {
-        if ((dx < 0) !== isAr) goNext();
-        else goPrev();
-      }
-      if (current.didDrag) {
-        suppressClickUntil.current = Date.now() + 250;
-      }
-    }
-
-    setIsDragging(false);
-    setDragOffset(0);
-  };
-
-  const dotsSlot = total > 1 ? (
-    <div
-      className={`mt-2.5 flex items-center justify-center gap-1.5 ${
-        activeSlide.showBorder ? "pt-2 border-t border-luxury-border" : ""
-      }`}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      {slides.map((banner, index) => (
-        <button
-          key={banner.id || index}
-          type="button"
-          onClick={() => setActiveIndex(index)}
-          aria-label={`${c("Slide", "شريحة")} ${index + 1}`}
-          aria-current={index === safeIndex ? "true" : undefined}
-          className="grid min-h-8 min-w-5 place-items-center px-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          <span
-            aria-hidden="true"
-            className={`h-1.5 rounded-full transition-all duration-300 motion-reduce:transition-none ${
-              index === safeIndex
-                ? "w-6 bg-luxury-text"
-                : "w-1.5 bg-luxury-muted/40 hover:bg-luxury-muted/70"
-            }`}
-          />
-        </button>
-      ))}
-    </div>
-  ) : undefined;
-
-  const directionSign = isAr ? 1 : -1;
-  const clampedOffsetPx = usePeekCards
-    ? Math.min(maxOffsetPx, safeIndex * stepPx)
-    : 0;
-  const trackTransform = usePeekCards
-    ? `translate3d(${directionSign * clampedOffsetPx + dragOffset}px, 0, 0)`
-    : `translate3d(calc(${directionSign * safeIndex * 100}% + ${dragOffset}px), 0, 0)`;
-
   const slideWidthClass = usePeekCards
-    ? "w-[88%] sm:w-[70%] lg:w-[calc(50%-8px)] shrink-0"
-    : "w-full shrink-0";
+    ? "w-[88%] sm:w-[70%] lg:w-[calc(50%-8px)] shrink-0 snap-start"
+    : "w-full shrink-0 snap-start";
 
   return (
     <div
-      ref={viewportRef}
-      className={`${className} relative overflow-hidden touch-pan-y select-none ${
-        total > 1 ? (isDragging ? "cursor-grabbing" : "cursor-grab") : ""
-      }`}
-      onPointerDown={(event) => {
-        if (total <= 1 || event.button > 0) return;
-        gesture.current = {
-          pointerId: event.pointerId,
-          startX: event.clientX,
-          startY: event.clientY,
-          startTime: Date.now(),
-          axis: "pending",
-          didDrag: false,
-        };
-      }}
-      onPointerMove={(event) => {
-        const current = gesture.current;
-        if (!current || event.pointerId !== current.pointerId) return;
-        const dx = event.clientX - current.startX;
-        const dy = event.clientY - current.startY;
-
-        if (current.axis === "pending") {
-          if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-          if (Math.abs(dy) > Math.abs(dx)) {
-            current.axis = "y";
-            gesture.current = null;
-            return;
-          }
-          current.axis = "x";
-          setIsDragging(true);
-          try {
-            event.currentTarget.setPointerCapture(event.pointerId);
-          } catch { }
-        }
-
-        if (current.axis === "x") {
-          if (Math.abs(dx) > 6) current.didDrag = true;
-          const atStartEdge = safeIndex === 0 && ((isAr && dx < 0) || (!isAr && dx > 0));
-          const atEndEdge = safeIndex === total - 1 && ((isAr && dx > 0) || (!isAr && dx < 0));
-          setDragOffset(atStartEdge || atEndEdge ? dx * 0.35 : dx);
+      className={className}
+      onMouseEnter={() => {
+        if (window.matchMedia?.("(hover: hover)")?.matches) {
+          isHoveredRef.current = true;
         }
       }}
-      onPointerUp={(event) => {
-        if (gesture.current?.pointerId === event.pointerId) {
-          finishGesture(event.clientX);
-        }
-      }}
-      onPointerCancel={(event) => {
-        if (gesture.current?.pointerId === event.pointerId) {
-          finishGesture();
-        }
-      }}
-      onClickCapture={(event) => {
-        if (Date.now() < suppressClickUntil.current) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
-      onDragStart={(event) => {
-        if (total > 1) event.preventDefault();
+      onMouseLeave={() => {
+        isHoveredRef.current = false;
       }}
       aria-roledescription="carousel"
       aria-label={c("Featured Campaigns", "الحملات المميزة")}
     >
       <div
-        ref={trackRowRef}
-        className={`flex w-full items-stretch ${
-          usePeekCards ? "gap-3 sm:gap-4 ps-4 sm:ps-6 lg:ps-10" : ""
+        ref={viewportRef}
+        onScroll={handleScroll}
+        onTouchStart={() => {
+          isTouchingRef.current = true;
+          isHoveredRef.current = false;
+          setIsProgrammaticScroll(false);
+          lastManualInteractionRef.current = Date.now();
+        }}
+        onTouchEnd={() => {
+          isTouchingRef.current = false;
+          lastManualInteractionRef.current = Date.now();
+        }}
+        onTouchCancel={() => {
+          isTouchingRef.current = false;
+        }}
+        onMouseDown={(event) => {
+          if (total <= 1 || event.button !== 0 || !viewportRef.current) return;
+          setIsProgrammaticScroll(false);
+          dragStateRef.current = {
+            startX: event.pageX,
+            startScrollLeft: viewportRef.current.scrollLeft,
+            didDrag: false,
+          };
+          setIsMouseDragging(true);
+        }}
+        onMouseMove={(event) => {
+          const drag = dragStateRef.current;
+          const rail = viewportRef.current;
+          if (!drag || !rail) return;
+          const walk = event.pageX - drag.startX;
+          if (Math.abs(walk) > 6) {
+            drag.didDrag = true;
+            event.preventDefault();
+            rail.scrollLeft = drag.startScrollLeft - walk;
+          }
+        }}
+        onMouseUp={() => {
+          if (dragStateRef.current?.didDrag) {
+            suppressClickUntilRef.current = Date.now() + 220;
+            lastManualInteractionRef.current = Date.now();
+          }
+          dragStateRef.current = null;
+          setIsMouseDragging(false);
+        }}
+        onMouseLeave={() => {
+          dragStateRef.current = null;
+          setIsMouseDragging(false);
+        }}
+        onClickCapture={(event) => {
+          if (Date.now() < suppressClickUntilRef.current) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onDragStart={(event) => {
+          if (total > 1) event.preventDefault();
+        }}
+        style={{ WebkitOverflowScrolling: "touch" }}
+        className={`no-scrollbar flex w-full items-stretch overflow-x-auto ${
+          isProgrammaticScroll ? "snap-none" : "snap-x snap-mandatory"
         } ${
-          isDragging || reduceMotion
-            ? ""
-            : "transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          isMouseDragging ? "cursor-grabbing select-none" : total > 1 ? "cursor-grab" : ""
+        } ${
+          usePeekCards
+            ? "gap-3 sm:gap-4 ps-4 sm:ps-6 lg:ps-10 scroll-ps-4 sm:scroll-ps-6 lg:scroll-ps-10"
+            : ""
         }`}
-        style={{ transform: trackTransform }}
       >
         {slides.map((slide, idx) => (
-          <div
-            key={slide.id || idx}
-            className={slideWidthClass}
-            aria-hidden={!usePeekCards && idx !== safeIndex}
-          >
+          <div key={slide.id || idx} className={slideWidthClass}>
             <CampaignBannerView
               banner={slide}
               variant={variant}
               locale={locale}
               usePrimaryHeading={usePrimaryHeading && idx === 0}
-              linkTabIndex={!usePeekCards && idx !== safeIndex ? -1 : undefined}
               defaultCtaEn={defaultCtaEn}
               defaultCtaAr={defaultCtaAr}
               defaultCtaUrl={defaultCtaUrl}
@@ -283,7 +305,37 @@ function BannerSlideTrack({
         ))}
         {usePeekCards && <div aria-hidden="true" className="w-1 sm:w-2 lg:w-6 shrink-0" />}
       </div>
-      {dotsSlot}
+
+      {total > 1 && (
+        <div
+          className={`mt-2.5 flex items-center justify-center gap-1.5 ${
+            activeSlide.showBorder ? "pt-2 border-t border-luxury-border" : ""
+          }`}
+        >
+          {slides.map((banner, index) => (
+            <button
+              key={banner.id || index}
+              type="button"
+              onClick={() => {
+                lastManualInteractionRef.current = Date.now();
+                scrollToSlide(index);
+              }}
+              aria-label={`${c("Slide", "شريحة")} ${index + 1}`}
+              aria-current={index === safeIndex ? "true" : undefined}
+              className="grid min-h-8 min-w-5 place-items-center px-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 rounded-full transition-all duration-300 motion-reduce:transition-none ${
+                  index === safeIndex
+                    ? "w-6 bg-luxury-text"
+                    : "w-1.5 bg-luxury-muted/40 hover:bg-luxury-muted/70"
+                }`}
+              />
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -327,7 +379,10 @@ export function HeroBannerCarousel({
   const isFullWidth = widthModes.includes("FULL_WIDTH");
   const isStandard1200 = widthModes.includes("STANDARD_1200");
   const isNarrow960 = widthModes.includes("NARROW_960");
-  const isPeekMulti = carouselMode === "PEEK_CARDS" && !isFullWidth && (mobileSlides.length > 1 || desktopSlides.length > 1);
+  const isPeekMulti =
+    carouselMode === "PEEK_CARDS" &&
+    !isFullWidth &&
+    (mobileSlides.length > 1 || desktopSlides.length > 1);
 
   const wrapperClass =
     sectionClassName ??

@@ -79,8 +79,12 @@ export const DEFAULT_PAYMENT_METHOD_PRESENTATION: Record<
   },
 };
 
+export const StripeEnvironmentModeSchema = z.enum(["AUTO", "TEST", "LIVE"]);
+export type StripeEnvironmentMode = z.infer<typeof StripeEnvironmentModeSchema>;
+
 export const PaymentSettingsConfigSchema = z.object({
   stripeEnabled: z.boolean().default(true),
+  stripeEnvironmentMode: StripeEnvironmentModeSchema.default("AUTO"),
   cardEnabled: z.boolean().default(true),
   applePayEnabled: z.boolean().default(true),
   googlePayEnabled: z.boolean().default(true),
@@ -128,6 +132,7 @@ export interface EffectivePaymentAvailability {
   allDisabled: boolean;
   stripeDeploymentEnabled: boolean;
   stripeCredentialsConfigured: boolean;
+  stripeRequestedMode: StripeEnvironmentMode;
   stripeMode: "UNCONFIGURED" | "TEST" | "LIVE";
   stripeOperational: boolean;
   effective: Record<ManageablePaymentMethod, boolean>;
@@ -143,6 +148,7 @@ export function resolvePaymentAvailability(params: {
   settings: PaymentSettingsConfig;
   deploymentPaymentsEnabled: boolean;
   stripeCredentialsConfigured: boolean;
+  stripeRequestedMode?: StripeEnvironmentMode;
   stripeMode: "UNCONFIGURED" | "TEST" | "LIVE";
   context?: PaymentAvailabilityContext;
 }): EffectivePaymentAvailability {
@@ -150,6 +156,7 @@ export function resolvePaymentAvailability(params: {
     settings,
     deploymentPaymentsEnabled,
     stripeCredentialsConfigured,
+    stripeRequestedMode = settings.stripeEnvironmentMode ?? "AUTO",
     stripeMode,
     context,
   } = params;
@@ -270,6 +277,7 @@ export function resolvePaymentAvailability(params: {
     allDisabled: orderedMethods.length === 0,
     stripeDeploymentEnabled: deploymentPaymentsEnabled,
     stripeCredentialsConfigured,
+    stripeRequestedMode,
     stripeMode,
     stripeOperational: stripeReady && (cardAvailable || applePayAvailable || googlePayAvailable),
     effective,

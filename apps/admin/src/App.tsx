@@ -1688,20 +1688,20 @@ export function App() {
       showSubtitle: b.showSubtitle !== false,
       showOverlayBadge: b.showOverlayBadge !== false,
       contentLayout: b.contentLayout ?? "SPLIT",
-      contentAlignment: b.contentAlignment ?? "START",
+      contentAlignment: b.contentAlignment ?? (b.slot === "PROMO_STRIP" ? "CENTER" : "START"),
       splitRatio: b.splitRatio ?? "40_60",
       bannerSize: b.bannerSize ?? (b.slot === "CAMPAIGN_MID" ? "MEDIUM" : "LARGE"),
-      bannerWidth: b.bannerWidth ?? "CONTAINED",
+      bannerWidth: b.bannerWidth ?? (b.slot === "PROMO_STRIP" ? "FULL_WIDTH" : "CONTAINED"),
       imageFit: b.imageFit ?? "COVER",
       desktopAspect: b.desktopAspect ?? "AUTO",
       mobileAspect: b.mobileAspect ?? "AUTO",
       desktopHeightPx: typeof b.desktopHeightPx === "number" ? b.desktopHeightPx : null,
       mobileHeightPx: typeof b.mobileHeightPx === "number" ? b.mobileHeightPx : null,
-      bannerPadding: b.bannerPadding ?? "BALANCED",
+      bannerPadding: b.bannerPadding ?? (b.slot === "PROMO_STRIP" ? "COMPACT" : "BALANCED"),
       showBorder: b.showBorder ?? false,
       borderRadius: b.borderRadius ?? "NONE",
-      surfaceTone: b.surfaceTone ?? "DEFAULT",
-      headlineSize: b.headlineSize ?? "LG",
+      surfaceTone: b.surfaceTone ?? (b.slot === "PROMO_STRIP" ? "MUTED" : "DEFAULT"),
+      headlineSize: b.headlineSize ?? (b.slot === "PROMO_STRIP" ? "MD" : "LG"),
       overlayHorizontal: b.overlayHorizontal ?? "START",
       overlayVertical: b.overlayVertical ?? "BOTTOM",
       overlayTone: b.overlayTone ?? "LIGHT",
@@ -1767,7 +1767,8 @@ export function App() {
       addToast("cancel", "Title Required", msg);
       return;
     }
-    if (!bannerForm.imageUrl?.trim()) {
+    const needsArtwork = bannerForm.slot === "HERO_SLIDER" || bannerForm.slot === "CAMPAIGN_MID";
+    if (needsArtwork && !bannerForm.imageUrl?.trim()) {
       const msg = "Please upload or provide a desktop banner image URL.";
       setBannerSaveError(msg);
       addToast("cancel", "Image Required", msg);
@@ -1776,6 +1777,8 @@ export function App() {
 
     setIsSavingBanner(true);
     const hidePrimary = (bannerForm.primaryButtonPlacement ?? bannerForm.buttonPlacement) === "HIDDEN";
+    const resolvedImageUrl =
+      bannerForm.imageUrl?.trim() || "/product-placeholder.svg";
     const payload = {
       ...bannerForm,
       titleEn: bannerForm.titleEn.trim(),
@@ -1790,7 +1793,7 @@ export function App() {
       secondaryCtaTextEn: bannerForm.secondaryCtaTextEn.trim(),
       secondaryCtaTextAr: bannerForm.secondaryCtaTextAr.trim(),
       secondaryCtaUrl: bannerForm.secondaryCtaUrl.trim(),
-      imageUrl: bannerForm.imageUrl.trim(),
+      imageUrl: resolvedImageUrl,
       mobileImageUrl: bannerForm.mobileImageUrl?.trim() || "",
       overlayLabelEn: bannerForm.overlayLabelEn?.trim() || "",
       overlayLabelAr: bannerForm.overlayLabelAr?.trim() || "",

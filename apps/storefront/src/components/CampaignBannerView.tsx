@@ -377,6 +377,7 @@ export function CampaignBannerView({
         <Link
           href={bannerLinkUrl}
           tabIndex={linkTabIndex}
+          draggable={false}
           aria-label={rawTitle.replace("|", " ") || c("View campaign", "عرض الحملة")}
           className="absolute inset-0 z-10"
         />
@@ -441,6 +442,7 @@ export function CampaignBannerView({
               fill
               priority={variant === "desktop" && usePrimaryHeading}
               unoptimized={unoptimized}
+              draggable={false}
               sizes={variant === "mobile" || stacked || textAbove || textBelow || !hasCopy ? "100vw" : "60vw"}
               className={imageFit === "CONTAIN" ? "object-contain p-3 sm:p-4" : "object-cover"}
             />
@@ -468,6 +470,7 @@ export function CampaignBannerView({
       <Link
         href={bannerLinkUrl}
         tabIndex={linkTabIndex}
+        draggable={false}
         aria-label={rawTitle.replace("|", " ") || c("View campaign", "عرض الحملة")}
         className={containerClass}
       >

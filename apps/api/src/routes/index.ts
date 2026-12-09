@@ -37,6 +37,7 @@ import { ReviewsService } from "../services/reviews.service";
 import { ContentService } from "../services/content.service";
 import { SearchService } from "../services/search.service";
 import { BannerService } from "../services/banner.service";
+import { NewsletterService } from "../services/newsletter.service";
 import { OrderLifecycleService } from "../services/order-lifecycle.service";
 import { SupportService } from "../services/support.service";
 import { SettingsService } from "../services/settings.service";
@@ -74,6 +75,12 @@ const sessionLimiter = rateLimit({
 });
 const loginLimiter = rateLimit({
   windowMs: 15 * 60000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+});
+const newsletterLimiter = rateLimit({
+  windowMs: 60000,
   limit: 10,
   standardHeaders: "draft-7",
   legacyHeaders: false,
@@ -1698,6 +1705,80 @@ router.get("/content/sections", async (req, res, next) => {
     next(err);
   }
 });
+
+// Public: newsletter subscription & unsubscribe
+router.post("/newsletter/subscribe", newsletterLimiter, async (req, res, next) => {
+  try {
+    const result = await NewsletterService.subscribe(req.body);
+    if (result.status === "subscribed" && result.subscriber && !result.botDiscarded) {
+      void NewsletterService.sendWelcomeEmail(result.subscriber).catch((err) =>
+        console.warn("[Newsletter] Welcome email dispatch failed:", err),
+      );
+    }
+    res.status(result.status === "subscribed" ? 201 : 200).json({
+      success: true,
+      data: result,
+      meta: { requestId: req.id },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/newsletter/unsubscribe", newsletterLimiter, async (req, res, next) => {
+  try {
+    const result = await NewsletterService.unsubscribe(String(req.body?.email || ""));
+    res.json({
+      success: true,
+      data: result,
+      meta: { requestId: req.id },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin: list & delete newsletter subscribers
+router.get(
+  "/admin/newsletter/subscribers",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN]),
+  async (req, res, next) => {
+    try {
+      const statusParam = typeof req.query.status === "string" ? req.query.status.toUpperCase() : "ALL";
+      const status =
+        statusParam === "ACTIVE" || statusParam === "UNSUBSCRIBED" ? statusParam : "ALL";
+      const search = typeof req.query.search === "string" ? req.query.search : undefined;
+      const summary = await NewsletterService.listSubscribers({ status, search });
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        success: true,
+        data: summary,
+        meta: { requestId: req.id },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.delete(
+  "/admin/newsletter/subscribers/:email",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN]),
+  async (req, res, next) => {
+    try {
+      const result = await NewsletterService.deleteSubscriber(decodeURIComponent(String(req.params.email || "")));
+      res.json({
+        success: true,
+        data: result,
+        meta: { requestId: req.id },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 // Admin: list ALL banners (including inactive/scheduled)
 router.get("/admin/banners", requireAdminAuth, async (req, res, next) => {

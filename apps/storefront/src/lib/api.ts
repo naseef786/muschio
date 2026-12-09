@@ -9,6 +9,7 @@ import {
   SavedAddress,
   CreateSavedAddress,
   StorefrontPolicyConfig,
+  NewsletterPreference,
 } from "@muschio/types";
 import { z } from "zod/v3";
 import { StorefrontProductSchema, StorefrontProduct } from "@muschio/types";
@@ -427,12 +428,28 @@ export const muschioApi = {
     nameEn: string;
     nameAr: string;
     brandName: string;
+    brandType?: string;
     concentration: string;
     price: number;
+    compareAtPrice?: number | null;
     image: string;
+    secondaryImage?: string;
+    images?: string[];
+    inStock?: boolean;
     scentFamily?: string;
+    scentFamilySlug?: string;
     topAccords: string[];
     prominentNotes: string[];
+    variants?: Array<{
+      id: string;
+      sku: string;
+      volume: string;
+      volumeMl: number;
+      price: number;
+      compareAtPrice: number | null;
+      stock: number;
+      isSampleVial: boolean;
+    }>;
   }>> {
     try {
       const q = (query || "").trim();
@@ -1175,6 +1192,53 @@ export const muschioApi = {
   } | null> {
     const query = customerId ? `?customerId=${encodeURIComponent(customerId)}` : "";
     return apiRequest(`/loyalty/history${query}`);
+  },
+
+  async subscribeNewsletter(payload: {
+    email: string;
+    locale: "en" | "ar";
+    preferences?: NewsletterPreference[];
+    source?: string;
+    website?: string;
+    _timeElapsed?: number;
+  }): Promise<{
+    ok: boolean;
+    status?: "subscribed" | "updated";
+    alreadySubscribed?: boolean;
+    message?: string;
+  }> {
+    const apiBase = resolveApiBase();
+    try {
+      const res = await fetch(`${apiBase}/newsletter/subscribe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        cache: "no-store",
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        return {
+          ok: false,
+          message:
+            json?.error?.message ||
+            (res.status === 429
+              ? "Too many attempts. Please wait a moment and try again."
+              : "Could not complete your subscription. Please check your email address."),
+        };
+      }
+      return {
+        ok: true,
+        status: json.data?.status || "subscribed",
+        alreadySubscribed: Boolean(json.data?.alreadySubscribed),
+      };
+    } catch {
+      return {
+        ok: false,
+        message: "Connection issue. Please try again in a moment.",
+      };
+    }
   },
 };
 

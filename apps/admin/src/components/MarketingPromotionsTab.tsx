@@ -13,6 +13,9 @@ import {
   FileText,
   ChevronRight,
   ShieldAlert,
+  Mail,
+  Download,
+  Search,
   X,
 } from "lucide-react";
 
@@ -21,7 +24,7 @@ interface MarketingPromotionsTabProps {
   onNotification?: (msg: string, type?: "success" | "error") => void;
 }
 
-type SubTab = "overview" | "promotions" | "coupons" | "vouchers" | "gift_cards" | "loyalty" | "ledger";
+type SubTab = "overview" | "promotions" | "coupons" | "vouchers" | "gift_cards" | "loyalty" | "newsletter" | "ledger";
 
 export function MarketingPromotionsTab({ authHeaders, onNotification }: MarketingPromotionsTabProps) {
   const [activeSubTab, setActiveSubTab] = useState<SubTab>("overview");
@@ -35,6 +38,16 @@ export function MarketingPromotionsTab({ authHeaders, onNotification }: Marketin
   const [giftCards, setGiftCards] = useState<any[]>([]);
   const [loyaltyData, setLoyaltyData] = useState<{ config: any; tiers: any[] } | null>(null);
   const [ledgerEntries, setLedgerEntries] = useState<any[]>([]);
+  const [newsletterSubscribers, setNewsletterSubscribers] = useState<any[]>([]);
+  const [newsletterStats, setNewsletterStats] = useState<{
+    total: number;
+    active: number;
+    unsubscribed: number;
+    enCount: number;
+    arCount: number;
+  } | null>(null);
+  const [newsletterSearch, setNewsletterSearch] = useState("");
+  const [newsletterStatusFilter, setNewsletterStatusFilter] = useState<"ALL" | "ACTIVE" | "UNSUBSCRIBED">("ALL");
 
   // Modals state
   const [showPromoModal, setShowPromoModal] = useState(false);
@@ -206,6 +219,38 @@ export function MarketingPromotionsTab({ authHeaders, onNotification }: Marketin
     }
   }, [authHeaders]);
 
+  // Fetch Newsletter Subscribers
+  const fetchNewsletterSubscribers = useCallback(async () => {
+    try {
+      const res = await fetch("/api/v1/admin/newsletter/subscribers", { headers: authHeaders, cache: "no-store" });
+      if (res.ok) {
+        const json = await res.json();
+        setNewsletterSubscribers(json.data?.subscribers || []);
+        setNewsletterStats(json.data?.stats || null);
+      }
+    } catch (err) {
+      console.warn("Failed to fetch newsletter subscribers:", err);
+    }
+  }, [authHeaders]);
+
+  const handleDeleteSubscriber = async (email: string) => {
+    try {
+      const res = await fetch(`/api/v1/admin/newsletter/subscribers/${encodeURIComponent(email)}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      });
+      if (res.ok) {
+        onNotification?.(`Removed ${email} from newsletter list`, "success");
+        await fetchNewsletterSubscribers();
+      } else {
+        const err = await res.json().catch(() => null);
+        onNotification?.(err?.error?.message || "Failed to delete subscriber", "error");
+      }
+    } catch {
+      onNotification?.("Network error while removing subscriber", "error");
+    }
+  };
+
   // Initial load
   useEffect(() => {
     setLoading(true);
@@ -217,6 +262,7 @@ export function MarketingPromotionsTab({ authHeaders, onNotification }: Marketin
       fetchGiftCards(),
       fetchLoyaltyData(),
       fetchLedger(),
+      fetchNewsletterSubscribers(),
     ]).finally(() => setLoading(false));
   }, [
     fetchDashboard,
@@ -226,6 +272,7 @@ export function MarketingPromotionsTab({ authHeaders, onNotification }: Marketin
     fetchGiftCards,
     fetchLoyaltyData,
     fetchLedger,
+    fetchNewsletterSubscribers,
   ]);
 
   // Handlers for Creating Promotion
@@ -525,6 +572,7 @@ export function MarketingPromotionsTab({ authHeaders, onNotification }: Marketin
             { id: "vouchers", label: "VIP Discovery Vouchers", icon: FileText, count: vouchers.length },
             { id: "gift_cards", label: "Digital Gift Cards", icon: Gift, count: giftCards.length },
             { id: "loyalty", label: "Loyalty Program & Tiers", icon: Coins },
+            { id: "newsletter", label: "Newsletter List", icon: Mail, count: newsletterStats?.active ?? newsletterSubscribers.length },
             { id: "ledger", label: "Audit Ledger", icon: History },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -570,6 +618,7 @@ export function MarketingPromotionsTab({ authHeaders, onNotification }: Marketin
                 fetchGiftCards(),
                 fetchLoyaltyData(),
                 fetchLedger(),
+                fetchNewsletterSubscribers(),
               ]).finally(() => setLoading(false));
             }}
             title="Refresh All Marketing Data"
@@ -1361,6 +1410,186 @@ export function MarketingPromotionsTab({ authHeaders, onNotification }: Marketin
           </div>
         </div>
       )}
+
+      {/* SUB-TAB 6b: NEWSLETTER SUBSCRIBERS */}
+      {activeSubTab === "newsletter" && (() => {
+        const filteredSubscribers = newsletterSubscribers.filter((item) => {
+          if (newsletterStatusFilter !== "ALL" && item.status !== newsletterStatusFilter) return false;
+          if (newsletterSearch.trim()) {
+            return String(item.email || "").toLowerCase().includes(newsletterSearch.trim().toLowerCase());
+          }
+          return true;
+        });
+
+        const exportCsv = () => {
+          const rows = [
+            ["Email", "Status", "Locale", "Interests", "Source", "Subscribed At"].join(","),
+            ...filteredSubscribers.map((sub) =>
+              [
+                `"${String(sub.email).replace(/"/g, '""')}"`,
+                sub.status,
+                sub.locale,
+                `"${Array.isArray(sub.preferences) ? sub.preferences.join(";") : ""}"`,
+                `"${String(sub.source || "storefront_footer").replace(/"/g, '""')}"`,
+                sub.subscribedAt || "",
+              ].join(","),
+            ),
+          ].join("\n");
+          const blob = new Blob([rows], { type: "text/csv;charset=utf-8;" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `muschio-newsletter-subscribers-${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+        };
+
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 rounded-2xl">
+                <span className="text-xs text-neutral-500 uppercase tracking-wider">Active Subscribers</span>
+                <div className="text-2xl font-bold font-mono mt-1 text-emerald-600 dark:text-emerald-400">
+                  {newsletterStats?.active ?? newsletterSubscribers.filter((s) => s.status === "ACTIVE").length}
+                </div>
+              </div>
+              <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 rounded-2xl">
+                <span className="text-xs text-neutral-500 uppercase tracking-wider">Unsubscribed</span>
+                <div className="text-2xl font-bold font-mono mt-1 text-neutral-600 dark:text-neutral-400">
+                  {newsletterStats?.unsubscribed ?? newsletterSubscribers.filter((s) => s.status === "UNSUBSCRIBED").length}
+                </div>
+              </div>
+              <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 rounded-2xl">
+                <span className="text-xs text-neutral-500 uppercase tracking-wider">English / Arabic</span>
+                <div className="text-2xl font-bold font-mono mt-1 text-neutral-900 dark:text-white">
+                  {newsletterStats?.enCount ?? 0} / {newsletterStats?.arCount ?? 0}
+                </div>
+              </div>
+              <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 rounded-2xl">
+                <span className="text-xs text-neutral-500 uppercase tracking-wider">Total Captured</span>
+                <div className="text-2xl font-bold font-mono mt-1 text-neutral-900 dark:text-white">
+                  {newsletterStats?.total ?? newsletterSubscribers.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl overflow-hidden shadow-sm">
+              <div className="p-4 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-neutral-900 dark:text-white">Newsletter Subscribers</h3>
+                  <p className="text-xs text-neutral-500">Captured emails and scent preferences from the storefront newsletter module</p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+                    <input
+                      type="text"
+                      value={newsletterSearch}
+                      onChange={(e) => setNewsletterSearch(e.target.value)}
+                      placeholder="Filter by email..."
+                      className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-950"
+                    />
+                  </div>
+                  <select
+                    value={newsletterStatusFilter}
+                    onChange={(e) => setNewsletterStatusFilter(e.target.value as any)}
+                    className="px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-950"
+                  >
+                    <option value="ALL">All Status</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="UNSUBSCRIBED">Unsubscribed</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={exportCsv}
+                    disabled={filteredSubscribers.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    <Download size={13} />
+                    <span>Export CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto custom-scrollbar">
+                <table className="w-full text-left text-xs min-w-[680px]">
+                  <thead className="bg-neutral-50 dark:bg-neutral-800/50 text-neutral-500 uppercase tracking-wider font-semibold border-b border-neutral-200 dark:border-neutral-800">
+                    <tr>
+                      <th className="py-3 px-4">Email</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Locale</th>
+                      <th className="py-3 px-4">Interests</th>
+                      <th className="py-3 px-4">Subscribed</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                    {filteredSubscribers.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-10 text-center text-neutral-400">
+                          No newsletter subscribers found.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredSubscribers.map((sub) => (
+                        <tr key={sub.email} className="hover:bg-neutral-50/50 dark:hover:bg-neutral-800/20">
+                          <td className="py-3 px-4 font-mono font-medium text-neutral-900 dark:text-neutral-100">
+                            {sub.email}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                sub.status === "ACTIVE"
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                  : "bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400"
+                              }`}
+                            >
+                              {sub.status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 uppercase font-mono text-neutral-600 dark:text-neutral-400">
+                            {sub.locale || "en"}
+                          </td>
+                          <td className="py-3 px-4">
+                            {Array.isArray(sub.preferences) && sub.preferences.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {sub.preferences.map((pref: string) => (
+                                  <span
+                                    key={pref}
+                                    className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[11px] text-neutral-700 dark:text-neutral-300"
+                                  >
+                                    {pref.replace(/_/g, " ")}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-neutral-400">All updates</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-neutral-500">
+                            {sub.subscribedAt ? new Date(sub.subscribedAt).toLocaleDateString() : "—"}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSubscriber(sub.email)}
+                              className="p-1.5 text-neutral-400 hover:text-rose-600 transition-colors"
+                              title="Remove subscriber"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL: CREATE PROMOTION */}
       {showPromoModal && (

@@ -119,6 +119,9 @@ export default async function middleware(req: NextRequest) {
     } else if (pathname.includes("/enquiries") || pathname.includes("/contact")) {
       maxRequests = 6; // 6 submissions per minute per IP to prevent spam flood
       endpointKey = "enquiries";
+    } else if (pathname.includes("/newsletter")) {
+      maxRequests = 10; // 10 newsletter actions per minute per IP
+      endpointKey = "newsletter";
     } else if (pathname.includes("/reviews") && req.method === "POST") {
       maxRequests = 6; // 6 review submissions per minute
       endpointKey = "reviews_post";

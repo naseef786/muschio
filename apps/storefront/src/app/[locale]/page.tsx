@@ -6,6 +6,7 @@ import { BrandHouseCarousel } from "../../components/BrandHouseCarousel";
 import { CollectionSlider } from "../../components/collection-slider";
 import { DiscoverScentSection } from "../../components/discover-scent-section";
 import { HeroBannerCarousel } from "../../components/hero-banner-carousel";
+import { PromoStripBanner } from "../../components/PromoStripBanner";
 import { muschioApi } from "../../lib/api";
 import { customerCopy } from "../../lib/customer-copy";
 import { BannerService, CatalogService, SettingsService, storefrontProduct, prisma } from "@muschio/api";
@@ -621,23 +622,8 @@ export default async function HomePage(
 
   return (
     <div className="pb-16">
-      {/* Top Promotional Announcement Strip if active (flush above first section) */}
-      {promoStrip && (
-        <div className={`bg-luxury-surface2/70 py-2.5 px-4 text-center ${promoStrip.showBorder ? "border-b border-luxury-border" : ""}`}>
-          <Link
-            href={promoStrip.ctaUrl || "/shop"}
-            className="inline-flex flex-wrap items-center justify-center gap-2 text-xs font-sans text-luxury-text hover:text-accent transition-colors group"
-          >
-            <span className="shrink-0 whitespace-nowrap bg-accent/15 text-accent px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] rounded-full">
-              {c(promoStrip.eyebrowEn || "OFFER", promoStrip.eyebrowAr || "عرض")}
-            </span>
-            <span className="font-medium text-xs text-luxury-text group-hover:text-accent transition-colors">
-              {c(promoStrip.titleEn, promoStrip.titleAr)}
-            </span>
-            <ArrowUpRight size={13} className="text-luxury-muted group-hover:text-accent shrink-0 rtl:-scale-x-100" />
-          </Link>
-        </div>
-      )}
+      {/* Top Promotional Announcement Strip (configurable end-to-end from Admin) */}
+      <PromoStripBanner banner={promoStrip} locale={locale} />
 
       <div className="space-y-12 sm:space-y-16 md:space-y-20">
 

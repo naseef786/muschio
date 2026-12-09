@@ -765,24 +765,215 @@ export function StorefrontDesignStudio({
           )}
 
           {section === "footer" && (
-            <div className="space-y-4">
+            <div className="space-y-5">
               <h4 className="font-serif text-base text-neutral-900 dark:text-white border-b border-neutral-200 dark:border-neutral-800 pb-2">
-                Navigation & Footer Brand Display
+                Navigation, Newsletter & Footer Display
               </h4>
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(draft.footer.showBrandCountry)}
-                  onChange={(e) => {
-                    setDraft((prev) => ({
-                      ...prev,
-                      footer: { ...prev.footer, showBrandCountry: e.target.checked },
-                    }));
-                    setDirtyLocal(true);
-                  }}
-                />
-                <span>Include country-of-origin suffix beside footer brand links (off by default)</span>
-              </label>
+              <div className="space-y-2.5">
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draft.footer.showBrandCountry)}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, showBrandCountry: e.target.checked },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                  />
+                  <span>Include country-of-origin suffix beside footer brand links (off by default)</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.footer.showNewsletter !== false}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, showNewsletter: e.target.checked },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                  />
+                  <span>Show Newsletter module above the storefront footer</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.footer.showNewsletterPreferences !== false}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, showNewsletterPreferences: e.target.checked },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                  />
+                  <span>Allow subscribers to pick fragrance interest chips (New Arrivals, Oud & Rare, Sample Sets, Offers)</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-neutral-200 dark:border-neutral-800">
+                <div>
+                  <label className="block text-neutral-500 mb-1">Newsletter Eyebrow (EN)</label>
+                  <input
+                    type="text"
+                    value={draft.footer.newsletterEyebrowEn ?? "PRIVATE LIST"}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterEyebrowEn: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Newsletter Eyebrow (AR)</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={draft.footer.newsletterEyebrowAr ?? "القائمة الخاصة"}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterEyebrowAr: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Heading (EN)</label>
+                  <input
+                    type="text"
+                    value={draft.footer.newsletterTitleEn ?? "Stay Ahead of New Releases"}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterTitleEn: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Heading (AR)</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={draft.footer.newsletterTitleAr ?? "كن أول من يعرف عن الإصدارات الجديدة"}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterTitleAr: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Subtitle (EN)</label>
+                  <input
+                    type="text"
+                    value={draft.footer.newsletterSubtitleEn ?? "Early access to rare bottles, seasonal restocks, and private UAE offers."}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterSubtitleEn: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Subtitle (AR)</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={draft.footer.newsletterSubtitleAr ?? "وصول مبكر لأندر العطور، التوفرات الموسمية، والعروض الخاصة داخل الإمارات."}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterSubtitleAr: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Email Placeholder (EN)</label>
+                  <input
+                    type="text"
+                    value={draft.footer.newsletterPlaceholderEn ?? "Enter your email address"}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterPlaceholderEn: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Email Placeholder (AR)</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={draft.footer.newsletterPlaceholderAr ?? "أدخل بريدك الإلكتروني"}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterPlaceholderAr: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Button Label (EN)</label>
+                  <input
+                    type="text"
+                    value={draft.footer.newsletterButtonEn ?? "Subscribe"}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterButtonEn: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-500 mb-1">Button Label (AR)</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={draft.footer.newsletterButtonAr ?? "اشترك الآن"}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        footer: { ...prev.footer, newsletterButtonAr: e.target.value },
+                      }));
+                      setDirtyLocal(true);
+                    }}
+                    className="w-full p-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black"
+                  />
+                </div>
+              </div>
+
               <p className="text-neutral-500">
                 Footer social handles, concierge phone/email, tagline, and copyright remain managed below in Channels & Footer Copy.
               </p>

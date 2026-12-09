@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Link } from "../navigation";
 import { customerCopy } from "../lib/customer-copy";
@@ -33,6 +33,20 @@ export function BrandHouseCarousel({
   cardStyle = "GLASS",
 }: BrandHouseCarouselProps) {
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [isMouseDragging, setIsMouseDragging] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const halfRef = useRef<HTMLDivElement>(null);
+  const isTouchingRef = useRef(false);
+  const resumeAtRef = useRef(0);
+  const virtualPosRef = useRef(0);
+  const dragRef = useRef<{
+    startX: number;
+    startScrollLeft: number;
+    didDrag: boolean;
+  } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+
   const isAr = locale === "ar";
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
 
@@ -44,13 +58,53 @@ export function BrandHouseCarousel({
     return () => preference.removeEventListener("change", sync);
   }, []);
 
+  const canLoop = !reduceMotion && houses.length > 1;
+  const speedPxPerSec = Math.min(70, Math.max(24, (5000 / Math.max(2000, intervalMs)) * 42));
+
+  useEffect(() => {
+    if (!canLoop) return;
+    const rail = scrollRef.current;
+    const half = halfRef.current;
+    if (!rail || !half) return;
+
+    let frameId = 0;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const halfWidth = half.offsetWidth;
+      const isPaused =
+        document.hidden ||
+        isTouchingRef.current ||
+        dragRef.current !== null ||
+        Date.now() < resumeAtRef.current;
+
+      if (halfWidth > 0) {
+        if (isPaused) {
+          virtualPosRef.current = Math.abs(rail.scrollLeft);
+        } else {
+          let nextPos = virtualPosRef.current + speedPxPerSec * dt;
+          if (nextPos >= halfWidth) {
+            nextPos -= halfWidth;
+          }
+          virtualPosRef.current = nextPos;
+          rail.scrollLeft = isAr ? -nextPos : nextPos;
+        }
+      }
+
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [canLoop, isAr, speedPxPerSec, houses.length]);
+
   if (!houses.length) return null;
 
   const widthClass = cardWidthClasses[cardSize];
-  const canLoop = !reduceMotion && houses.length > 1;
   const repeatCount = houses.length < 8 ? Math.ceil(8 / houses.length) : 1;
-  const secondsPerCard = Math.min(7, Math.max(2.8, (intervalMs / 5000) * 4.8));
-  const durationSec = Math.round(houses.length * repeatCount * secondsPerCard);
 
   const renderCard = (
     house: { slug: string; name: string; logoUrl: string | null },
@@ -67,74 +121,154 @@ export function BrandHouseCarousel({
     />
   );
 
+  const handleManualScrollWrap = () => {
+    if (!canLoop) return;
+    const rail = scrollRef.current;
+    const half = halfRef.current;
+    if (!rail || !half) return;
+    const halfWidth = half.offsetWidth;
+    if (halfWidth <= 0) return;
+
+    const pos = Math.abs(rail.scrollLeft);
+    if (isTouchingRef.current || dragRef.current !== null || Date.now() < resumeAtRef.current) {
+      if (pos >= halfWidth) {
+        const wrapped = pos - halfWidth;
+        virtualPosRef.current = wrapped;
+        rail.scrollLeft = isAr ? -wrapped : wrapped;
+      } else {
+        virtualPosRef.current = pos;
+      }
+    }
+  };
+
   return (
     <section
       aria-labelledby="fragrance-houses-heading"
       className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10"
     >
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-        <h2
-          id="fragrance-houses-heading"
-          className="font-serif text-2xl leading-tight tracking-[-0.015em] text-luxury-text sm:text-3xl"
-        >
-          {title}
-        </h2>
-        {showViewAll && (
-          <Link
-            href="/brands"
-            className="editorial-text-link inline-flex min-h-11 items-center gap-2"
+      <div className="mb-4 flex flex-row items-center justify-between gap-3 pb-4 border-b border-luxury-border">
+        <div className="min-w-0 flex-1">
+          <h2
+            id="fragrance-houses-heading"
+            className="font-serif text-lg sm:text-2xl font-normal text-luxury-text tracking-tight leading-snug line-clamp-2"
           >
-            {c("View all brands", "عرض جميع العلامات التجارية")}
-            <ArrowRight size={15} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
-          </Link>
+            {title}
+          </h2>
+        </div>
+        {showViewAll && (
+          <div className="flex items-center gap-2.5 shrink-0">
+            <Link
+              href="/brands"
+              aria-label={c("View all brands", "عرض جميع العلامات التجارية")}
+              className="inline-flex items-center gap-1 text-xs sm:text-[13px] font-medium text-luxury-text hover:text-accent transition-colors whitespace-nowrap py-1"
+            >
+              <span>{c("View All", "عرض الكل")}</span>
+              <ArrowRight size={13} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
+            </Link>
+          </div>
         )}
       </div>
 
       {canLoop ? (
-        <div className="houses-marquee-viewport overflow-hidden py-1.5">
-          <div
-            className="houses-marquee-track"
-            style={{ "--houses-marquee-duration": `${durationSec}s` } as React.CSSProperties}
-          >
-            <div className="flex shrink-0 items-stretch gap-3 pe-3">
-              <ul
-                id="fragrance-houses-track"
-                className="flex shrink-0 items-stretch gap-3"
-              >
-                {houses.map((house) => (
-                  <li key={house.slug} className={`min-w-0 shrink-0 ${widthClass}`}>
-                    {renderCard(house, house.slug)}
-                  </li>
-                ))}
-              </ul>
-              {repeatCount > 1 && (
-                <div aria-hidden="true" className="flex shrink-0 items-stretch gap-3">
-                  {Array.from({ length: repeatCount - 1 }).map((_, copyIndex) =>
-                    houses.map((house) => (
-                      <div
-                        key={`fill-${copyIndex}-${house.slug}`}
-                        className={`min-w-0 shrink-0 ${widthClass}`}
-                      >
-                        {renderCard(house, `fill-${copyIndex}-${house.slug}`, -1)}
-                      </div>
-                    )),
-                  )}
-                </div>
-              )}
-            </div>
+        <div
+          ref={scrollRef}
+          onScroll={handleManualScrollWrap}
+          onTouchStart={() => {
+            isTouchingRef.current = true;
+          }}
+          onTouchEnd={() => {
+            isTouchingRef.current = false;
+            resumeAtRef.current = Date.now() + 900;
+          }}
+          onTouchCancel={() => {
+            isTouchingRef.current = false;
+            resumeAtRef.current = Date.now() + 900;
+          }}
+          onWheel={() => {
+            resumeAtRef.current = Date.now() + 900;
+          }}
+          onMouseDown={(event) => {
+            if (event.button !== 0 || !scrollRef.current) return;
+            dragRef.current = {
+              startX: event.pageX,
+              startScrollLeft: scrollRef.current.scrollLeft,
+              didDrag: false,
+            };
+            setIsMouseDragging(true);
+          }}
+          onMouseMove={(event) => {
+            const drag = dragRef.current;
+            const rail = scrollRef.current;
+            if (!drag || !rail) return;
+            const walk = event.pageX - drag.startX;
+            if (Math.abs(walk) > 6) {
+              drag.didDrag = true;
+              event.preventDefault();
+              rail.scrollLeft = drag.startScrollLeft - walk;
+            }
+          }}
+          onMouseUp={() => {
+            if (dragRef.current?.didDrag) {
+              suppressClickUntilRef.current = Date.now() + 220;
+              resumeAtRef.current = Date.now() + 900;
+            }
+            dragRef.current = null;
+            setIsMouseDragging(false);
+          }}
+          onMouseLeave={() => {
+            if (dragRef.current) {
+              resumeAtRef.current = Date.now() + 500;
+            }
+            dragRef.current = null;
+            setIsMouseDragging(false);
+          }}
+          onClickCapture={(event) => {
+            if (Date.now() < suppressClickUntilRef.current) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+          onDragStart={(event) => event.preventDefault()}
+          style={{ WebkitOverflowScrolling: "touch" }}
+          className={`no-scrollbar houses-marquee-viewport flex w-full overflow-x-auto py-1.5 ${
+            isMouseDragging ? "cursor-grabbing select-none" : "cursor-grab"
+          }`}
+        >
+          <div ref={halfRef} className="flex shrink-0 items-stretch gap-3 pe-3">
+            <ul id="fragrance-houses-track" className="flex shrink-0 items-stretch gap-3">
+              {houses.map((house) => (
+                <li key={house.slug} className={`min-w-0 shrink-0 ${widthClass}`}>
+                  {renderCard(house, house.slug)}
+                </li>
+              ))}
+            </ul>
+            {repeatCount > 1 && (
+              <div aria-hidden="true" className="flex shrink-0 items-stretch gap-3">
+                {Array.from({ length: repeatCount - 1 }).map((_, copyIndex) =>
+                  houses.map((house) => (
+                    <div
+                      key={`fill-${copyIndex}-${house.slug}`}
+                      className={`min-w-0 shrink-0 ${widthClass}`}
+                    >
+                      {renderCard(house, `fill-${copyIndex}-${house.slug}`, -1)}
+                    </div>
+                  )),
+                )}
+              </div>
+            )}
+          </div>
 
-            <div aria-hidden="true" className="flex shrink-0 items-stretch gap-3 pe-3">
-              {Array.from({ length: repeatCount }).map((_, copyIndex) =>
-                houses.map((house) => (
-                  <div
-                    key={`dup-${copyIndex}-${house.slug}`}
-                    className={`min-w-0 shrink-0 ${widthClass}`}
-                  >
-                    {renderCard(house, `dup-${copyIndex}-${house.slug}`, -1)}
-                  </div>
-                )),
-              )}
-            </div>
+          <div aria-hidden="true" className="flex shrink-0 items-stretch gap-3 pe-3">
+            {Array.from({ length: repeatCount }).map((_, copyIndex) =>
+              houses.map((house) => (
+                <div
+                  key={`dup-${copyIndex}-${house.slug}`}
+                  className={`min-w-0 shrink-0 ${widthClass}`}
+                >
+                  {renderCard(house, `dup-${copyIndex}-${house.slug}`, -1)}
+                </div>
+              )),
+            )}
           </div>
         </div>
       ) : (

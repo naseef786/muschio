@@ -65,4 +65,27 @@ describe("environment boundaries", () => {
     expect(() => assertRuntimeEnvironment()).toThrow("Production payments require a live Stripe key");
     expect(() => assertRuntimeEnvironment()).toThrow("Production email requires SendGrid");
   });
+
+  it("supports dual STRIPE_TEST_* and STRIPE_LIVE_* env vars in production and preview", () => {
+    validLocal();
+    vi.stubEnv("STRIPE_SECRET_KEY", "");
+    vi.stubEnv("STRIPE_TEST_SECRET_KEY", "sk_test_dualkey01");
+    vi.stubEnv("STRIPE_TEST_WEBHOOK_SECRET", "whsec_testdual01");
+    vi.stubEnv("STRIPE_LIVE_SECRET_KEY", "sk_live_dualkey01");
+    vi.stubEnv("STRIPE_LIVE_WEBHOOK_SECRET", "whsec_livedual01");
+    vi.stubEnv("PAYMENTS_ENABLED", "true");
+    vi.stubEnv("PAYMENT_PROVIDER", "stripe");
+
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("APP_ENV", "preview");
+    expect(assertRuntimeEnvironment()).toBe("preview");
+
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("CORS_ORIGIN", "https://shop.example.test");
+    vi.stubEnv("STOREFRONT_URL", "https://shop.example.test");
+    vi.stubEnv("SENDGRID_API_KEY", "SG.fixture");
+    expect(assertRuntimeEnvironment()).toBe("production");
+  });
 });
