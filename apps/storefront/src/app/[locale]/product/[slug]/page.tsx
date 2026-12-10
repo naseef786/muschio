@@ -40,14 +40,18 @@ export async function generateMetadata({
 
   const rawProduct = result.product as any;
   const customMetaTitle = locale === "ar"
-    ? rawProduct.metaTitleAr || rawProduct.metaTitleEn
+    ? rawProduct.metaTitleAr
     : rawProduct.metaTitleEn || rawProduct.metaTitleAr;
   const customMetaDescription = locale === "ar"
-    ? rawProduct.metaDescriptionAr || rawProduct.metaDescriptionEn
+    ? rawProduct.metaDescriptionAr
     : rawProduct.metaDescriptionEn || rawProduct.metaDescriptionAr;
 
-  const title = customMetaTitle || `${name} by ${product.brand.name} | Muschio`;
-  const metaDescription = customMetaDescription || description || `${name} by ${product.brand.name}. Explore available sizes and fragrance details at Muschio.`;
+  const title = customMetaTitle || (locale === "ar"
+    ? `${name} من ${product.brand.name} | موسكيو`
+    : `${name} by ${product.brand.name} | Muschio`);
+  const metaDescription = customMetaDescription || description || (locale === "ar"
+    ? `${name} من ${product.brand.name}. اكتشف الأحجام المتوفرة وتفاصيل العطر لدى موسكيو.`
+    : `${name} by ${product.brand.name}. Explore available sizes and fragrance details at Muschio.`);
 
   const metadata = buildLocalizedMetadata({
     locale,
