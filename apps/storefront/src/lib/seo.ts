@@ -38,7 +38,7 @@ export function generateProductJsonLd(
     url,
     name: params.name,
     description: params.description,
-    image: params.images.filter(Boolean),
+    image: params.images.filter(Boolean).map((image) => new URL(image, SITE_URL).href),
     sku: params.sku,
     brand: {
       "@type": "Brand",
@@ -87,6 +87,7 @@ export function generateProductJsonLd(
     typeof params.ratingValue === "number" &&
     Number.isFinite(params.ratingValue) &&
     params.ratingValue > 0 &&
+    params.ratingValue <= 5 &&
     typeof params.reviewCount === "number" &&
     Number.isInteger(params.reviewCount) &&
     params.reviewCount > 0
@@ -207,7 +208,7 @@ export function generateArticleJsonLd(params: ArticleJsonLdParams) {
     headline: params.title,
     description: params.description,
     url,
-    ...(params.imageUrl ? { image: [params.imageUrl] } : {}),
+    ...(params.imageUrl ? { image: [new URL(params.imageUrl, SITE_URL).href] } : {}),
     ...(params.datePublished ? { datePublished: new Date(params.datePublished).toISOString() } : {}),
     ...(params.dateModified ? { dateModified: new Date(params.dateModified).toISOString() } : {}),
     author: {

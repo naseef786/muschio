@@ -1,4 +1,6 @@
 import { prisma } from "../prisma";
+import { SearchTermSchema } from "@muschio/types";
+import { ApiError } from "../middleware/error-handler";
 
 export interface SearchResultItem {
   id: string;
@@ -31,6 +33,33 @@ export interface SearchResultItem {
 }
 
 export class SearchService {
+  static async getPopularSearches() {
+    const rows = await prisma.businessEvent.groupBy({
+      by: ["aggregateId"],
+      where: { aggregateType: "SEARCH_TERM", eventName: "SEARCH_COMPLETED", createdAt: { gte: new Date(Date.now() - 30 * 86400000) } },
+      _count: { aggregateId: true },
+      having: { aggregateId: { _count: { gte: 3 } } },
+      orderBy: { _count: { aggregateId: "desc" } },
+      take: 8,
+    });
+    return rows.map((row) => row.aggregateId);
+  }
+
+  static async recordSearch(input: unknown) {
+    const parsed = SearchTermSchema.safeParse(input);
+    if (!parsed.success) throw new ApiError(400, "INVALID_INPUT", "Search must contain between 2 and 100 characters.");
+    const term = parsed.data.toLowerCase().replace(/\s+/g, " ");
+    // Publish only recognized catalog names, never arbitrary customer-entered text.
+    const exact = { equals: term, mode: "insensitive" as const };
+    const known = await prisma.product.findFirst({ where: { isPublished: true, OR: [
+      { nameEn: exact }, { nameAr: exact }, { brand: { name: exact } },
+      { notes: { some: { note: { OR: [{ nameEn: exact }, { nameAr: exact }] } } } },
+    ] }, select: { id: true } });
+    if (!known) return;
+    await prisma.businessEvent.create({ data: {
+      eventName: "SEARCH_COMPLETED", aggregateType: "SEARCH_TERM", aggregateId: term, payload: {},
+    } });
+  }
   /**
    * Search across products, brands, notes, accords, and perfumers
    * Supports bilingual Arab-English matching, synonym mapping, and faceted retrieval.
@@ -70,9 +99,10 @@ export class SearchService {
           options?.note ? { notes: { some: { note: { slugEn: options.note } } } } : {},
         ],
       },
-      include: {
-        brand: true,
-        scentFamily: true,
+      select: {
+        id: true, slug: true, nameEn: true, nameAr: true, concentration: true, images: true,
+        brand: { select: { name: true, type: true } },
+        scentFamily: { select: { nameEn: true, slug: true } },
         variants: {
           include: { inventory: true },
           orderBy: { price: "asc" },

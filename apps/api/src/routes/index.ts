@@ -304,6 +304,14 @@ router.get("/products/:slug", async (req, res, next) => {
   }
 });
 
+router.get("/search/popular", async (_req, res, next) => {
+  try { res.json({ success: true, data: await SearchService.getPopularSearches() }); }
+  catch (err) { next(err); }
+});
+router.post("/search/record", rateLimit({ windowMs: 60_000, limit: 20 }), async (req, res, next) => {
+  try { await SearchService.recordSearch(req.body?.term); res.json({ success: true, data: { recorded: true } }); }
+  catch (err) { next(err); }
+});
 router.get("/search", async (req, res, next) => {
   try {
     const q = (req.query.q as string) || "";
@@ -1788,6 +1796,18 @@ router.get("/admin/banners", requireAdminAuth, async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// Shared hero design must be registered before the dynamic banner ID routes.
+router.get("/admin/banners/hero-design", requireAdminAuth, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await BannerService.getGlobalHeroDesign(), meta: { requestId: req.id } });
+  } catch (err) { next(err); }
+});
+router.post("/admin/banners/hero-design", requireAdminAuth, requireRoles([AdminRole.SUPER_ADMIN, AdminRole.EDITOR]), async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await BannerService.updateGlobalHeroDesign(req.body), meta: { requestId: req.id } });
+  } catch (err) { next(err); }
 });
 
 // Admin: create a banner

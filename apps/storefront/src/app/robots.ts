@@ -7,20 +7,8 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
-        disallow: [
-          "/api/",
-          "/admin",
-          "/*/admin",
-          "/*/account",
-          "/*/orders",
-          "/*/checkout",
-          "/*/cart",
-          "/*/wishlist",
-          "/*/compare",
-          "/*/track",
-          "/*/order-confirmation",
-          "/*/search",
-        ],
+        // HTML utility pages must be crawlable so their noindex tags can be read.
+        disallow: ["/api/"],
       },
     ],
     sitemap: `${SITE_URL}/sitemap.xml`,

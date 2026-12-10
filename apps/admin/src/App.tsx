@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from "react";
+import { GlobalHeroDesignSchema, type GlobalHeroDesign } from "@muschio/types";
 import {
   LayoutDashboard,
   Package,
@@ -877,8 +878,8 @@ export function App() {
             taglineAr: p.taglineAr || "",
             descriptionEn: p.descriptionEn || "",
             descriptionAr: p.descriptionAr || "",
-            metaTitle: `${p.nameEn} | Muschio`,
-            metaDescription: p.descriptionEn || "",
+            metaTitle: p.metaTitleEn || "",
+            metaDescription: p.metaDescriptionEn || "",
             imageUrl: p.images?.[0] || p.imageUrl || "/product-placeholder.svg",
             images: Array.isArray(p.images) && p.images.length > 0 ? p.images : (p.imageUrl ? [p.imageUrl] : []),
             imageAlt: p.nameEn,
@@ -920,8 +921,8 @@ export function App() {
           perfumer: "Master Perfumer",
           storyEn: b.descriptionEn || "",
           storyAr: b.descriptionAr || "",
-          metaTitle: `${b.name} | Muschio`,
-          metaDescription: b.descriptionEn || "",
+          metaTitle: b.metaTitleEn || "",
+          metaDescription: b.metaDescriptionEn || "",
           perfumesCount: b._count?.products || 1,
         })));
       }
@@ -936,8 +937,8 @@ export function App() {
           status: "PUBLISHED" as const,
           descriptionEn: n.descriptionEn || "",
           descriptionAr: n.descriptionAr || "",
-          metaTitle: `${n.nameEn} Note | Muschio`,
-          metaDescription: n.descriptionEn || "",
+          metaTitle: n.metaTitleEn || "",
+          metaDescription: n.metaDescriptionEn || "",
           perfumesCount: 2,
         })));
       }
@@ -1640,8 +1641,21 @@ export function App() {
     secondaryButtonPlacement: "COPY",
   });
   const [bannerForm, setBannerForm] = useState<BannerFormState>(buildDefaultBannerForm);
+  const [isGlobalHeroDesign, setIsGlobalHeroDesign] = useState(false);
+  const [globalHeroDesign, setGlobalHeroDesign] = useState<GlobalHeroDesign | null>(null);
+
+  useEffect(() => {
+    if (!authSession?.token) { setGlobalHeroDesign(null); return; }
+    let cancelled = false;
+    fetch("/api/v1/admin/banners/hero-design", { headers: { Authorization: `Bearer ${authSession.token}` } })
+      .then((r) => r.ok ? r.json() : null)
+      .then((result) => { if (!cancelled && result?.success) setGlobalHeroDesign(GlobalHeroDesignSchema.parse(result.data)); })
+      .catch(() => null);
+    return () => { cancelled = true; };
+  }, [authSession?.token]);
 
   const resetBannerForm = () => {
+    setIsGlobalHeroDesign(false);
     setBannerForm(buildDefaultBannerForm());
     setBannerSaveError(null);
     setEditingBanner(null);
@@ -1650,11 +1664,13 @@ export function App() {
 
   const handleOpenAddBanner = () => {
     resetBannerForm();
+    setBannerForm({ ...buildDefaultBannerForm(), ...globalHeroDesign });
     setActiveTab("banners");
     setShowBannerForm(true);
   };
 
   const handleOpenEditBanner = (b: BannerItem) => {
+    setIsGlobalHeroDesign(false);
     setBannerSaveError(null);
     setEditingBanner(b);
     setBannerForm({
@@ -1715,6 +1731,44 @@ export function App() {
       secondaryButtonPlacement: b.secondaryButtonPlacement ?? b.buttonPlacement ?? "COPY",
     });
     setShowBannerForm(true);
+  };
+
+  const handleOpenGlobalHeroDesign = async () => {
+    try {
+      const response = await fetch("/api/v1/admin/banners/hero-design", { headers: { Authorization: `Bearer ${authSession?.token}` } });
+      const result = await response.json();
+      if (!response.ok || !result?.success) throw new Error(result?.error?.message || "Could not load hero design.");
+      const design = GlobalHeroDesignSchema.parse(result.data);
+      const example = banners.find((b) => b.slot === "HERO_SLIDER");
+      if (example) handleOpenEditBanner(example);
+      else setBannerForm({ ...buildDefaultBannerForm(), titleEn: "Hero preview", ctaTextEn: "Shop", ctaUrl: "/shop" });
+      setGlobalHeroDesign(design);
+      setBannerForm((form) => ({ ...form, ...design, slot: "HERO_SLIDER" }));
+      setBannerSaveError(null);
+      setIsGlobalHeroDesign(true);
+      setShowBannerForm(true);
+    } catch (err: any) { addToast("cancel", "Could Not Load Design", err?.message); }
+  };
+
+  const handleSaveGlobalHeroDesign = async () => {
+    setIsSavingBanner(true);
+    setBannerSaveError(null);
+    try {
+      const design = GlobalHeroDesignSchema.parse(bannerForm);
+      const response = await fetch("/api/v1/admin/banners/hero-design", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authSession?.token}` },
+        body: JSON.stringify(design),
+      });
+      const result = await response.json();
+      if (!response.ok || !result?.success) throw new Error(result?.error?.message || "Could not save hero design.");
+      const saved = GlobalHeroDesignSchema.parse(result.data);
+      setGlobalHeroDesign(saved);
+      setBanners((rows) => rows.map((b) => b.slot === "HERO_SLIDER" ? { ...b, ...saved } : b));
+      resetBannerForm();
+      addToast("system", "Hero Design Saved", "The shared design applies to all current and future hero slides.");
+    } catch (err: any) { setBannerSaveError(err?.message || "Could not save hero design."); }
+    finally { setIsSavingBanner(false); }
   };
 
   const promptDeleteBanner = (banner: BannerItem) => {
@@ -2990,7 +3044,7 @@ export function App() {
         throw new Error(errJson?.error?.message || errJson?.message || "Failed to persist Maison to database");
       }
       const json = await res.json();
-      const savedBrand = json.data || brand;
+      const savedBrand = { ...brand, ...json.data, metaTitle: json.data?.metaTitleEn ?? brand.metaTitle, metaDescription: json.data?.metaDescriptionEn ?? brand.metaDescription };
       setBrands((prev) => {
         const idx = prev.findIndex((b) => b.id === savedBrand.id);
         if (idx >= 0) {
@@ -3066,6 +3120,8 @@ export function App() {
           descriptionAr: note.descriptionAr,
           heroImageUrl: note.heroImageUrl,
           slug: note.slug,
+          metaTitleEn: note.metaTitle,
+          metaDescriptionEn: note.metaDescription,
         }),
       });
       if (!res.ok) {
@@ -3073,7 +3129,7 @@ export function App() {
         throw new Error(errJson?.error?.message || errJson?.message || "Failed to persist note to database");
       }
       const json = await res.json();
-      const savedNote = json.data || note;
+      const savedNote = { ...note, ...json.data, slug: json.data?.slugEn || note.slug, metaTitle: json.data?.metaTitleEn ?? note.metaTitle, metaDescription: json.data?.metaDescriptionEn ?? note.metaDescription };
       setNotes((prev) => {
         const idx = prev.findIndex((n) => n.id === savedNote.id);
         if (idx >= 0) {
@@ -3205,8 +3261,8 @@ export function App() {
             product.scentProfileNames && product.scentProfileNames.length > 0
               ? product.scentProfileNames
               : product.scentProfiles,
-          metaTitleEn: product.metaTitle,
-          metaDescriptionEn: product.metaDescription,
+          ...(product.metaTitle?.trim() ? { metaTitleEn: product.metaTitle.trim() } : {}),
+          ...(product.metaDescription?.trim() ? { metaDescriptionEn: product.metaDescription.trim() } : {}),
           images: product.images || (product.imageUrl ? [product.imageUrl] : []),
           variants: product.variants || [],
         }),
@@ -3256,6 +3312,8 @@ export function App() {
         scentFamily: saved.scentFamily?.nameEn || product.scentFamily,
         descriptionEn: saved.descriptionEn || product.descriptionEn,
         descriptionAr: saved.descriptionAr || product.descriptionAr,
+        metaTitle: saved.metaTitleEn ?? product.metaTitle,
+        metaDescription: saved.metaDescriptionEn ?? product.metaDescription,
         images: Array.isArray(saved.images) ? saved.images : product.images,
         imageUrl: Array.isArray(saved.images) && saved.images[0] ? saved.images[0] : product.imageUrl,
         status: saved.isPublished ? "PUBLISHED" : "DRAFT",
@@ -7671,6 +7729,10 @@ export function App() {
               ))}
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700">
+              <div><h3 className="font-medium">Global Hero Design</h3><p className="text-sm text-neutral-500">One layout, size, text style and button design for every hero slide.</p></div>
+              <button type="button" onClick={handleOpenGlobalHeroDesign} className="rounded border border-neutral-400 px-4 py-2 text-sm">Edit Global Hero Design</button>
+            </div>
             {/* Banners List */}
             <div className="grid grid-cols-1 gap-4">
               {banners.filter((b) => {
@@ -7763,6 +7825,8 @@ export function App() {
 
             {/* Add / Edit Banner Modal with Live Mobile & Web Preview */}
             <BannerModal
+              isGlobalDesign={isGlobalHeroDesign}
+              heroDesign={globalHeroDesign || undefined}
               isOpen={showBannerForm}
               isEditing={Boolean(editingBanner)}
               isSaving={isSavingBanner}
@@ -7770,7 +7834,7 @@ export function App() {
               bannerForm={bannerForm}
               setBannerForm={setBannerForm}
               onClose={resetBannerForm}
-              onSave={handleSaveBanner}
+              onSave={isGlobalHeroDesign ? handleSaveGlobalHeroDesign : handleSaveBanner}
             />
 
             {/* Homepage Section Order */}
@@ -8347,6 +8411,7 @@ export function App() {
         onClose={() => setShowCsvModal(false)}
         existingBrands={brands}
         existingNotes={notes}
+        existingProducts={products}
         onImportSuccess={handleBulkCsvImportSuccess}
       />
 

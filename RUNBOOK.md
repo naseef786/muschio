@@ -45,7 +45,39 @@ The local admin proxies `/api` requests through the storefront on port 3000. If 
 - For an older guest order whose local email was skipped, an authenticated order administrator can open its detail modal and select **Customer Link**. This creates a signed confirmation link for that order without exposing private details through the bare order number.
 - After a Stripe test payment, rechecking the return page must leave a captured payment and previously committed stock unchanged, even if operations has advanced the order to `FULFILLING`. Check the stock ledger for one fulfillment deduction per ordered unit before treating the order test as complete.
 - Track Order shows one payment confirmation per order and describes status changes using each event's recorded status. A completed refund shows its own milestone; duplicate historical payment audit rows remain available to operations but do not repeat in the customer timeline.
+- On Order Confirmation and Track Order, **View & Print Receipt** opens the dedicated, itemized HTML receipt in a new tab; use its print control to save a PDF. **Download Receipt** saves that HTML receipt. Check that neither action prints the surrounding storefront page.
+- In Admin order details, **View & Print Receipt** loads the same receipt with the current administrator token. The admin order panel must not appear in the printed document. Card brand and last four digits display only when provided by a payment event; tax uses the order's stored amount.
 - The checkout summary quotes active promotions before payment and includes them in the amount shown to the customer. For an order before dispatch, open **Track Order** and use **Cancel Order** or **Request Cancellation** under **Order Actions**; paid requests require staff review. The confirmation page also links to that action while the order is eligible.
+
+### Banner design and product SEO import
+
+In **Admin → Banners → Global Hero Design**, save the shared layout, size, typography, surface, border, overlay and button design for all `HERO_SLIDER` campaigns. Existing and future hero slides use that saved design; other banner slots keep their own design controls. Each slide retains its artwork, bilingual copy, links, schedule, sort order and device visibility. The first global save starts from the first hero's current design. The shared configuration is stored in the BusinessEvent ledger, so no banner schema migration is required.
+
+Bulk Excel product import persists `metaTitle` and `metaDescription` as the product's English SEO metadata. The uploader also accepts `SEO Title`/`Meta Title` and `SEO Description`/`Meta Description` headings. Storefront product metadata uses these saved values before its fallback text, and the product page title uses the saved title exactly. A workbook uploaded before the product SEO migration must be re-imported to restore those values; the original workbook is not stored by the backend.
+
+### Email design and previews
+
+Customer and admin emails share the `email-template.ts` layout: the storefront PNG wordmark, a white card on a neutral background, readable text and black action buttons. It covers order, payment, delivery, cancellation, return, refund, verification, support reply, contact acknowledgement/admin alert, newsletter and diagnostic messages. Arabic notifications retain RTL layout. SMTP and SendGrid embed the logo as an inline attachment; if the asset is temporarily unavailable, the email retains its public logo URL and readable alt text. Confirm the configured storefront origin serves `/brand/muschio-wordmark.png`.
+
+Order emails show stored amounts, including zero tax and actual shipping, without calculating VAT or inventing delivery promises. Return emails do not promise voucher bonuses, expiry or settlement windows unless supplied. Contact admin messages set Reply-To to the customer; customer messages retain the configured support reply address. Plain-text alternatives include codes, references and action URLs.
+
+Run `pnpm --filter @muschio/api exec tsx ../../scripts/preview-emails.ts` to generate 64 local fixture previews in the temporary `muschio-email-previews` directory. The script intercepts every send and performs no delivery or database writes. Review order, contact, support, verification and newsletter samples at mobile/desktop widths in English/Arabic. Provider tests mock SMTP/SendGrid; real inbox rendering requires an explicitly authorized test send after deployment.
+
+### Search experience
+
+The dedicated search screen has one labelled search field. Recent searches store the last eight submitted or selected terms in local browser storage; typing alone does not add partial words. Customers can remove one term or clear all, and history persists across reloads. Search requests debounce and cancel stale results. Filters appear alongside results and work in the mobile sheet or desktop dialog; failures have a retry action.
+
+“Most searched” uses completed, recognized catalog terms from the last 30 days, with at least three recorded completions per term. No customer identifiers or arbitrary entered text are stored in these statistics. Until statistics exist, the page labels its note shortcuts “Try a scent.” Featured products are labelled “Worth discovering,” and brand links lead to their catalog pages. Test English and Arabic at 390px and desktop widths; confirm the site header does not add a second search field.
+
+### SEO verification and rollout
+
+The December 10 SEO audit crawled 628 production sitemap URLs and found 76 repeated-brand titles and 38 redirected or noncanonical sitemap URLs, primarily note aliases shadowing real catalog entries. Current catalog paths now look up published records before legacy aliases; unknown note slugs no longer use substring matches. New product, brand and note URL changes record redirects in the same transaction, resolving old URLs directly to the record's current published URL.
+
+Product, brand and note SEO inputs persist through their admin save paths. Apply both Product and Brand SEO migrations before deploying the new Prisma client. Re-import or re-save metadata previously discarded by older code. Public metadata titles bypass the parent title template; page and sitemap language alternates match. Sign-in and utility pages use `noindex` and remain crawlable so search engines can read that directive. API crawling remains blocked.
+
+Shop pagination has crawlable numbered links and its own canonical URLs; filtered combinations are `noindex`. Product offers use the same initial size selection as the customer view. Social fallback images use the PNG brand icon, and structured images use absolute URLs. Sitemap generation fails on database outages instead of returning an incomplete success response.
+
+Run `node scripts/audit-seo.mjs https://www.muschio.ae` after rollout to repeat the read-only crawl. Automated tests cover metadata, indexing rules, input validation, URL history, note matching, structured data and sitemap outages. Search Console coverage, search snippets and rankings require a separate check after search engines recrawl the deployment.
 
 ### Admin count semantics
 
@@ -82,4 +114,27 @@ pnpm run build
 Database-backed review integration tests are disabled by default so a normal
 developer `DATABASE_URL` cannot be polluted with test reviews. Run them only
 against an isolated test database with `RUN_DATABASE_INTEGRATION_TESTS=true`.
+
+### Release & Production Migration Sequence
+
+Before deploying the current changes to production:
+
+1. **Pre-migration backup / Neon branch**: Create a point-in-time snapshot or Neon branch backup before applying schema changes.
+2. **Apply pending migrations first** (both are additive nullable `TEXT` columns on `"Product"` and `"Brand"`, backward-compatible with existing rows and zero data loss):
+   - `20261210000000_add_product_seo_metadata`
+   - `20261210010000_add_brand_seo_metadata`
+   Run `pnpm --filter @muschio/api exec prisma migrate deploy` against the target production database and verify `prisma migrate status` reports clean.
+3. **Deploy application**: Deploy the updated API, Admin, and Storefront builds (`pnpm build` verified locally).
+4. **Post-deployment verification**:
+   - Run `node scripts/audit-seo.mjs https://www.muschio.ae` to verify live sitemap URLs, canonicals, titles, and descriptions.
+   - Re-import or re-save any product/brand SEO metadata previously discarded before the SEO migrations.
+   - Verify `/brand/muschio-wordmark.png` is reachable over HTTPS on the production storefront origin and run an explicitly authorized test email send to confirm real inbox rendering (Gmail/Outlook/Apple Mail).
+   - Verify Search Console sitemap submission and recrawl status separately after deployment.
+
+Latest local verification gate results (2026-12-10):
+- `pnpm --filter @muschio/api test`: 35 files passed, 8 files / 29 tests skipped (all DB-gated integration suites), 257 tests passed, 0 failed.
+- `pnpm typecheck`: passed across all 6 workspaces.
+- `pnpm lint`: passed across all workspaces (4 pre-existing `@next/next/no-img-element` / `react-hooks/exhaustive-deps` warnings in storefront).
+- `pnpm build`: passed across `@muschio/types`, `@muschio/admin`, `@muschio/api`, and `@muschio/storefront`.
+- `pnpm env:bundle-check`: passed (0 secret matches in public bundles).
 

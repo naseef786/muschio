@@ -287,7 +287,7 @@ export const CANONICAL_PRODUCT_SLUGS = new Set([
  * Resolves a product slug (handles legacy slug format, brand prefixes, common suffixes).
  */
 export function resolveProductSlug(rawSlug: string): string {
-  const clean = decodeURIComponent(rawSlug)
+  const clean = safeDecodeSlug(rawSlug)
     .trim()
     .toLowerCase()
     .replace(/\.html?$/i, "")
@@ -312,13 +312,6 @@ export function resolveProductSlug(rawSlug: string): string {
     return PRODUCT_SLUG_MAP[stripped];
   }
 
-  // 4. Fuzzy / substring search across canonical list
-  for (const canonical of CANONICAL_PRODUCT_SLUGS) {
-    if (canonical.includes(stripped) || stripped.includes(canonical)) {
-      return canonical;
-    }
-  }
-
   // Fallback to cleaned slug
   return clean;
 }
@@ -327,7 +320,7 @@ export function resolveProductSlug(rawSlug: string): string {
  * Resolves a brand slug from legacy formats.
  */
 export function resolveBrandSlug(rawSlug: string): string {
-  const clean = decodeURIComponent(rawSlug).trim().toLowerCase();
+  const clean = safeDecodeSlug(rawSlug).trim().toLowerCase();
   return BRAND_SLUG_MAP[clean] || clean;
 }
 
@@ -335,8 +328,12 @@ export function resolveBrandSlug(rawSlug: string): string {
  * Resolves a scent note slug.
  */
 export function resolveNoteSlug(rawSlug: string): string {
-  const clean = decodeURIComponent(rawSlug).trim().toLowerCase();
+  const clean = safeDecodeSlug(rawSlug).trim().toLowerCase();
   return NOTE_SLUG_MAP[clean] || clean;
+}
+
+function safeDecodeSlug(value: string): string {
+  try { return decodeURIComponent(value); } catch { return value; }
 }
 
 /**
@@ -367,6 +364,10 @@ export function getLegacyRedirect(pathname: string, search = "", cookieLocale?: 
 
   let targetSubpath: string | null = null;
 
+  // Current catalog routes are resolved against the database by their page.
+  // A legacy alias must never shadow a real, published catalog slug.
+  if (/^\/(?:en|ar)\/(?:product|brands|notes)\/[^/]+\/?$/i.test(cleanPath)) return null;
+
   // A. Shopify Nested: /collections/[collection]/products/[slug]
   const shopifyCollProd = subpath.match(/^\/collections\/[^/]+\/products\/(.+)$/i);
   if (shopifyCollProd && shopifyCollProd[1]) {
@@ -387,7 +388,7 @@ export function getLegacyRedirect(pathname: string, search = "", cookieLocale?: 
   else if (/^\/product\/(.+)$/i.test(subpath)) {
     const match = subpath.match(/^\/product\/(.+)$/i);
     if (match && match[1]) {
-      const canonicalSlug = resolveProductSlug(match[1]);
+      const canonicalSlug = match[1];
       targetSubpath = `/product/${canonicalSlug}`;
     }
   }
@@ -425,7 +426,7 @@ export function getLegacyRedirect(pathname: string, search = "", cookieLocale?: 
     if (!slug) {
       targetSubpath = "/brands";
     } else {
-      const canonicalBrand = resolveBrandSlug(slug);
+      const canonicalBrand = subpath.startsWith("/brands/") ? slug : resolveBrandSlug(slug);
       targetSubpath = `/brands/${canonicalBrand}`;
     }
   }
@@ -437,7 +438,7 @@ export function getLegacyRedirect(pathname: string, search = "", cookieLocale?: 
     if (!slug) {
       targetSubpath = "/notes";
     } else {
-      const canonicalNote = resolveNoteSlug(slug);
+      const canonicalNote = subpath.startsWith("/notes/") ? slug : resolveNoteSlug(slug);
       targetSubpath = `/notes/${canonicalNote}`;
     }
   }
@@ -453,9 +454,9 @@ export function getLegacyRedirect(pathname: string, search = "", cookieLocale?: 
     } else if (slug.includes("shipping") || slug.includes("delivery") || slug.includes("return") || slug.includes("refund")) {
       targetSubpath = "/delivery";
     } else if (slug.includes("terms")) {
-      targetSubpath = "/guide#terms";
+      targetSubpath = "/terms";
     } else if (slug.includes("privacy")) {
-      targetSubpath = "/guide#privacy";
+      targetSubpath = "/privacy";
     } else if (slug.includes("track")) {
       targetSubpath = "/track";
     } else if (slug.includes("authenticity") || slug.includes("guarantee")) {

@@ -419,9 +419,12 @@ export const muschioApi = {
   },
 
   // Live Catalog Search across flacons, houses, notes and olfactory accords
+  async recordSearch(term: string) {
+    return apiRequest("/search/record", { method: "POST", body: JSON.stringify({ term }) });
+  },
   async searchCatalog(
     query: string,
-    options?: { limit?: number; family?: string },
+    options?: { limit?: number; family?: string; signal?: AbortSignal; strict?: boolean },
   ): Promise<Array<{
     id: string;
     slug: string;
@@ -457,10 +460,12 @@ export const muschioApi = {
       const params = new URLSearchParams({ q });
       if (options?.limit) params.set("limit", String(options.limit));
       if (options?.family) params.set("family", options.family);
-      const res = await apiRequest<any>(`/search?${params.toString()}`);
+      const res = await apiRequest<any>(`/search?${params.toString()}`, { signal: options?.signal, cache: "no-store" });
+      if (res === null && options?.strict) throw new Error("Search is temporarily unavailable.");
       return Array.isArray(res) ? res : [];
     } catch (e) {
       console.error("Error in searchCatalog:", e);
+      if (options?.strict) throw e;
       return [];
     }
   },

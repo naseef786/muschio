@@ -1,3 +1,4 @@
+import { SITE_URL } from "../../../../lib/site-url";
 import React, { cache } from "react";
 import type { Metadata } from "next";
 import Image from "next/image";
@@ -77,7 +78,7 @@ export async function generateMetadata({
   params: Promise<{ locale: "en" | "ar"; slug: string }>;
 }): Promise<Metadata> {
   const { locale, slug } = await params;
-  const cleanSlug = decodeURIComponent(slug).trim().toLowerCase();
+  const cleanSlug = slug.trim().toLowerCase();
   const profile = await getScentProfile(cleanSlug);
 
   if (!profile) {
@@ -115,7 +116,7 @@ export default async function ScentProfilePage(props: {
   const { locale, slug } = params;
   const isAr = locale === "ar";
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
-  const cleanSlug = decodeURIComponent(slug).trim().toLowerCase();
+  const cleanSlug = slug.trim().toLowerCase();
 
   const [profile, products, allProfiles] = await Promise.all([
     getScentProfile(cleanSlug),
@@ -142,14 +143,14 @@ export default async function ScentProfilePage(props: {
     "@type": "CollectionPage",
     name: `${profileName} Perfumes & Fragrance Collection`,
     description: profileDesc,
-    url: `https://www.muschio.ae/${locale}/scent-profile/${cleanSlug}`,
+    url: `${SITE_URL}/${locale}/scent-profile/${cleanSlug}`,
     mainEntity: {
       "@type": "ItemList",
       numberOfItems: products.length,
       itemListElement: products.slice(0, 24).map((p: any, idx: number) => ({
         "@type": "ListItem",
         position: idx + 1,
-        url: `https://www.muschio.ae/${locale}/product/${p.slug}`,
+        url: `${SITE_URL}/${locale}/product/${p.slug}`,
         name: isAr && p.nameAr ? p.nameAr : p.nameEn,
       })),
     },

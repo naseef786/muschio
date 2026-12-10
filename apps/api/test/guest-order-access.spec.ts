@@ -177,6 +177,7 @@ describe("Guest Order Access Security & Anti-Enumeration", () => {
     expect(htmlEn).toContain("Muschio Trading LLC");
     expect(htmlEn).not.toContain("100492817200003");
     expect(htmlEn).not.toContain("VAT TRN:");
+    expect(htmlEn).not.toContain("COD Service Fee");
 
     const htmlAr = GuestOrderAccessService.renderReceiptHtml({
       order: {

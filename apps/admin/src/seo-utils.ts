@@ -317,7 +317,13 @@ export function parseCsvContent(content: string): { headers: string[]; rows: Rec
   const lineZero = lines[0];
   if (!lineZero) return { headers: [], rows: [] };
   const rawHeaders = parseCsvLine(lineZero);
-  const headers = rawHeaders.map((h) => h.replace(/^["']|["']$/g, "").trim());
+  const headers = rawHeaders.map((h) => {
+    const header = h.replace(/^["']|["']$/g, "").replace(/^\uFEFF/, "").trim();
+    const normalized = header.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (["metatitle", "metatitleen", "seotitle", "seotitleen", "seometatitle"].includes(normalized)) return "metaTitle";
+    if (["metadescription", "metadescriptionen", "seodescription", "seodescriptionen", "seometadescription"].includes(normalized)) return "metaDescription";
+    return header;
+  });
 
   const rows: Record<string, string>[] = [];
   for (let i = 1; i < lines.length; i++) {
@@ -327,7 +333,8 @@ export function parseCsvContent(content: string): { headers: string[]; rows: Rec
     if (vals.length === 0 || (vals.length === 1 && !vals[0])) continue;
     const rowObj: Record<string, string> = {};
     headers.forEach((h, index) => {
-      rowObj[h] = vals[index] ? vals[index].replace(/^["']|["']$/g, "").trim() : "";
+      const value = vals[index] ? vals[index].replace(/^["']|["']$/g, "").trim() : "";
+      if (value || !rowObj[h]) rowObj[h] = value;
     });
     rows.push(rowObj);
   }

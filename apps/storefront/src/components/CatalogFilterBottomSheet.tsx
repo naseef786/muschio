@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { Check, ChevronDown, RotateCcw, X } from "lucide-react";
 import { customerCopy } from "../lib/customer-copy";
 
@@ -20,6 +20,7 @@ export interface CatalogSortOption {
 }
 
 interface CatalogFilterBottomSheetProps {
+  showOnDesktop?: boolean;
   open: boolean;
   onClose: () => void;
   locale: "en" | "ar";
@@ -91,6 +92,7 @@ function CollapsibleSection({
 }
 
 export function CatalogFilterBottomSheet({
+  showOnDesktop = false,
   open,
   onClose,
   locale,
@@ -122,21 +124,34 @@ export function CatalogFilterBottomSheet({
   onClearAll,
 }: CatalogFilterBottomSheetProps) {
   const isAr = locale === "ar";
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
 
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement as HTMLElement | null;
     document.body.style.overflow = "hidden";
+    dialogRef.current?.querySelector<HTMLElement>("button")?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") closeRef.current();
+      if (event.key === "Tab") {
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select, [tabindex='0']") || [])
+          .filter((element) => element.getClientRects().length > 0);
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -146,16 +161,18 @@ export function CatalogFilterBottomSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[2px] md:hidden"
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[2px] ${showOnDesktop ? "md:items-center md:p-6" : "md:hidden"}`}
       onClick={onClose}
       dir={isAr ? "rtl" : "ltr"}
     >
       <div
+        ref={dialogRef}
+        style={showOnDesktop ? { maxWidth: 576 } : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={c("Filter Fragrances", "تصفية العطور")}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-luxury-borderBold bg-luxury-canvas shadow-[0_-18px_48px_rgba(0,0,0,0.22)] animate-slide-up"
+        className={`flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-luxury-borderBold bg-luxury-canvas shadow-[0_-18px_48px_rgba(0,0,0,0.22)] animate-slide-up ${showOnDesktop ? "md:max-w-xl md:rounded-3xl md:border" : ""}`}
       >
         {/* Drag Handle */}
         <div className="flex justify-center pt-2.5 pb-1 shrink-0">

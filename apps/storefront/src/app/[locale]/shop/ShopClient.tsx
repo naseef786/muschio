@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { muschioApi } from "../../../lib/api";
 import { customerCopy } from "../../../lib/customer-copy";
 import { subscribeCatalogUpdates } from "../../../lib/catalog-updates";
@@ -55,7 +55,7 @@ export function ShopClient({
   const ITEMS_PER_PAGE = 12;
   const [currentPage, setCurrentPage] = useState<number>(() => {
     const p = Number(searchParams.page);
-    return Number.isFinite(p) && p > 0 ? p : 1;
+    return Number.isInteger(p) && p > 0 ? p : 1;
   });
 
   const [selectedBrandType, setSelectedBrandType] = useState<string | null>(
@@ -291,12 +291,26 @@ export function ShopClient({
       });
   }, [catalog, selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly, availability, minPrice, maxPrice]);
 
-  // Reset page to 1 whenever any filter or sort option changes
+  // Preserve deep-linked pagination, including React's development effect replay.
+  const filterKey = JSON.stringify([selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly, availability, minPrice, maxPrice]);
+  const previousFilters = useRef(filterKey);
   useEffect(() => {
-    setCurrentPage(1);
-  }, [selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly, availability, minPrice, maxPrice]);
+    if (previousFilters.current !== filterKey) setCurrentPage(1);
+    previousFilters.current = filterKey;
+  }, [filterKey]);
 
   const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE) || 1;
+  const paginationHref = (page: number) => {
+    const query = new URLSearchParams();
+    const filters: Record<string, string | null> = {
+      brandType: selectedBrandType, brand: selectedBrand, family: selectedFamily,
+      profile: selectedProfile, tag: selectedTag, collection: selectedCollection,
+      search, deal: dealOnly ? "true" : null,
+    };
+    for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+    if (page > 1) query.set("page", String(page));
+    return `/${locale}/shop${query.size ? `?${query}` : ""}`;
+  };
 
   const paginated = useMemo(() => {
     const safePage = Math.min(Math.max(1, currentPage), totalPages);
@@ -788,10 +802,13 @@ export function ShopClient({
 
                 <div className="flex items-center gap-1.5 flex-wrap justify-center">
                   {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                    <button
+                    <a
                       key={pageNum}
-                      type="button"
-                      onClick={() => {
+                      href={paginationHref(pageNum)}
+                      aria-current={currentPage === pageNum ? "page" : undefined}
+                      onClick={(event) => {
+                        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                        event.preventDefault();
                         setCurrentPage(pageNum);
                         window.scrollTo({ top: 0, behavior: "smooth" });
                       }}
@@ -801,7 +818,7 @@ export function ShopClient({
                         }`}
                     >
                       {pageNum}
-                    </button>
+                    </a>
                   ))}
                 </div>
 

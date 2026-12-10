@@ -1,3 +1,4 @@
+import { getCatalogSlugRedirect } from "@muschio/api";
 import React, { cache } from "react";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -21,7 +22,7 @@ export async function generateMetadata({
   params: Promise<{ locale: "en" | "ar"; slug: string }>;
 }): Promise<Metadata> {
   const { locale, slug } = await params;
-  const cleanSlug = decodeURIComponent(slug).trim();
+  const cleanSlug = slug.trim();
   const brand = await getBrandBySlug(cleanSlug).catch(() => null);
 
   if (!brand) {
@@ -41,8 +42,8 @@ export async function generateMetadata({
   return buildLocalizedMetadata({
     locale,
     path: `/brands/${brand.slug}`,
-    title: locale === "ar" ? `${brand.name} للعطور | موسكيو` : `${brand.name} Perfumes | Muschio`,
-    description: description || (locale === "ar"
+    title: (locale === "ar" ? brand.metaTitleAr || brand.metaTitleEn : brand.metaTitleEn || brand.metaTitleAr) || (locale === "ar" ? `${brand.name} للعطور | موسكيو` : `${brand.name} Perfumes | Muschio`),
+    description: (locale === "ar" ? brand.metaDescriptionAr || brand.metaDescriptionEn : brand.metaDescriptionEn || brand.metaDescriptionAr) || description || (locale === "ar"
       ? `اكتشف عطور ${brand.name} المتوفرة لدى موسكيو.`
       : `Discover ${brand.name} fragrances, the house story, and the collection available at Muschio.`),
     image: brand.heroImageUrl || brand.logoUrl,
@@ -64,7 +65,7 @@ export default async function BrandDetailPage(
   const isAr = locale === "ar";
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
 
-  const cleanSlug = decodeURIComponent(slug).trim();
+  const cleanSlug = slug.trim();
 
   let brand: any = null;
   try {
@@ -82,7 +83,7 @@ export default async function BrandDetailPage(
   }
 
   if (!brand) {
-    const canonicalBrandSlug = resolveBrandSlug(cleanSlug);
+    const canonicalBrandSlug = await getCatalogSlugRedirect("brand", cleanSlug) || resolveBrandSlug(cleanSlug);
     if (canonicalBrandSlug && canonicalBrandSlug !== cleanSlug) {
       permanentRedirect(`/${locale}/brands/${canonicalBrandSlug}`);
     }
@@ -90,6 +91,8 @@ export default async function BrandDetailPage(
   }
 
   const products = brand.products || [];
+
+  if (slug !== brand.slug) permanentRedirect(`/${locale}/brands/${brand.slug}`);
 
   const breadcrumbJsonLd = generateBreadcrumbJsonLd([
     { name: isAr ? "الرئيسية" : "Home", url: `/${locale}` },

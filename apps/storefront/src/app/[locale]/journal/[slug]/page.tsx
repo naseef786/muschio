@@ -22,7 +22,7 @@ export async function generateMetadata({
   params: Promise<{ locale: "en" | "ar"; slug: string }>;
 }): Promise<Metadata> {
   const { locale, slug } = await params;
-  const cleanSlug = decodeURIComponent(slug).trim();
+  const cleanSlug = slug.trim();
   const post = await getPostBySlug(cleanSlug).catch(() => null);
 
   if (!post) {
@@ -77,7 +77,7 @@ export default async function JournalDetailPage(
   const isAr = locale === "ar";
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
 
-  const cleanSlug = decodeURIComponent(slug).trim();
+  const cleanSlug = slug.trim();
 
   let post: any = null;
   try {

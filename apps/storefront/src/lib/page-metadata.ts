@@ -4,6 +4,7 @@ import { SITE_URL } from "./site-url";
 export type StorefrontLocale = "en" | "ar";
 
 export const privateRouteMetadata: Metadata = {
+  alternates: { canonical: null, languages: {} },
   robots: {
     index: false,
     follow: false,
@@ -15,6 +16,20 @@ export const privateRouteMetadata: Metadata = {
     },
   },
 };
+
+export function buildShopMetadata(locale: StorefrontLocale, query: Record<string, string | string[] | undefined>) {
+  const pageValue = Number(query.page);
+  const page = Number.isInteger(pageValue) && pageValue > 1 ? pageValue : 1;
+  const filtered = ["search", "brandType", "family", "brand", "profile", "scentProfile", "tag", "tagSlug", "collection", "deal"]
+    .some((key) => Boolean(query[key]));
+  const path = !filtered && page > 1 ? `/shop?page=${page}` : "/shop";
+  const title = locale === "ar" ? "تسوق العطور | موسكيو" : "Shop Niche & Luxury Perfumes | Muschio";
+  return buildLocalizedMetadata({
+    locale, path, index: !filtered,
+    title: page > 1 ? `${title} — ${locale === "ar" ? "صفحة" : "Page"} ${page}` : title,
+    description: locale === "ar" ? "تسوق مجموعة موسكيو من العطور النيش والعطور الفاخرة." : "Shop Muschio's collection of niche perfumes, rare extraits, and luxury fragrances.",
+  });
+}
 
 type LocalizedMetadataOptions = {
   locale: StorefrontLocale;
@@ -35,6 +50,17 @@ function absoluteUrl(value: string) {
   return `${SITE_URL}${value.startsWith("/") ? value : `/${value}`}`;
 }
 
+export function languageAlternates(path: string) {
+  const routePath = normalizePath(path);
+  return {
+    en: `${SITE_URL}/en${routePath}`,
+    ar: `${SITE_URL}/ar${routePath}`,
+    "en-AE": `${SITE_URL}/en${routePath}`,
+    "ar-AE": `${SITE_URL}/ar${routePath}`,
+    "x-default": `${SITE_URL}/en${routePath}`,
+  };
+}
+
 export function buildLocalizedMetadata({
   locale,
   path,
@@ -45,24 +71,14 @@ export function buildLocalizedMetadata({
 }: LocalizedMetadataOptions): Metadata {
   const routePath = normalizePath(path);
   const canonical = `${SITE_URL}/${locale}${routePath}`;
-  const socialImage = image ? absoluteUrl(image) : undefined;
+  const socialImage = absoluteUrl(image && !image.includes("placeholder") ? image : "/icon.png");
 
   return {
-    title,
+    title: { absolute: title },
     description,
     alternates: {
       canonical,
-      languages: {
-        en: `${SITE_URL}/en${routePath}`,
-        ar: `${SITE_URL}/ar${routePath}`,
-        "en-AE": `${SITE_URL}/en${routePath}`,
-        "ar-AE": `${SITE_URL}/ar${routePath}`,
-        "en-SA": `${SITE_URL}/en${routePath}`,
-        "ar-SA": `${SITE_URL}/ar${routePath}`,
-        "en-KW": `${SITE_URL}/en${routePath}`,
-        "ar-KW": `${SITE_URL}/ar${routePath}`,
-        "x-default": `${SITE_URL}/en${routePath}`,
-      },
+      languages: index ? languageAlternates(routePath) : {},
     },
     robots: {
       index,
@@ -79,7 +95,7 @@ export function buildLocalizedMetadata({
       ...(socialImage ? { images: [{ url: socialImage }] } : {}),
     },
     twitter: {
-      card: socialImage ? "summary_large_image" : "summary",
+      card: image && !image.includes("placeholder") ? "summary_large_image" : "summary",
       title,
       description,
       ...(socialImage ? { images: [socialImage] } : {}),

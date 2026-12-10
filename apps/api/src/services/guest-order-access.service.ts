@@ -882,11 +882,13 @@ export class GuestOrderAccessService {
     const shippingAmount = Number(order.shippingAmount ?? 0);
     const taxAmount = Number(order.taxAmount ?? 0);
     const totalAmount = Number(order.totalAmount ?? 0);
-    const codFeeAmount = Math.max(0, Number((totalAmount - (subtotal - discountAmount + shippingAmount)).toFixed(2)));
     const primaryPayment = order.payments?.[0] || order.paymentDetails || null;
     const paymentMethod = String(order.paymentMethod || primaryPayment?.provider || "CASH_ON_DELIVERY");
     const paymentStatus = String(order.paymentStatus || primaryPayment?.status || "INITIATED");
     const isCod = paymentMethod === "CASH_ON_DELIVERY";
+    const codFeeAmount = isCod
+      ? Math.max(0, Number((totalAmount - (subtotal - discountAmount + shippingAmount)).toFixed(2)))
+      : 0;
     const isPaid = paymentStatus === "CAPTURED" || ["PAID", "FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status);
 
     const addr = order.shippingAddress || {};

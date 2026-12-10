@@ -35,6 +35,7 @@ interface BulkCsvModalProps {
   onClose: () => void;
   existingBrands: BrandItem[];
   existingNotes: NoteItem[];
+  existingProducts?: ProductItem[];
   onImportSuccess: (
     newProducts: ProductItem[],
     newBrands: BrandItem[],
@@ -47,6 +48,7 @@ export function BulkCsvModal({
   onClose,
   existingBrands,
   existingNotes,
+  existingProducts = [],
   onImportSuccess,
 }: BulkCsvModalProps) {
   const [mode, setMode] = useState<"upload" | "paste">("upload");
@@ -106,6 +108,14 @@ export function BulkCsvModal({
 
     const existingBrandMap = new Map(existingBrands.map((b) => [b.name.toLowerCase().trim(), b]));
     const existingNoteMap = new Map(existingNotes.map((n) => [n.nameEn.toLowerCase().trim(), n]));
+    const existingProductBySlug = new Map(existingProducts.filter((p) => p.slug).map((p) => [p.slug.toLowerCase().trim(), p]));
+    const existingProductBySku = new Map<string, ProductItem>();
+    for (const p of existingProducts) {
+      if (p.sku) existingProductBySku.set(p.sku.toLowerCase().trim(), p);
+      for (const v of p.variants || []) {
+        if (v.sku) existingProductBySku.set(v.sku.toLowerCase().trim(), p);
+      }
+    }
 
     const newBrandsMap = new Map<string, BrandItem>();
     const newNotesMap = new Map<string, NoteItem>();
@@ -221,13 +231,21 @@ export function BulkCsvModal({
         slug = slugify(`${brand}-${nameEn}`);
       }
 
-      let metaTitle = r["metaTitle"] || "";
-      if (!metaTitle && autoGenerateSeo && nameEn) {
+      const existingMatch =
+        (slug ? existingProductBySlug.get(slug.toLowerCase().trim()) : undefined) ||
+        existingProductBySku.get(sku.toLowerCase().trim());
+
+      let metaTitle = (r["metaTitle"] || "").trim();
+      if (!metaTitle && existingMatch?.metaTitle) {
+        metaTitle = existingMatch.metaTitle;
+      } else if (!metaTitle && autoGenerateSeo && nameEn && !existingMatch) {
         metaTitle = generateProductMetaTitle(nameEn, brand);
       }
 
-      let metaDescription = r["metaDescription"] || "";
-      if (!metaDescription && autoGenerateSeo && nameEn) {
+      let metaDescription = (r["metaDescription"] || "").trim();
+      if (!metaDescription && existingMatch?.metaDescription) {
+        metaDescription = existingMatch.metaDescription;
+      } else if (!metaDescription && autoGenerateSeo && nameEn && !existingMatch) {
         metaDescription = generateProductMetaDescription(nameEn, brand, concentration, topNotes);
       }
 
@@ -385,7 +403,7 @@ export function BulkCsvModal({
       warningCount,
       errorCount,
     };
-  }, [csvContent, autoGenerateSeo, existingBrands, existingNotes]);
+  }, [csvContent, autoGenerateSeo, existingBrands, existingNotes, existingProducts]);
 
   // Execute Import
   const handleExecuteImport = async () => {

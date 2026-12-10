@@ -245,6 +245,10 @@ model Brand {
   logoUrl         String?
   heroImageUrl    String?
   countryOfOrigin String?
+  metaTitleEn      String?
+  metaTitleAr      String?
+  metaDescriptionEn String? @db.Text
+  metaDescriptionAr String? @db.Text
   isFeatured      Boolean       @default(false)
   products        Product[]
   contentNodes    ContentNode[]
@@ -509,6 +513,10 @@ model Product {
   taglineAr        String?
   descriptionEn    String              @db.Text
   descriptionAr    String              @db.Text
+  metaTitleEn      String?
+  metaTitleAr      String?
+  metaDescriptionEn String?             @db.Text
+  metaDescriptionAr String?             @db.Text
   brandId          String
   brand            Brand               @relation(fields: [brandId], references: [id], onDelete: Restrict)
   scentFamilyId    String?

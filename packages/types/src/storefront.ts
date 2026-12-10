@@ -1,5 +1,14 @@
 import { z } from "zod/v3";
 
+export const SearchTermSchema = z.string().trim().min(2).max(100);
+
+export const SeoMetadataInputSchema = z.object({
+  metaTitleEn: z.string().trim().nullable().optional(),
+  metaTitleAr: z.string().trim().nullable().optional(),
+  metaDescriptionEn: z.string().trim().nullable().optional(),
+  metaDescriptionAr: z.string().trim().nullable().optional(),
+});
+
 const BannerButtonPlacementSchema = z.enum(["COPY", "ABOVE_IMAGE", "BELOW_IMAGE", "HIDDEN"]);
 
 export const BannerContentLayoutSchema = z.object({
@@ -36,6 +45,13 @@ export const BannerContentLayoutSchema = z.object({
 });
 
 export type BannerContentLayout = z.infer<typeof BannerContentLayoutSchema>;
+
+// Campaign copy, links, scheduling and device visibility remain slide-specific.
+export const GlobalHeroDesignSchema = BannerContentLayoutSchema.omit({ bannerLinkUrl: true }).extend({
+  mobileImagePosition: z.enum(["TOP", "BOTTOM"]),
+  desktopImagePosition: z.enum(["LEFT", "RIGHT"]),
+});
+export type GlobalHeroDesign = z.infer<typeof GlobalHeroDesignSchema>;
 
 export const HeroSectionConfigSchema = z.object({
   autoplay: z.boolean().optional(),

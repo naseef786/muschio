@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
 import { EmailService } from "./email.service";
+import { emailParagraph, emailDetails, emailButton } from "./email-template";
 import { applicationEnvironment } from "../config/runtime-env";
 import { ApiError } from "../middleware/error-handler";
 import { signingSecret } from "../middleware/storefront-auth";
@@ -746,83 +747,28 @@ export class NotificationService {
     trackingNumber?: string | null;
     manualConfirmationReference?: string | null;
     otpCode?: string | null;
+    referenceLabel?: string;
+    category?: string;
   }): string {
     const e = EmailService.escapeHtml;
     const isAr = params.locale === "ar";
-    const dir = isAr ? "rtl" : "ltr";
-    const align = isAr ? "right" : "left";
-    const safeRefRows: string[] = [];
-    if (params.otpCode) {
-      safeRefRows.push(
-        `<tr><td style="padding:8px 0;color:#8D867C;font-size:12px;">${isAr ? "رمز التحقق" : "Verification Code"}</td><td style="padding:8px 0;color:#111111;font-family:monospace;font-size:20px;letter-spacing:0.25em;font-weight:700;text-align:${isAr ? "left" : "right"};">${e(params.otpCode)}</td></tr>`,
-      );
-    }
-    if (params.orderNumber) {
-      safeRefRows.push(
-        `<tr><td style="padding:6px 0;color:#8D867C;font-size:12px;">${isAr ? "رقم الطلب" : "Order Reference"}</td><td style="padding:6px 0;color:#111111;font-family:monospace;font-weight:700;text-align:${isAr ? "left" : "right"};">${e(params.orderNumber)}</td></tr>`,
-      );
-    }
-    if (params.trackingNumber) {
-      safeRefRows.push(
-        `<tr><td style="padding:6px 0;color:#8D867C;font-size:12px;">${isAr ? "رقم التتبع" : "Tracking"}</td><td style="padding:6px 0;color:#111111;font-family:monospace;text-align:${isAr ? "left" : "right"};">${e(params.trackingNumber)}</td></tr>`,
-      );
-    }
-    if (params.voucherCode) {
-      safeRefRows.push(
-        `<tr><td style="padding:6px 0;color:#8D867C;font-size:12px;">${isAr ? "رمز القسيمة" : "Voucher Code"}</td><td style="padding:6px 0;color:#111111;font-family:monospace;font-weight:700;text-align:${isAr ? "left" : "right"};">${e(params.voucherCode)}</td></tr>`,
-      );
-    }
-    if (params.manualConfirmationReference) {
-      safeRefRows.push(
-        `<tr><td style="padding:6px 0;color:#8D867C;font-size:12px;">${isAr ? "مرجع التأكيد" : "Settlement Reference"}</td><td style="padding:6px 0;color:#111111;font-family:monospace;text-align:${isAr ? "left" : "right"};">${e(params.manualConfirmationReference)}</td></tr>`,
-      );
-    }
-
-    return `<!DOCTYPE html>
-<html lang="${isAr ? "ar" : "en"}" dir="${dir}">
-<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /></head>
-<body style="margin:0;padding:24px 12px;background:#F4F0E8;font-family:'Helvetica Neue',Arial,sans-serif;color:#111111;">
-  <div dir="${dir}" style="max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #E5DEC9;">
-    <div style="background:#0E0E0E;color:#FAF7F0;padding:26px 24px;text-align:center;">
-      <div style="font-family:Georgia,serif;font-size:22px;letter-spacing:0.28em;text-transform:uppercase;">MUSCHIO</div>
-      <div style="font-size:10px;letter-spacing:0.18em;color:#C5A265;text-transform:uppercase;margin-top:6px;">
-        ${isAr ? "تحديث رسمي بخصوص طلبك · الإمارات" : "HAUTE PARFUMERIE · UAE CLIENT CONCIERGE"}
-      </div>
-    </div>
-    <div style="padding:28px 24px;text-align:${align};">
-      <div style="display:inline-block;padding:5px 10px;background:#FAF7F0;border:1px solid #D8CEB6;font-size:11px;font-family:monospace;color:#5A4B2C;margin-bottom:14px;">
-        ${e(params.stateBadge)}
-      </div>
-      <h1 style="font-family:Georgia,serif;font-size:21px;font-weight:normal;margin:0 0 14px 0;color:#111111;">
-        ${e(params.title)}
-      </h1>
-      <p style="font-size:14px;line-height:1.65;color:#2E2C29;margin:0 0 16px 0;">
-        ${isAr ? `مرحباً ${e(params.customerName)}،` : `Dear ${e(params.customerName)},`}
-      </p>
-      <p style="font-size:14px;line-height:1.65;color:#2E2C29;margin:0 0 18px 0;">
-        ${e(params.body)}
-      </p>
-      ${
-        safeRefRows.length > 0
-          ? `<table role="presentation" style="width:100%;border-collapse:collapse;background:#FAF7F0;border:1px solid #ECE5D3;padding:12px 16px;margin:0 0 18px 0;"><tbody>${safeRefRows.join("")}</tbody></table>`
-          : ""
-      }
-      <p style="font-size:13px;line-height:1.6;color:#5A554E;margin:0 0 24px 0;">
-        <strong>${isAr ? "الخطوة التالية:" : "Next Step:"}</strong> ${e(params.nextStep)}
-      </p>
-      <div style="text-align:center;margin:24px 0 8px 0;">
-        <a href="${e(params.ctaUrl)}" style="display:inline-block;background:#111111;color:#FFFFFF;text-decoration:none;padding:12px 26px;font-size:12px;letter-spacing:0.14em;text-transform:uppercase;">
-          ${e(params.ctaLabel)}
-        </a>
-      </div>
-    </div>
-    <div style="background:#FAF7F0;border-top:1px solid #ECE5D3;padding:16px 24px;text-align:center;font-size:11px;color:#787168;line-height:1.6;">
-      ${isAr ? "رسالة معاملة رسمية من مسكيو · للرد تواصل عبر:" : "Transactional service notice from Muschio UAE · Reply or write to:"}
-      <a href="mailto:${e(EmailService.getReplyToEmail())}" style="color:#111111;">${e(EmailService.getReplyToEmail())}</a>
-    </div>
-  </div>
-</body>
-</html>`;
+    const rows: Array<[string, unknown]> = [
+      [params.referenceLabel || (isAr ? "رقم الطلب" : "Order number"), params.orderNumber],
+      [isAr ? "رقم التتبع" : "Tracking number", params.trackingNumber],
+      [isAr ? "رمز القسيمة" : "Voucher code", params.voucherCode],
+      [isAr ? "مرجع التأكيد" : "Payment reference", params.manualConfirmationReference],
+    ];
+    return EmailService.renderBrandedEmail({
+      locale: params.locale, title: params.title, preview: params.body,
+      category: params.category || (isAr ? "تحديث الطلب" : "Order update"),
+      bodyHtml: `<p style="display:inline-block;margin:0 0 20px;padding:6px 10px;background:#f5f5f3;border:1px solid #e5e5e5;border-radius:6px;font-size:13px;line-height:1.5;color:#404040;">${e(params.stateBadge)}</p>`
+        + emailParagraph(isAr ? `مرحباً ${params.customerName}،` : `Hi ${params.customerName},`)
+        + emailParagraph(params.body)
+        + (params.otpCode ? `<div style="margin:24px 0;padding:20px;background:#f5f5f3;border:1px solid #e5e5e5;border-radius:8px;text-align:center;"><p style="margin:0 0 10px;font-size:13px;color:#666;">${isAr ? "رمز التحقق" : "Verification code"}</p><p dir="ltr" style="margin:0;font-family:monospace;font-size:28px;line-height:1.4;letter-spacing:5px;font-weight:700;color:#171717;">${e(params.otpCode)}</p></div>` : "")
+        + emailDetails(rows, params.locale)
+        + `<h2 style="margin:24px 0 12px;font-size:17px;line-height:1.4;">${isAr ? "الخطوة التالية" : "What happens next"}</h2>`
+        + emailParagraph(params.nextStep) + emailButton(params.ctaLabel, params.ctaUrl),
+    });
   }
 
   /**
@@ -910,7 +856,9 @@ export class NotificationService {
     if (def.sendEmail && cleanEmail) {
       const htmlBody = this.renderTransactionalHtml({
         locale,
-        orderNumber: ctx.orderNumber,
+        orderNumber: params.eventType === "SUPPORT_HUMAN_REPLY" ? ctx.conversationCode || ctx.orderNumber : ctx.orderNumber,
+        referenceLabel: params.eventType === "SUPPORT_HUMAN_REPLY" ? (isAr ? "مرجع الدعم" : "Support reference") : undefined,
+        category: params.eventType === "SUPPORT_HUMAN_REPLY" ? (isAr ? "دعم العملاء" : "Customer support") : undefined,
         customerName: cleanPublicText(ctx.customerName, isAr ? "عميلنا العزيز" : "Esteemed Client"),
         title,
         stateBadge,
@@ -923,7 +871,7 @@ export class NotificationService {
         manualConfirmationReference: ctx.manualConfirmationReference,
         otpCode: ctx.otpCode,
       });
-      const textBody = `${title}\n\n${body}\n\n${isAr ? "الخطوة التالية" : "Next Step"}: ${nextStep}\n${ctaLabel}: ${absoluteActionUrl}`;
+      const textBody = EmailService.stripHtmlToText(htmlBody);
 
       outboxJob = await prisma.notificationOutbox.upsert({
         where: { eventKey: `${params.eventKey}:email` },
@@ -1227,7 +1175,7 @@ export class NotificationService {
       locale,
       actionPath: params.conversation.orderNumber
         ? undefined
-        : `/${locale}/account`,
+        : `/${locale}/${params.conversation.customerId ? "account" : "contact"}`,
     };
 
     return this.enqueueAndDispatch({

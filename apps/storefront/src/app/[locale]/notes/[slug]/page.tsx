@@ -1,3 +1,4 @@
+import { getCatalogSlugRedirect } from "@muschio/api";
 import React, { cache } from "react";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -20,7 +21,7 @@ export async function generateMetadata({
   params: Promise<{ locale: "en" | "ar"; slug: string }>;
 }): Promise<Metadata> {
   const { locale, slug } = await params;
-  const cleanSlug = decodeURIComponent(slug).trim();
+  const cleanSlug = slug.trim();
   const noteData = await getNoteBySlug(cleanSlug).catch(() => null);
   const note = noteData?.note;
 
@@ -43,8 +44,8 @@ export async function generateMetadata({
   return buildLocalizedMetadata({
     locale,
     path: `/notes/${canonicalSlug}`,
-    title: locale === "ar" ? `${name}: نوتة عطرية | موسكيو` : `${name} Fragrance Note | Muschio`,
-    description: description || (locale === "ar"
+    title: (locale === "ar" ? note.metaTitleAr || note.metaTitleEn : note.metaTitleEn || note.metaTitleAr) || (locale === "ar" ? `${name}: نوتة عطرية | موسكيو` : `${name} Fragrance Note | Muschio`),
+    description: (locale === "ar" ? note.metaDescriptionAr || note.metaDescriptionEn : note.metaDescriptionEn || note.metaDescriptionAr) || description || (locale === "ar"
       ? `تعرف على نوتة ${name} واكتشف العطور التي تبرزها لدى موسكيو.`
       : `Learn about the ${name} fragrance note and discover Muschio perfumes that feature it.`),
     image: note.heroImageUrl || note.thumbnailUrl,
@@ -66,7 +67,7 @@ export default async function NoteDetailPage(
   const isAr = locale === "ar";
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
 
-  const cleanSlug = decodeURIComponent(slug).trim();
+  const cleanSlug = slug.trim();
 
   let noteData: any = null;
   let perfumesData: any = null;
@@ -96,7 +97,7 @@ export default async function NoteDetailPage(
   }
 
   if (!noteData) {
-    const canonicalNoteSlug = resolveNoteSlug(cleanSlug);
+    const canonicalNoteSlug = await getCatalogSlugRedirect("note", cleanSlug) || resolveNoteSlug(cleanSlug);
     if (canonicalNoteSlug && canonicalNoteSlug !== cleanSlug) {
       permanentRedirect(`/${locale}/notes/${canonicalNoteSlug}`);
     }
@@ -104,6 +105,7 @@ export default async function NoteDetailPage(
   }
 
   const note = (noteData as any).note || noteData;
+  if (note.slugEn && slug !== note.slugEn) permanentRedirect(`/${locale}/notes/${note.slugEn}`);
   const relatedNotes = (noteData as any).relatedNotes || [];
   const products = perfumesData?.products || [];
 

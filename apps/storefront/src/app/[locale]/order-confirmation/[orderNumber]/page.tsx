@@ -1046,16 +1046,15 @@ export default function OrderStatusPage(
                 <Download size={13} />
                 <span>{c("Download Receipt", "تنزيل الإيصال")}</span>
               </a>
-              <button
-                type="button"
-                onClick={() => {
-                  if (typeof window !== "undefined") window.print();
-                }}
+              <a
+                href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale })}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="w-full py-2.5 px-3 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-xs text-neutral-700 dark:text-neutral-300 font-sans uppercase tracking-wider flex items-center justify-center gap-2 rounded-sm transition-colors"
               >
                 <Printer size={13} />
-                <span>{c("Print Receipt", "طباعة الإيصال")}</span>
-              </button>
+                <span>{c("View & Print Receipt", "عرض وطباعة الإيصال")}</span>
+              </a>
             </div>
           </div>
         </div>

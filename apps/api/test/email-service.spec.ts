@@ -152,7 +152,7 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
   // 5. Luxury Order Confirmation
   // -------------------------------------------------------------------------
   describe("Customer Order Confirmation Template", () => {
-    it("generates branded order confirmation with exact VAT and GCC courier details", async () => {
+    it("generates branded order confirmation with stored totals and clear order details", async () => {
       const sendSpy = vi.spyOn(EmailService, "sendEmail").mockResolvedValue({
         success: true,
         simulated: true,
@@ -198,9 +198,10 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       expect(callArgs.html).toContain("Boadicea the Victorious");
       expect(callArgs.html).toContain("Blue Sapphire Supercharged");
       expect(callArgs.html).toContain("1,850.00");
-      expect(callArgs.html).toContain("Complimentary");
+      expect(callArgs.html).not.toContain("Complimentary");
+      expect(callArgs.html).toContain("88.10 AED");
       expect(callArgs.html).toContain("current return policy");
-      expect(callArgs.html).toContain("Track Order Status Live");
+      expect(callArgs.html).toContain("View your order");
       expect(callArgs.html).toContain("DXB-2026-7788");
     });
 
@@ -279,7 +280,7 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       expect(args.html).toContain("Hamdan Al Nahyan");
       expect(args.html).toContain("Clive Christian");
       expect(args.html).toContain("Abu Dhabi");
-      expect(args.html).toContain("Open Fulfillment Console");
+      expect(args.html).toContain("View in Admin");
     });
   });
 
@@ -308,14 +309,14 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       const clientCall = sendSpy.mock.calls[0][0];
       expect(clientCall.to).toBe("client@muschio.ae");
       expect(clientCall.subject).toContain("DXB-2026-0005");
-      expect(clientCall.html).toContain("Order Cancellation Notice");
+      expect(clientCall.html).toContain("Your order has been cancelled");
       expect(clientCall.html).toContain("Zayed Al Marri");
 
       // 2. Admin Alert
       const adminCall = sendSpy.mock.calls[1][0];
       expect(adminCall.to).toBe("concierge@muschio.ae");
-      expect(adminCall.subject).toContain("Immediate Halt Required");
-      expect(adminCall.html).toContain("courier pickup is halted");
+      expect(adminCall.subject).toContain("Review required");
+      expect(adminCall.html).toContain("stop any pending fulfilment");
     });
   });
 
@@ -357,7 +358,7 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       expect(sendSpy).toHaveBeenCalledTimes(2);
       const alertArgs = sendSpy.mock.calls[1][0];
       expect(alertArgs.to).toBe("concierge@muschio.ae");
-      expect(alertArgs.subject).toContain("VIP ENQUIRY");
+      expect(alertArgs.subject).toContain("CONTACT ENQUIRY");
       expect(alertArgs.html).toContain("Roja Parfums &amp; Vintage Ouds");
     });
   });
@@ -401,8 +402,9 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       expect(args.html).toContain("RET-2026-0042");
       expect(args.html).toContain("DXB-2026-5544");
       expect(args.html).toContain("Amouage Interlude 53");
-      expect(args.html).toContain("Luxury Store Credit (+5% VIP Bonus)");
-      expect(args.html).toContain("original wax seal unopened");
+      expect(args.html).toContain("Store credit");
+      expect(args.html).toContain("current return policy");
+      expect(args.html).not.toContain("+5%");
     });
 
     it("notifies customer on status progression through collection and inspection", async () => {
@@ -424,7 +426,7 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       expect(sendSpy).toHaveBeenCalledOnce();
       const args = sendSpy.mock.calls[0][0];
       expect(args.to).toBe("collector@dubai.ae");
-      expect(args.subject).toContain("Collection Scheduled");
+      expect(args.subject).toContain("Collection scheduled");
       expect(args.html).toContain("Muschio White-Glove VIP Courier");
       expect(args.html).toContain("TRK-REV-998811");
     });
@@ -451,11 +453,11 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       expect(sendSpy).toHaveBeenCalledOnce();
       const args = sendSpy.mock.calls[0][0];
       expect(args.to).toBe("collector@dubai.ae");
-      expect(args.subject).toContain("Store Credit Voucher: 1450.00 AED");
+      expect(args.subject).toContain("Store Credit Voucher: 1,450.00 AED");
       expect(args.html).toContain("CREDIT-VCH-882190");
-      expect(args.html).toContain("1450.00 AED");
-      expect(args.html).toContain("Valid for 12 months");
-      expect(args.html).toContain("Zero minimum spend");
+      expect(args.html).toContain("1,450.00 AED");
+      expect(args.html).not.toContain("Valid for 12 months");
+      expect(args.html).not.toContain("Zero minimum spend");
     });
 
     it("dispatches original payment refund notice with bank clearance window", async () => {
@@ -480,7 +482,7 @@ describe("Senior Fullstack Audit: Enterprise Email Service & Transactional Notif
       expect(args.to).toBe("guest@dubai.ae");
       expect(args.subject).toContain("Refund Processed: 950.00 AED");
       expect(args.html).toContain("950.00 AED");
-      expect(args.html).toContain("3 to 5 business days");
+      expect(args.html).toContain("depends on your payment provider");
     });
   });
 });

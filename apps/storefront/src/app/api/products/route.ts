@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, syncProductVariants, ApiError, AdminService } from "@muschio/api";
+import { validateCatalogSlug, recordCatalogSlugChange, parseSeoMetadataInput, prisma, syncProductVariants, ApiError, AdminService } from "@muschio/api";
 
 export const dynamic = "force-dynamic";
 
@@ -84,6 +84,10 @@ function serializeProduct(p: any) {
     nameAr: p.nameAr || p.nameEn,
     descriptionEn: p.descriptionEn || "",
     descriptionAr: p.descriptionAr || p.descriptionEn || "",
+    metaTitleEn: p.metaTitleEn || "",
+    metaTitleAr: p.metaTitleAr || "",
+    metaDescriptionEn: p.metaDescriptionEn || "",
+    metaDescriptionAr: p.metaDescriptionAr || "",
     brand: p.brand
       ? {
           id: String(p.brand.id),
@@ -384,6 +388,8 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    const seoData = parseSeoMetadataInput(body || {});
+    if (body.slug) validateCatalogSlug(body.slug);
     const resolvedName = String(body.name || body.nameEn || "").trim();
     const resolvedNameAr = String(body.nameAr || body.nameArabic || resolvedName).trim();
 
@@ -586,6 +592,8 @@ export async function POST(req: NextRequest) {
     // If updating an existing product:
     if (targetProduct) {
       const updatedProduct = await prisma.$transaction(async (tx) => {
+        const nextSlug = body.slug ? validateCatalogSlug(body.slug) : targetProduct.slug;
+        await recordCatalogSlugChange(tx, "product", targetProduct.id, targetProduct.slug, nextSlug);
         await syncProductVariants(tx, targetProduct.id, variantsData.map((iv, index) => ({
           ...iv,
           id: rawVariants[index]?.id,
@@ -614,10 +622,12 @@ export async function POST(req: NextRequest) {
         return tx.product.update({
           where: { id: targetProduct.id },
           data: {
+            slug: body.slug ? validateCatalogSlug(body.slug) : targetProduct.slug,
             nameEn: resolvedName,
             nameAr: resolvedNameAr,
             descriptionEn: String(body.descriptionEn || resolvedName).trim(),
             descriptionAr: String(body.descriptionAr || resolvedNameAr || resolvedName).trim(),
+            ...seoData,
             brandId: brand.id,
             scentFamilyId: scentFamily?.id,
             concentration: validConcentration,
@@ -675,6 +685,7 @@ export async function POST(req: NextRequest) {
         nameAr: resolvedNameAr,
         descriptionEn: String(body.descriptionEn || resolvedName).trim(),
         descriptionAr: String(body.descriptionAr || resolvedNameAr || resolvedName).trim(),
+        ...seoData,
         brandId: brand.id,
         scentFamilyId: scentFamily?.id,
         concentration: validConcentration,

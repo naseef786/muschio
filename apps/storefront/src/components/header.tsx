@@ -120,6 +120,7 @@ export function Header({
   }[en] || en);
   const c = (en: string, arabic: string) => (ar ? repairMojibake(arabic) : readableEn(en));
   const pathname = usePathname();
+  const isSearchPage = /^\/(?:en\/|ar\/)?search\/?$/.test(pathname);
   const router = useRouter();
 
   const [menu, setMenu] = useState(false);
@@ -520,7 +521,7 @@ export function Header({
           </div>
         </div>
 
-        {pathname !== "/search" && (
+        {!isSearchPage && (
           <Link href="/search" className="mobile-search-link" aria-label={c("Search fragrances and brands", "ابحث عن العطور والعلامات التجارية")}>
             <Search size={20} aria-hidden="true" />
             <span>{c("Search fragrances and brands", "ابحث عن العطور والعلامات التجارية")}</span>

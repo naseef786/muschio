@@ -1,3 +1,5 @@
+import { selectInitialProductVariant } from "../../../../lib/product-variant-selection";
+import { getCatalogSlugRedirect } from "@muschio/api";
 import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -17,7 +19,7 @@ export async function generateMetadata({
   params: Promise<{ locale: "en" | "ar"; slug: string }>;
 }): Promise<Metadata> {
   const { locale, slug } = await params;
-  const cleanSlug = decodeURIComponent(slug).trim();
+  const cleanSlug = slug.trim();
   const result = await getProductBySlug(cleanSlug).catch(() => null);
 
   if (!result?.product) {
@@ -47,13 +49,14 @@ export async function generateMetadata({
   const title = customMetaTitle || `${name} by ${product.brand.name} | Muschio`;
   const metaDescription = customMetaDescription || description || `${name} by ${product.brand.name}. Explore available sizes and fragrance details at Muschio.`;
 
-  return buildLocalizedMetadata({
+  const metadata = buildLocalizedMetadata({
     locale,
     path: `/product/${product.slug}`,
     title,
     description: metaDescription,
     image: product.images[0],
   });
+  return { ...metadata, title: { absolute: title } };
 }
 
 export default async function ProductPage(
@@ -73,13 +76,14 @@ export default async function ProductPage(
 
   if (!result || !result.product) {
     // Attempt alias resolution for legacy Google links
-    const canonicalSlug = resolveProductSlug(slug);
+    const canonicalSlug = await getCatalogSlugRedirect("product", slug) || resolveProductSlug(slug);
     if (canonicalSlug && canonicalSlug !== slug) {
       permanentRedirect(`/${locale}/product/${canonicalSlug}`);
     }
     notFound();
   }
 
+  if (slug !== result.product.slug) permanentRedirect(`/${locale}/product/${result.product.slug}`);
   const live = storefrontProduct(result.product);
 
   const brandName = live.brand.name;
@@ -189,9 +193,11 @@ export default async function ProductPage(
       };
     });
 
-  const defaultVariant = product.variants.find((v) => v.isDefault) || product.variants[0];
+  const bottles = product.variants.filter((v) => !v.isSampleVial && v.volumeMl > 5);
+  const commercial = bottles.length ? bottles : product.variants;
+  const defaultVariant = selectInitialProductVariant(commercial);
   const firstVariantPrice = defaultVariant?.price || 0;
-  const inStock = product.variants.some((v) => (v.stockQuantity ?? v.stock ?? 0) > 0);
+  const inStock = Boolean(defaultVariant && defaultVariant.stockQuantity > 0);
 
   const productJsonLd = generateProductJsonLd(
     {

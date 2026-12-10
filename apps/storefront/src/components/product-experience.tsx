@@ -1,5 +1,7 @@
 "use client";
 
+import { selectInitialProductVariant } from "../lib/product-variant-selection";
+
 import React, { useState, useMemo, useEffect } from "react";
 import { muschioApi } from "../lib/api";
 import { subscribeCatalogUpdates } from "../lib/catalog-updates";
@@ -185,15 +187,7 @@ export function ProductExperience({
     });
   }, [product.variants]);
 
-  const initialVariant = useMemo(() => {
-    return (
-      commercialVariants.find((v) => v.isDefault && (v.availableQuantity ?? v.stockQuantity ?? v.stock ?? 1) > 0) ||
-      commercialVariants.find((v) => v.isDefault) ||
-      commercialVariants.find((v) => (v.availableQuantity ?? v.stockQuantity ?? v.stock ?? 1) > 0) ||
-      commercialVariants[0] ||
-      product.variants[0]
-    );
-  }, [commercialVariants, product.variants]);
+  const initialVariant = useMemo(() => selectInitialProductVariant(commercialVariants), [commercialVariants]);
 
   const [selectedVariantId, setSelectedVariantId] = useState(initialVariant?.id);
   useEffect(() => {

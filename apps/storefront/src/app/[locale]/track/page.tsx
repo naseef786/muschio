@@ -1458,14 +1458,15 @@ export default function OrderTrackingPage(
                   <span>{c("Download Receipt", "تنزيل الإيصال")}</span>
                 </a>
 
-                <button
-                  type="button"
-                  onClick={() => window.print()}
+                <a
+                  href={muschioApi.getOrderReceiptUrl(orderData.orderNumber, { locale })}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="py-2.5 px-4 border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:border-neutral-900 dark:hover:border-white text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
                 >
                   <Printer size={13} />
-                  <span>{c("Print Receipt", "طباعة الإيصال")}</span>
-                </button>
+                  <span>{c("View & Print Receipt", "عرض وطباعة الإيصال")}</span>
+                </a>
 
                 <button
                   type="button"

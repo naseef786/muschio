@@ -2,6 +2,8 @@ import { syncProductVariants } from "@muschio/api";
 import { NextRequest, NextResponse, after } from "next/server";
 import { revalidatePath } from "next/cache";
 import {
+  validateCatalogSlug, recordCatalogSlugChange,
+  parseSeoMetadataInput,
   CatalogService,
   NotesService,
   DiscoverySetService,
@@ -473,6 +475,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     }
 
     // 4a. Public Search (Real-time Full-Text Search across Products, Brands, Accords & Notes)
+    if (path === "search/popular") return success(await SearchService.getPopularSearches());
     if (path === "search") {
       const q = url.searchParams.get("q") || url.searchParams.get("query") || "";
       const limit = Number(url.searchParams.get("limit") || "10");
@@ -1390,6 +1393,9 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     }
 
     // 19. Admin Banners List (All slots, active & inactive)
+    if (path === "admin/banners/hero-design") {
+      return success(await BannerService.getGlobalHeroDesign());
+    }
     if (path === "admin/banners") {
       const banners = await BannerService.getAllBanners();
       return success(banners);
@@ -1597,6 +1603,12 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     if (adminAuthError) return adminAuthError;
 
     // 1. Guest Session
+    if (path === "search/record") {
+      const originError = assertCsrfOrigin(req);
+      if (originError) return originError;
+      await SearchService.recordSearch(body?.term);
+      return success({ recorded: true });
+    }
     if (path === "sessions/guest") {
       const token = createGuestSession();
       const setCookie = GuestOrderAccessService.buildGuestSessionSetCookie(token);
@@ -2307,6 +2319,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         descriptionAr,
       } = body || {};
 
+      const seoData = parseSeoMetadataInput(body || {});
+      if (body.slug) validateCatalogSlug(body.slug);
+
       const resolvedName = String(name || nameEn || "").trim();
       const resolvedNameAr = String(nameAr || body.nameArabic || resolvedName).trim();
       const rawVariants = Array.isArray(body?.variants) ? body.variants : [];
@@ -2544,13 +2559,17 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           if (resolvedPerfumerIds.length > 0 || body.variantSyncMode !== "merge") {
             await tx.productPerfumer.deleteMany({ where: { productId: targetProduct.id } });
           }
+          const nextSlug = body.slug ? validateCatalogSlug(body.slug) : targetProduct.slug;
+          await recordCatalogSlugChange(tx, "product", targetProduct.id, targetProduct.slug, nextSlug);
           return tx.product.update({
             where: { id: targetProduct.id },
             data: {
+              slug: body.slug ? validateCatalogSlug(body.slug) : targetProduct.slug,
               nameEn: resolvedName,
               nameAr: resolvedNameAr,
               descriptionEn: String(descriptionEn || targetProduct.descriptionEn || resolvedName).trim(),
               descriptionAr: String(descriptionAr || targetProduct.descriptionAr || resolvedNameAr || resolvedName).trim(),
+              ...seoData,
               brandId: brand.id,
               ...(scentFamily?.id ? { scentFamilyId: scentFamily.id } : {}),
               concentration: resolveConcentration(concentration),
@@ -2621,6 +2640,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
             nameAr: resolvedNameAr,
             descriptionEn: String(descriptionEn || resolvedName).trim(),
             descriptionAr: String(descriptionAr || resolvedNameAr || resolvedName).trim(),
+            ...seoData,
             brandId: brand.id,
             scentFamilyId: scentFamily?.id,
             concentration: resolveConcentration(concentration),
@@ -2876,7 +2896,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     // 13. Admin Create or Update Brand
     if (path === "admin/brands" || (route[0] === "admin" && route[1] === "brands")) {
       const { id, name, storyEn, storyAr, countryEn, countryAr, logoUrl, heroImageUrl, type, slug: customSlug } = body || {};
+      const seoData = parseSeoMetadataInput(body || {});
       if (!name) return error("INVALID_INPUT", "Brand name is required", 400);
+      if (customSlug) validateCatalogSlug(customSlug);
 
       const brandId = id || (route[2] ? route[2] : null);
       if (brandId) {
@@ -2884,18 +2906,23 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           where: { OR: [{ id: brandId }, { slug: customSlug || "" }] },
         });
         if (existing) {
-          const updated = await prisma.brand.update({
-            where: { id: existing.id },
-            data: {
-              name: String(name).trim(),
-              slug: customSlug || existing.slug,
-              type: type === "DESIGNER" ? "DESIGNER" : "NICHE",
-              descriptionEn: storyEn !== undefined ? storyEn : existing.descriptionEn,
-              descriptionAr: storyAr !== undefined ? storyAr : existing.descriptionAr,
-              countryOfOrigin: countryEn || countryAr || existing.countryOfOrigin,
-              logoUrl: logoUrl !== undefined ? logoUrl : existing.logoUrl,
-              heroImageUrl: heroImageUrl !== undefined ? heroImageUrl : existing.heroImageUrl,
-            },
+          const updated = await prisma.$transaction(async (tx) => {
+            const nextSlug = customSlug ? validateCatalogSlug(customSlug) : existing.slug;
+            await recordCatalogSlugChange(tx, "brand", existing.id, existing.slug, nextSlug);
+            return tx.brand.update({
+              where: { id: existing.id },
+              data: {
+                ...seoData,
+                name: String(name).trim(),
+                slug: nextSlug,
+                type: type === "DESIGNER" ? "DESIGNER" : "NICHE",
+                descriptionEn: storyEn !== undefined ? storyEn : existing.descriptionEn,
+                descriptionAr: storyAr !== undefined ? storyAr : existing.descriptionAr,
+                countryOfOrigin: countryEn || countryAr || existing.countryOfOrigin,
+                logoUrl: logoUrl !== undefined ? logoUrl : existing.logoUrl,
+                heroImageUrl: heroImageUrl !== undefined ? heroImageUrl : existing.heroImageUrl,
+              },
+            });
           });
           return success(updated);
         }
@@ -2911,6 +2938,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
       const brand = await prisma.brand.create({
         data: {
+          ...seoData,
           name: String(name).trim(),
           slug,
           type: type === "DESIGNER" ? "DESIGNER" : "NICHE",
@@ -2927,7 +2955,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     // 14. Admin Create or Update Note
     if (path === "admin/notes" || (route[0] === "admin" && route[1] === "notes")) {
       const { id, name, nameAr, categoryEn, categoryAr, descriptionEn, descriptionAr, heroImageUrl, slug } = body || {};
+      const seoData = parseSeoMetadataInput(body || {});
       if (!name) return error("INVALID_INPUT", "Note name is required", 400);
+      if (slug) validateCatalogSlug(slug);
 
       const noteId = id || (route[2] ? route[2] : null);
       if (noteId) {
@@ -2935,30 +2965,37 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           where: { OR: [{ id: noteId }, { slugEn: slug || "" }] },
         });
         if (existing) {
-          const updated = await prisma.note.update({
-            where: { id: existing.id },
-            data: {
-              nameEn: String(name).trim(),
-              nameAr: String(nameAr || name).trim(),
-              categoryEn: categoryEn !== undefined ? categoryEn : existing.categoryEn,
-              categoryAr: categoryAr !== undefined ? categoryAr : existing.categoryAr,
-              descriptionEn: descriptionEn !== undefined ? descriptionEn : existing.descriptionEn,
-              descriptionAr: descriptionAr !== undefined ? descriptionAr : existing.descriptionAr,
-              heroImageUrl: heroImageUrl !== undefined ? heroImageUrl : existing.heroImageUrl,
-            },
+          const updated = await prisma.$transaction(async (tx) => {
+            const nextSlug = slug ? validateCatalogSlug(slug) : existing.slugEn;
+            await recordCatalogSlugChange(tx, "note", existing.id, existing.slugEn, nextSlug);
+            return tx.note.update({
+              where: { id: existing.id },
+              data: {
+                ...seoData,
+                slugEn: nextSlug,
+                nameEn: String(name).trim(),
+                nameAr: String(nameAr || name).trim(),
+                categoryEn: categoryEn !== undefined ? categoryEn : existing.categoryEn,
+                categoryAr: categoryAr !== undefined ? categoryAr : existing.categoryAr,
+                descriptionEn: descriptionEn !== undefined ? descriptionEn : existing.descriptionEn,
+                descriptionAr: descriptionAr !== undefined ? descriptionAr : existing.descriptionAr,
+                heroImageUrl: heroImageUrl !== undefined ? heroImageUrl : existing.heroImageUrl,
+              },
+            });
           });
           return success(updated);
         }
       }
 
-      const slugEn = String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+      const slugEn = String(slug || name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
       const slugAr = String(nameAr || name).toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]+/g, "-").replace(/(^-|-$)/g, "");
 
       const note = await prisma.note.create({
         data: {
+          ...seoData,
           nameEn: String(name).trim(),
           nameAr: String(nameAr || name).trim(),
-          slugEn: `${slugEn}-${Date.now().toString().slice(-4)}`,
+          slugEn: slug ? validateCatalogSlug(slug) : slugEn,
           slugAr: `${slugAr}-${Date.now().toString().slice(-4)}`,
           categoryEn: categoryEn || "General",
           categoryAr: categoryAr || "عام",
@@ -3560,13 +3597,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         const testRes = await EmailService.sendEmail({
           to: recipient,
           subject: "🧪 Muschio Haute Parfumerie — Email Delivery Test",
-          html: `
-            <div style="font-family: sans-serif; padding: 25px; border: 1px solid #000; max-width: 500px;">
-              <h2 style="margin-top: 0;">⚜️ Muschio Email Delivery Test</h2>
-              <p>Congratulations! Your transactional email service is active and communicating with Muschio production.</p>
-              <p style="font-size: 12px; color: #666;">Timestamp: ${new Date().toISOString()}</p>
-            </div>
-          `,
+          html: EmailService.renderBrandedEmail({
+            title: "Email delivery test", category: "Admin notification", audience: "admin",
+            bodyHtml: `<p style="font-size:16px;line-height:1.65;">This is a test message from Muschio.</p><p style="font-size:14px;color:#666;">Sent at ${new Date().toISOString()}</p>`,
+          }),
         });
         return success({ success: testRes.success, details: testRes });
       }
@@ -3584,6 +3618,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     }
 
     // 21. Admin Banners Create / Update
+    if (path === "admin/banners/hero-design") {
+      const design = await BannerService.updateGlobalHeroDesign(body);
+      revalidateCatalogPaths();
+      return success(design);
+    }
     if (path === "admin/banners") {
       const banner = await BannerService.createBanner(body);
       revalidateCatalogPaths();

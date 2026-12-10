@@ -112,6 +112,8 @@ function toDateTimeLocalInput(val?: string | null): string {
 }
 
 interface BannerModalProps {
+  isGlobalDesign?: boolean;
+  heroDesign?: Partial<BannerFormState>;
   isOpen: boolean;
   isEditing: boolean;
   isSaving: boolean;
@@ -123,6 +125,8 @@ interface BannerModalProps {
 }
 
 export function BannerModal({
+  isGlobalDesign = false,
+  heroDesign,
   isOpen,
   isEditing,
   isSaving,
@@ -156,7 +160,8 @@ export function BannerModal({
 
   const hasBannerButtons = bannerForm.slot === "HERO_SLIDER" || bannerForm.slot === "CAMPAIGN_MID";
   const isPromoStrip = bannerForm.slot === "PROMO_STRIP";
-  const showDesignControls = hasBannerButtons || isPromoStrip;
+  const canEditDesign = isGlobalDesign || bannerForm.slot !== "HERO_SLIDER";
+  const showDesignControls = canEditDesign && (hasBannerButtons || isPromoStrip);
   const ctaText = isAr ? bannerForm.ctaTextAr.trim() || "استكشف الآن" : bannerForm.ctaTextEn.trim() || "Explore Now";
   const secCtaText = (isAr ? bannerForm.secondaryCtaTextAr : bannerForm.secondaryCtaTextEn).trim();
 
@@ -555,10 +560,10 @@ export function BannerModal({
         <div className="px-6 py-4 flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/60">
           <div>
             <h3 className="font-serif text-lg text-neutral-900 dark:text-white font-medium">
-              {isEditing ? "Edit Campaign Banner" : "Create Campaign Banner"}
+              {isGlobalDesign ? "Global Hero Design" : isEditing ? "Edit Campaign Banner" : "Create Campaign Banner"}
             </h3>
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              Full end-to-end banner studio: presets, separate Web &amp; Mobile artwork, clickable banner URL, buttons, borders, and live preview.
+              {isGlobalDesign ? "Save one design for all existing and future hero slides. Preview content is for illustration only." : "Edit artwork, text, links and schedule. Hero slides use Global Hero Design."}
             </p>
           </div>
           <button
@@ -576,7 +581,8 @@ export function BannerModal({
           {/* Left: Form Controls (6 cols) */}
           <div className="lg:col-span-6 space-y-4 text-xs">
             {/* Quick Presets */}
-            {hasBannerButtons && (
+            {!canEditDesign && <p className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-700">This slide uses Global Hero Design. Edit the shared design from the Banners page.</p>}
+            {hasBannerButtons && canEditDesign && (
               <div className="space-y-1.5 rounded-xl border border-neutral-200 bg-neutral-50/80 p-3 dark:border-neutral-800 dark:bg-neutral-900/50">
                 <span className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-200">
                   Quick Modern Templates
@@ -629,12 +635,13 @@ export function BannerModal({
             )}
 
             {/* Slot, Status, Sort Order */}
+            {!isGlobalDesign && <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
                 <label className="block text-neutral-700 dark:text-neutral-300 mb-1 font-medium">Banner Placement Slot</label>
                 <select
                   value={bannerForm.slot}
-                  onChange={(e) => setBannerForm({ ...bannerForm, slot: e.target.value as BannerSlotType })}
+                  onChange={(e) => setBannerForm({ ...bannerForm, ...(e.target.value === "HERO_SLIDER" ? heroDesign : {}), slot: e.target.value as BannerSlotType })}
                   className={fieldClass}
                 >
                   <option value="HERO_SLIDER">Hero Slider (Top Masthead)</option>
@@ -736,6 +743,7 @@ export function BannerModal({
                 </label>
               )}
             </fieldset>
+            </>}
 
             {/* Template, Size, Border & Surface Controls */}
             {showDesignControls && (
@@ -1216,7 +1224,7 @@ export function BannerModal({
               <fieldset className="space-y-3 rounded-xl border border-neutral-300 p-3 dark:border-neutral-700">
                 <legend className="px-1 text-sm font-semibold">Banner buttons</legend>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                {canEditDesign && <div className="flex flex-wrap items-center gap-1.5">
                   {[
                     { id: "NONE", label: "No buttons (banner click only)" },
                     { id: "ONE", label: "One button" },
@@ -1235,7 +1243,7 @@ export function BannerModal({
                       {opt.label}
                     </button>
                   ))}
-                </div>
+                </div>}
 
                 {buttonEditors.map((editor, idx) => {
                   if (buttonsMode === "NONE") return null;
@@ -1245,7 +1253,7 @@ export function BannerModal({
                   return (
                     <fieldset key={editor.placement} className="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800 sm:grid-cols-2">
                       <legend className="px-1 font-semibold">{editor.title}</legend>
-                      <label className="flex flex-col gap-1 font-medium">
+                      {canEditDesign && <><label className="flex flex-col gap-1 font-medium">
                         {stacked ? "Visibility" : "Position"}
                         <select
                           value={stacked && placement !== "HIDDEN" ? "COPY" : placement}
@@ -1282,7 +1290,8 @@ export function BannerModal({
                           <option value="GLASS">Translucent glass</option>
                         </select>
                       </label>
-                      {placement !== "HIDDEN" && (
+                      </>}
+                      {!isGlobalDesign && placement !== "HIDDEN" && (
                         <>
                           <label className="flex min-w-0 flex-col gap-1 font-medium sm:col-span-2">
                             Destination URL
@@ -1321,6 +1330,11 @@ export function BannerModal({
             )}
 
             {/* Device & Layout Controls */}
+            {isGlobalDesign && <div className="grid grid-cols-2 gap-3">
+              <label>Desktop image position<select className={fieldClass} value={bannerForm.desktopImagePosition} onChange={(e) => setBannerForm({ ...bannerForm, desktopImagePosition: e.target.value as "LEFT" | "RIGHT" })}><option value="LEFT">Left</option><option value="RIGHT">Right</option></select></label>
+              <label>Mobile image position<select className={fieldClass} value={bannerForm.mobileImagePosition} onChange={(e) => setBannerForm({ ...bannerForm, mobileImagePosition: e.target.value as "TOP" | "BOTTOM" })}><option value="TOP">Top</option><option value="BOTTOM">Bottom</option></select></label>
+            </div>}
+            {!isGlobalDesign && <>
             <div className="p-3.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 space-y-3">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-200 block">
                 Mobile &amp; Web View Visibility
@@ -1346,7 +1360,7 @@ export function BannerModal({
                       {bannerForm.showOnDesktop ? "Visible" : "Hidden"}
                     </button>
                   </div>
-                  {isSplit && (
+                  {isSplit && canEditDesign && (
                     <div className="flex gap-1.5">
                       {(["LEFT", "RIGHT"] as const).map((pos) => (
                         <button
@@ -1385,7 +1399,7 @@ export function BannerModal({
                       {bannerForm.showOnMobile ? "Visible" : "Hidden"}
                     </button>
                   </div>
-                  {isSplit && (
+                  {isSplit && canEditDesign && (
                     <div className="flex gap-1.5">
                       {(["TOP", "BOTTOM"] as const).map((pos) => (
                         <button
@@ -1503,6 +1517,7 @@ export function BannerModal({
                 />
               </div>
             </div>
+            </>}
           </div>
 
           {/* Right: Live Storefront Preview (6 cols) */}
@@ -1837,7 +1852,7 @@ export function BannerModal({
                   <span>{isEditing ? "Updating Banner..." : "Saving Banner..."}</span>
                 </>
               ) : (
-                <span>{isEditing ? "Update Banner" : "Save Banner"}</span>
+                <span>{isGlobalDesign ? "Save for All Hero Slides" : isEditing ? "Update Banner" : "Save Banner"}</span>
               )}
             </button>
           </div>

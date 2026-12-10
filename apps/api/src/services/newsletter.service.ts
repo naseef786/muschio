@@ -6,6 +6,7 @@ import {
 import { ApiError } from "../middleware/error-handler";
 import { prisma } from "../prisma";
 import { EmailService } from "./email.service";
+import { emailParagraph, emailDetails, emailButton, emailSiteUrl } from "./email-template";
 
 export interface NewsletterSubscriberRecord {
   id: string;
@@ -127,38 +128,17 @@ export class NewsletterService {
         ? "جميع الإصدارات والعروض الخاصة"
         : "All new arrivals & private UAE releases";
 
-    const safeEmail = EmailService.escapeHtml(subscriber.email);
-    const safePrefs = EmailService.escapeHtml(prefsText);
-    const subject = isAr
-      ? "مرحباً بك في قائمة موسكيو الخاصة للعطور"
-      : "Welcome to the Muschio Private List";
-
-    const html = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; background: #141714; color: #F5F4F0; padding: 32px 28px; border-radius: 12px;" dir="${isAr ? "rtl" : "ltr"}">
-        <div style="font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: #B5C4A7; margin-bottom: 10px;">
-          ${isAr ? "قائمة موسكيو الخاصة" : "MUSCHIO PRIVATE LIST"}
-        </div>
-        <h1 style="font-size: 24px; font-weight: 500; margin: 0 0 12px; color: #FFFFFF;">
-          ${isAr ? "شكراً لانضمامك إلى موسكيو" : "You're on the Muschio List"}
-        </h1>
-        <p style="font-size: 14px; line-height: 1.7; color: #D4D1C8; margin: 0 0 20px;">
-          ${
-            isAr
-              ? `تم تأكيد اشتراك بريدك (${safeEmail}) للحصول على إشعارات مبكرة حول أحدث الإصدارات، نوادر العود، والعروض الحصرية داخل الإمارات.`
-              : `Your email (${safeEmail}) is confirmed for early access to new fragrance arrivals, seasonal restocks, and private UAE offers.`
-          }
-        </p>
-        <div style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 14px 16px; margin-bottom: 24px;">
-          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: #B5C4A7; margin-bottom: 4px;">
-            ${isAr ? "اهتماماتك المختارة" : "Selected Interests"}
-          </div>
-          <div style="font-size: 13px; color: #FFFFFF;">${safePrefs}</div>
-        </div>
-        <a href="https://www.muschio.ae/${isAr ? "ar" : "en"}/shop" style="display: inline-block; background: #46513B; color: #FFFFFF; text-decoration: none; padding: 12px 22px; border-radius: 999px; font-size: 13px; font-weight: 600;">
-          ${isAr ? "تصفح العطور" : "Explore Fragrances"}
-        </a>
-      </div>
-    `;
+    const subject = isAr ? "مرحباً بك في موسكيو" : "Welcome to Muschio";
+    const support = EmailService.getReplyToEmail().replace(/^.*<([^>]+)>.*$/, "$1");
+    const unsubscribe = `mailto:${support}?subject=${encodeURIComponent("Unsubscribe from Muschio newsletter")}&body=${encodeURIComponent(`Please unsubscribe ${subscriber.email} from the newsletter.`)}`;
+    const html = EmailService.renderBrandedEmail({
+      locale: isAr ? "ar" : "en", title: isAr ? "أهلاً بك في القائمة" : "You’re on the list",
+      category: isAr ? "أخبار موسكيو" : "Muschio updates",
+      bodyHtml: emailParagraph(isAr ? "شكراً لاشتراكك. سنرسل لك أخبار العطور الجديدة والمنتجات التي عادت إلى المخزون والعروض التي اخترتها." : "Thanks for joining us. Look out for new fragrances, restocks and the offers you’ve chosen.")
+        + emailDetails([[isAr ? "البريد الإلكتروني" : "Email", subscriber.email], [isAr ? "اهتماماتك" : "Your interests", prefsText]], isAr ? "ar" : "en")
+        + emailButton(isAr ? "تسوق العطور" : "Shop fragrances", `${emailSiteUrl()}/${isAr ? "ar" : "en"}/shop`),
+      footerHtml: `<p style="margin:0;">${isAr ? "تصلك هذه الرسالة لأنك اشتركت في أخبار موسكيو." : "You’re receiving this email because you subscribed to Muschio updates."}</p><p style="margin:8px 0 0;"><a href="${EmailService.escapeHtml(unsubscribe)}" style="color:#171717;text-decoration:underline;">${isAr ? "طلب إلغاء الاشتراك عبر البريد" : "Unsubscribe by email"}</a></p>`,
+    });
 
     return EmailService.sendEmail({
       to: subscriber.email,

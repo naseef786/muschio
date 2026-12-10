@@ -1,5 +1,5 @@
 import React from "react";
-import { prisma } from "@muschio/api";
+import { prisma, SearchService } from "@muschio/api";
 import { SearchPageClient } from "./SearchPageClient";
 import { buildLocalizedMetadata, type StorefrontLocale } from "../../../lib/page-metadata";
 
@@ -23,32 +23,35 @@ export default async function SearchPage(props: {
   params: Promise<{ locale: "en" | "ar" }>;
   searchParams: Promise<{ q?: string }>;
 }) {
-  const [{ locale }, searchParams, families, popularProducts, brands] = await Promise.all([
+  const [{ locale }, searchParams, families, popularProducts, brands, mostSearched] = await Promise.all([
     props.params,
     props.searchParams,
     prisma.scentFamily.findMany({ orderBy: { nameEn: "asc" } }).catch(() => []),
     prisma.product
       .findMany({
         where: { isPublished: true, isFeatured: true },
-        include: {
-          brand: true,
-          scentFamily: true,
+        select: {
+          id: true, slug: true, nameEn: true, nameAr: true, concentration: true, images: true,
+          brand: { select: { name: true, type: true } },
+          scentFamily: { select: { nameEn: true, slug: true } },
           variants: {
             include: { inventory: true },
             orderBy: { price: "asc" },
           },
         },
         orderBy: { createdAt: "desc" },
-        take: 12,
+        take: 8,
       })
       .catch(() => []),
     prisma.brand
       .findMany({
-        orderBy: { name: "asc" },
-        take: 8,
+        where: { products: { some: { isPublished: true } } },
+        orderBy: [{ isFeatured: "desc" }, { name: "asc" }],
+        take: 6,
         select: { slug: true, name: true },
       })
       .catch(() => []),
+    SearchService.getPopularSearches().catch(() => []),
   ]);
 
   const initialPopular = popularProducts.map((p) => {
@@ -102,6 +105,7 @@ export default async function SearchPage(props: {
       }))}
       initialPopular={initialPopular}
       trendingBrands={brands}
+      mostSearched={mostSearched}
     />
   );
 }

@@ -141,22 +141,9 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   const payments = Array.isArray(activeOrder.payments) ? activeOrder.payments : [];
   const primaryPayment = payments[0] || null;
   const paymentEvent = (primaryPayment?.events?.[0]?.payload as any) || (activeOrder.events?.find((e: any) => e.eventName === "ORDER_PAID")?.payload as any) || null;
-  const cardBrand =
-    paymentEvent?.cardBrand ||
-    (primaryPayment?.gatewayReference?.toLowerCase().includes("visa")
-      ? "VISA"
-      : primaryPayment?.gatewayReference?.toLowerCase().includes("mastercard")
-        ? "MASTERCARD"
-        : primaryPayment?.gatewayReference?.toLowerCase().includes("amex")
-          ? "AMEX"
-          : primaryPayment?.provider === "CREDIT_CARD"
-            ? "VISA"
-            : null);
-  const cardLast4 =
-    paymentEvent?.cardLast4 ||
-    primaryPayment?.gatewayReference?.match(/_(\d{4})_/)?.[1] ||
-    (primaryPayment?.provider === "CREDIT_CARD" ? "4242" : null);
-  const cardHolder = paymentEvent?.cardHolder || address.fullName || activeOrder.customerName || null;
+  const cardBrand = paymentEvent?.cardBrand || null;
+  const cardLast4 = paymentEvent?.cardLast4 || null;
+  const cardHolder = paymentEvent?.cardHolder || null;
   const receiptUrl = paymentEvent?.receiptUrl || null;
   const transactionId = paymentEvent?.transactionId || primaryPayment?.gatewayReference || null;
   const paymentDate = paymentEvent?.paidAt || primaryPayment?.updatedAt || primaryPayment?.createdAt || null;
@@ -169,10 +156,9 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   const discountAmount = Number(activeOrder.discountAmount || 0);
 
   const market = (activeOrder.market || address.country || "AE").toUpperCase();
-  const vatRate = market === "SA" ? 0.15 : market === "BH" ? 0.10 : market === "OM" ? 0.05 : 0.05;
   const vatRateLabel = market === "SA" ? "15.0% (KSA ZATCA)" : market === "BH" ? "10.0% (Bahrain NBR)" : market === "OM" ? "5.0% (Oman OTA)" : "5.0% (UAE FTA)";
-  const taxableSubtotal = totalAmount > 0 ? totalAmount / (1 + vatRate) : 0;
-  const vatAmount = totalAmount - taxableSubtotal;
+  const vatAmount = activeOrder.taxAmount == null ? null : Number(activeOrder.taxAmount);
+  const taxableSubtotal = vatAmount == null ? null : totalAmount - vatAmount;
 
   const handleCopyOrderNumber = () => {
     navigator.clipboard.writeText(orderNum);
@@ -428,8 +414,28 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
     }
   };
 
-  const handlePrint = () => {
-    window.print();
+  const handlePrint = async () => {
+    const receiptWindow = window.open("", "_blank");
+    if (!receiptWindow) {
+      setStatusError("Allow pop-ups to open the receipt.");
+      return;
+    }
+    receiptWindow.opener = null;
+    try {
+      const token = getStoredAdminToken();
+      if (!token) throw new Error("Sign in again to view the receipt.");
+      const response = await fetch(`/api/v1/orders/${encodeURIComponent(orderNum)}/receipt?locale=en`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("The receipt could not be loaded.");
+      receiptWindow.document.open();
+      receiptWindow.document.write(await response.text());
+      receiptWindow.document.close();
+    } catch (error) {
+      receiptWindow.close();
+      setStatusError(error instanceof Error ? error.message : "The receipt could not be loaded.");
+    }
   };
 
   const currentStepIdx = ORDER_STEPS.findIndex((s) => s.key === activeOrder.status);
@@ -504,12 +510,12 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={handlePrint}
-              title="Print Order Packing Slip / Invoice"
+              onClick={() => void handlePrint()}
+              title="View and print the itemized order receipt"
               className="p-2 text-xs border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-neutral-700 dark:text-neutral-300 rounded transition-colors flex items-center gap-1.5"
             >
               <Printer size={14} />
-              <span className="hidden sm:inline">Print Slip</span>
+              <span className="hidden sm:inline">View & Print Receipt</span>
             </button>
             <button
               type="button"
@@ -931,9 +937,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                           {cardBrand}
                         </span>
                       )}
-                      <span className="text-neutral-900 dark:text-white">
-                        •••• {cardLast4 || "4242"}
-                      </span>
+                      {cardLast4 && <span className="text-neutral-900 dark:text-white">•••• {cardLast4}</span>}
                     </div>
                   </div>
                 )}
@@ -1013,7 +1017,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                 <div className="flex items-center justify-between text-neutral-600 dark:text-neutral-400 text-xs">
                   <span>Taxable Base (Ex-VAT):</span>
                   <span className="font-mono text-neutral-800 dark:text-neutral-200">
-                    {taxableSubtotal.toFixed(2)} {currency}
+                    {taxableSubtotal == null ? "—" : `${taxableSubtotal.toFixed(2)} ${currency}`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-neutral-600 dark:text-neutral-400 text-xs">
@@ -1023,7 +1027,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                 <div className="flex items-center justify-between text-neutral-600 dark:text-neutral-400 text-xs">
                   <span>VAT Amount (Included):</span>
                   <span className="font-mono font-medium text-neutral-900 dark:text-white">
-                    {vatAmount.toFixed(2)} {currency}
+                    {vatAmount == null ? "—" : `${vatAmount.toFixed(2)} ${currency}`}
                   </span>
                 </div>
               </div>
@@ -1031,7 +1035,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between text-sm font-semibold">
                 <div>
                   <span className="text-neutral-900 dark:text-white block">Net Total Settled:</span>
-                  <span className="text-xs text-neutral-500 dark:text-neutral-400 font-normal">VAT Inclusive · TRN: 100492817200003</span>
+                  <span className="text-xs text-neutral-500 dark:text-neutral-400 font-normal">VAT Inclusive</span>
                 </div>
                 <span className="font-mono text-base font-bold text-neutral-900 dark:text-white">
                   {totalAmount.toLocaleString()} {currency}

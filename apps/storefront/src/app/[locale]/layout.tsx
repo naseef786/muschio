@@ -117,9 +117,9 @@ export async function generateMetadata(
       siteName: isAr ? "موسكيو للعطور الفاخرة" : "Muschio",
       images: [
         {
-          url: `${SITE_URL}/product-placeholder.svg`,
-          width: 1200,
-          height: 630,
+          url: `${SITE_URL}/icon.png`,
+          width: 512,
+          height: 512,
           alt: isAr ? "موسكيو للعطور الفاخرة" : "Muschio",
         },
       ],
@@ -128,14 +128,14 @@ export async function generateMetadata(
       type: "website",
     },
     twitter: {
-      card: "summary_large_image",
+      card: "summary",
       title: isAr
         ? "موسكيو — عطور النيش النادرة والفاخرة"
         : "MUSCHIO — Luxury Niche & Designer Fragrances",
       description: isAr
         ? "مقتنيات عطرية فاخرة وخلاصات نادرة منتقاة لصفوة عشاق العطور في الإمارات العربية المتحدة."
         : "A considered collection. A personal discovery. Explore fragrance, notes, and the rituals that make a scent your own.",
-      images: [`${SITE_URL}/product-placeholder.svg`],
+      images: [`${SITE_URL}/icon.png`],
     },
   };
 }

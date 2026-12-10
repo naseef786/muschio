@@ -1,18 +1,11 @@
 import type { MetadataRoute } from "next";
 import { prisma } from "@muschio/api";
 import { SITE_URL } from "../lib/site-url";
+import { languageAlternates } from "../lib/page-metadata";
 
 // Catalog URLs must be resolved at request time; build-time database outages
 // must not freeze an incomplete sitemap into the deployed static output.
 export const dynamic = "force-dynamic";
-
-function languageAlternates(path: string) {
-  return {
-    "en-AE": `${SITE_URL}/en${path}`,
-    "ar-AE": `${SITE_URL}/ar${path}`,
-    "x-default": `${SITE_URL}/en${path}`,
-  };
-}
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const routes: MetadataRoute.Sitemap = [];
@@ -69,7 +62,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
   } catch (err) {
-    console.warn("[Sitemap Generator] Database products lookup fallback:", err);
+    throw err;
   }
 
   // Dynamic Brand Pages from Database
@@ -92,7 +85,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
   } catch (err) {
-    console.warn("[Sitemap Generator] Database brands lookup fallback:", err);
+    throw err;
   }
 
   // Dynamic Note Pages from Database
@@ -117,13 +110,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
   } catch (err) {
-    console.warn("[Sitemap Generator] Database notes lookup fallback:", err);
+    throw err;
   }
 
   // Dynamic Scent Profile Pages from Database
   try {
     const profiles = await prisma.scentProfile.findMany({
-      where: { isFeatured: true },
       select: { slug: true, updatedAt: true },
     });
 
@@ -142,7 +134,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
   } catch (err) {
-    console.warn("[Sitemap Generator] Database scent profiles lookup fallback:", err);
+    throw err;
   }
 
   // Published journal articles from the database
@@ -166,7 +158,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
   } catch (err) {
-    console.warn("[Sitemap Generator] Database journal lookup fallback:", err);
+    throw err;
   }
 
   return routes;

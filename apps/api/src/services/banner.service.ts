@@ -3,6 +3,7 @@ import { BannerSlot, HomepageSectionType, type Prisma } from "@prisma/client";
 
 import { BannerContentLayoutSchema, HeroSectionConfigSchema, HousesSectionConfigSchema, type BannerContentLayout } from "@muschio/types";
 import { ApiError } from "../middleware/error-handler";
+import { GlobalHeroDesignSchema, type GlobalHeroDesign } from "@muschio/types";
 
 function validateBannerContent(data: unknown) {
   const parsed = BannerContentLayoutSchema.partial().safeParse(data);
@@ -144,6 +145,15 @@ function pickBannerColumns(data: Record<string, any>) {
   return cols;
 }
 
+function completeHeroDesign(data: GlobalHeroDesign): GlobalHeroDesign {
+  return GlobalHeroDesignSchema.parse({
+    ...getDefaultBannerLayout("HERO_SLIDER"),
+    ...data,
+    primaryButtonPlacement: data.primaryButtonPlacement ?? data.buttonPlacement,
+    secondaryButtonPlacement: data.secondaryButtonPlacement ?? data.buttonPlacement,
+  });
+}
+
 export class BannerService {
   static readonly DEFAULT_SECTIONS: Array<{
     sectionType: HomepageSectionType;
@@ -267,13 +277,18 @@ export class BannerService {
     if (banners.length === 0) return [];
     const events = await prisma.businessEvent.findMany({
       where: {
-        aggregateType: "BANNER_LAYOUT",
-        aggregateId: { in: banners.map((b) => b.id) },
+        OR: [
+          { aggregateType: "BANNER_LAYOUT", aggregateId: { in: banners.map((b) => b.id) } },
+          { aggregateType: "GLOBAL_HERO_DESIGN", aggregateId: "hero_design" },
+        ],
       },
       orderBy: { createdAt: "desc" },
     });
     const layoutMap = new Map<string, Partial<BannerLayoutMeta>>();
+    const globalEvent = events.find((ev) => ev.aggregateType === "GLOBAL_HERO_DESIGN");
+    const globalDesign = GlobalHeroDesignSchema.safeParse(globalEvent?.payload);
     for (const ev of events) {
+      if (ev.aggregateType === "GLOBAL_HERO_DESIGN") continue;
       if (!layoutMap.has(ev.aggregateId) && ev.payload && typeof ev.payload === "object") {
         layoutMap.set(ev.aggregateId, ev.payload as Partial<BannerLayoutMeta>);
       }
@@ -282,7 +297,35 @@ export class BannerService {
       ...b,
       ...getDefaultBannerLayout(b.slot),
       ...(layoutMap.get(b.id) || {}),
+      ...(b.slot === "HERO_SLIDER" && globalDesign.success ? completeHeroDesign(globalDesign.data) : {}),
     }));
+  }
+
+  static async getGlobalHeroDesign(): Promise<GlobalHeroDesign> {
+    const event = await prisma.businessEvent.findFirst({
+      where: { aggregateType: "GLOBAL_HERO_DESIGN", aggregateId: "hero_design" },
+      orderBy: { createdAt: "desc" },
+    });
+    const saved = GlobalHeroDesignSchema.safeParse(event?.payload);
+    if (saved.success) return completeHeroDesign(saved.data);
+    // Seed the editor from the first hero without changing existing campaigns on read.
+    const heroes = await this.getAllBanners();
+    return completeHeroDesign(GlobalHeroDesignSchema.parse(heroes.find((b) => b.slot === "HERO_SLIDER") || getDefaultBannerLayout("HERO_SLIDER")));
+  }
+
+  static async updateGlobalHeroDesign(data: unknown): Promise<GlobalHeroDesign> {
+    const parsed = GlobalHeroDesignSchema.safeParse(data);
+    if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid hero design.");
+    const design = completeHeroDesign(parsed.data);
+    await prisma.businessEvent.create({
+      data: {
+        eventName: "GLOBAL_HERO_DESIGN_UPDATED",
+        aggregateType: "GLOBAL_HERO_DESIGN",
+        aggregateId: "hero_design",
+        payload: design,
+      },
+    });
+    return design;
   }
 
   private static async saveLayout(tx: Prisma.TransactionClient, bannerId: string, slot: BannerSlot, data: Partial<BannerLayoutMeta>) {

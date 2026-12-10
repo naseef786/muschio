@@ -70,19 +70,6 @@ export class NotesService {
       },
     });
 
-    if (!note) {
-      note = await prisma.note.findFirst({
-        where: {
-          OR: [
-            { slugEn: { contains: normalized, mode: "insensitive" } },
-            { nameEn: { contains: normalized, mode: "insensitive" } },
-            { slugAr: { contains: normalized, mode: "insensitive" } },
-            { nameAr: { contains: normalized, mode: "insensitive" } },
-          ],
-          status: NoteStatus.PUBLISHED,
-        },
-      });
-    }
 
     if (!note) return null;
 
@@ -130,19 +117,6 @@ export class NotesService {
       },
     });
 
-    if (!note) {
-      note = await prisma.note.findFirst({
-        where: {
-          OR: [
-            { slugEn: { contains: normalized, mode: "insensitive" } },
-            { nameEn: { contains: normalized, mode: "insensitive" } },
-            { slugAr: { contains: normalized, mode: "insensitive" } },
-            { nameAr: { contains: normalized, mode: "insensitive" } },
-          ],
-          status: NoteStatus.PUBLISHED,
-        },
-      });
-    }
 
     if (!note) return null;
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveBannerButtonPlacement } from "@muschio/types";
+import { GlobalHeroDesignSchema, resolveBannerButtonPlacement } from "@muschio/types";
 import { BannerService } from "../src/services/banner.service";
 import { prisma } from "../src/prisma";
 
@@ -30,6 +30,49 @@ describe("banner content controls", () => {
     vi.mocked(prisma.banner.update).mockResolvedValue(banner as never);
     vi.mocked(prisma.banner.findMany).mockResolvedValue([banner] as never);
     vi.mocked(prisma.businessEvent.findMany).mockResolvedValue([]);
+  });
+
+  it("applies the saved design to every hero while preserving campaign content and other slots", async () => {
+    const design = GlobalHeroDesignSchema.parse({
+      showHeadline: false, buttonPlacement: "COPY", contentLayout: "STACKED",
+      mobileImagePosition: "TOP", desktopImagePosition: "LEFT", bannerSize: "FULL",
+    });
+    vi.mocked(prisma.banner.findMany).mockResolvedValue([
+      { ...banner, ctaUrl: "/shop/first" },
+      { ...banner, id: "hero-2", titleEn: "Second campaign", imageUrl: "/second.jpg" },
+      { ...banner, id: "campaign", slot: "CAMPAIGN_MID" },
+    ] as never);
+    vi.mocked(prisma.businessEvent.findMany).mockResolvedValue([
+      { aggregateType: "GLOBAL_HERO_DESIGN", aggregateId: "hero_design", payload: design },
+      { aggregateType: "BANNER_LAYOUT", aggregateId: banner.id, payload: { contentLayout: "SPLIT", bannerLinkUrl: "/campaign", showOnMobile: false } },
+    ] as never);
+    const [first, second, campaign] = await BannerService.getActiveBanners();
+    expect(first).toMatchObject({ ...design, ctaUrl: "/shop/first", bannerLinkUrl: "/campaign", showOnMobile: false });
+    expect(second).toMatchObject({ ...design, titleEn: "Second campaign", imageUrl: "/second.jpg" });
+    expect(campaign).toMatchObject({ contentLayout: "SPLIT", bannerSize: "MEDIUM" });
+  });
+
+  it("stores only design settings and rejects invalid global values before writing", async () => {
+    await BannerService.updateGlobalHeroDesign({
+      showHeadline: true, buttonPlacement: "COPY", mobileImagePosition: "BOTTOM", desktopImagePosition: "RIGHT",
+      titleEn: "Do not copy campaign text", bannerLinkUrl: "/individual", showOnMobile: false,
+    });
+    const call = vi.mocked(prisma.businessEvent.create).mock.calls[0]?.[0];
+    expect(call?.data).toMatchObject({ aggregateType: "GLOBAL_HERO_DESIGN", aggregateId: "hero_design" });
+    expect(call?.data.payload).not.toHaveProperty("titleEn");
+    expect(call?.data.payload).not.toHaveProperty("bannerLinkUrl");
+    expect(call?.data.payload).not.toHaveProperty("showOnMobile");
+    vi.mocked(prisma.businessEvent.create).mockClear();
+    await expect(BannerService.updateGlobalHeroDesign({ desktopHeightPx: 5000 })).rejects.toMatchObject({ statusCode: 400 });
+    expect(prisma.businessEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("loads the saved global design without reading or rewriting individual banners", async () => {
+    const design = { showHeadline: true, buttonPlacement: "COPY", mobileImagePosition: "TOP", desktopImagePosition: "LEFT" };
+    vi.mocked(prisma.businessEvent.findFirst).mockResolvedValue({ payload: design } as never);
+    expect(await BannerService.getGlobalHeroDesign()).toMatchObject(design);
+    expect(prisma.banner.findMany).not.toHaveBeenCalled();
+    expect(prisma.businessEvent.create).not.toHaveBeenCalled();
   });
 
   it("uses visible headlines and buttons below the text for existing banners", async () => {

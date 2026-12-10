@@ -2,8 +2,17 @@ import React from "react";
 import { prisma, CatalogService } from "@muschio/api";
 import { DEFAULT_SCENT_PROFILES } from "@muschio/types";
 import { ShopClient } from "./ShopClient";
+import { buildShopMetadata, type StorefrontLocale } from "../../../lib/page-metadata";
+import { notFound } from "next/navigation";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params, searchParams }: {
+  params: Promise<{ locale: StorefrontLocale }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  return buildShopMetadata((await params).locale, await searchParams);
+}
 
 export default async function ShopCatalogPage(
   props: {
@@ -133,6 +142,11 @@ export default async function ShopCatalogPage(
     }));
   } catch (err) {
     console.error("Shop SSR query failed:", err);
+  }
+
+  const requestedPage = Number(searchParams.page || 1);
+  if (initialProducts.length > 0 && Number.isInteger(requestedPage) && requestedPage > Math.ceil(initialProducts.length / 12)) {
+    notFound();
   }
 
   return (

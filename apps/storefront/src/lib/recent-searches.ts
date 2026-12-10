@@ -2,6 +2,13 @@ const RECENT_SEARCHES_KEY = "muschio_recent_searches";
 const RECENT_SEARCHES_EVENT = "muschio:recent-searches-updated";
 const MAX_RECENT_SEARCHES = 8;
 
+function cleanSearches(values: unknown[]): string[] {
+  const terms = values.filter((value): value is string => typeof value === "string")
+    .map((value) => value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100));
+  return terms.filter((term, index) => term.length >= 2 && terms.findIndex((value) => value.toLowerCase() === term.toLowerCase()) === index)
+    .slice(0, MAX_RECENT_SEARCHES);
+}
+
 export function readRecentSearches(): string[] {
   if (typeof window === "undefined") return [];
   try {
@@ -9,19 +16,14 @@ export function readRecentSearches(): string[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-      .slice(0, MAX_RECENT_SEARCHES);
+    return cleanSearches(parsed);
   } catch {
     return [];
   }
 }
 
 export function writeRecentSearches(nextList: string[]): string[] {
-  const cleaned = nextList
-    .map((item) => item.trim())
-    .filter((item, idx, arr) => item.length > 0 && arr.findIndex((x) => x.toLowerCase() === item.toLowerCase()) === idx)
-    .slice(0, MAX_RECENT_SEARCHES);
+  const cleaned = cleanSearches(nextList);
 
   if (typeof window !== "undefined") {
     try {
