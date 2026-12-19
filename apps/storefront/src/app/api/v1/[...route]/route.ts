@@ -35,6 +35,7 @@ import {
   GiftCardService,
   NotificationService,
   NotificationEventType,
+  BillingDocumentService,
   GuestOrderAccessService,
   GUEST_SESSION_COOKIE_NAME,
   isTrustedMutationOrigin,
@@ -319,6 +320,13 @@ async function dispatchRefundNotifications(params: {
       voucherCode: result.voucherCode || null,
       manualConfirmationReference: result.manualConfirmationReference || result.refundId || null,
       reason: result.reason || null,
+      ...(result.documentId
+        ? {
+            documentId: result.documentId,
+            documentNumber: result.documentNumber || null,
+            documentType: result.documentType || null,
+          }
+        : {}),
     },
   }).catch((err) => console.error("[NotificationService] refund dispatch failed:", err));
 }
@@ -732,6 +740,67 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       }
 
       return success(verifiedOrders);
+    }
+
+    // 11a-bis. Billing Documents List & Immutable PDF Preview/Download
+    if (route[0] === "orders" && route[1] && route[2] === "documents") {
+      const cleanIdentifier = decodeURIComponent(route[1] || "").trim();
+      const order = await GuestOrderAccessService.findOrderForPublicIdentifier(cleanIdentifier);
+      if (!order) return error("ORDER_NOT_FOUND", "Order not found", 404);
+
+      const admin = await verifyAdminAuth(req);
+      const auth = getAuth(req);
+      const trackToken = url.searchParams.get("token") || url.searchParams.get("access");
+      const authz = await GuestOrderAccessService.authorizeOrderActor({
+        order,
+        isAdmin: Boolean(admin),
+        customerId: auth.customerId,
+        guestSessionId: auth.guestSessionId,
+        cookieHeader: auth.cookieHeader,
+        orderAccessHeader: auth.orderAccessHeader,
+        trackToken,
+      });
+
+      if (!authz.authorized) {
+        if (authz.failureReason === "EXPIRED") {
+          return error("ORDER_LINK_EXPIRED", "Order access link has expired.", 401);
+        }
+        if (authz.failureReason === "REVOKED") {
+          return error("ORDER_LINK_REVOKED", "Order access link is no longer active.", 401);
+        }
+        return error("ORDER_NOT_FOUND", "Order not found", 404);
+      }
+
+      if (route[3] && route[4] === "pdf") {
+        const pdf = await BillingDocumentService.getDocumentPdf(route[3], order.id);
+        const download =
+          url.searchParams.get("download") === "1" || url.searchParams.get("download") === "true";
+        return new NextResponse(new Uint8Array(pdf.buffer), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Cache-Control": "no-store, private, max-age=0",
+            "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${pdf.filename}"`,
+            "X-Content-Type-Options": "nosniff",
+            ...(pdf.doc.pdfSha256 ? { ETag: `"${pdf.doc.pdfSha256}"` } : {}),
+          },
+        });
+      }
+
+      const [documents, compliance] = await Promise.all([
+        BillingDocumentService.listOrderDocuments(order.id).catch(() => []),
+        BillingDocumentService.getComplianceStatus().catch(() => null),
+      ]);
+      return new NextResponse(
+        JSON.stringify({ success: true, data: { documents, compliance } }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store, private, max-age=0",
+          },
+        },
+      );
     }
 
     // 11a. Downloadable / Printable Official Order Receipt (HTML)
@@ -1251,6 +1320,40 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       });
     }
 
+    if (path === "admin/billing/compliance") {
+      const compliance = await BillingDocumentService.getComplianceStatus();
+      return success(compliance);
+    }
+
+    if (route[0] === "admin" && route[1] === "orders" && route[2] && route[3] === "documents") {
+      const orderIdOrNum = route[2];
+      const order = await prisma.order.findFirst({
+        where: { OR: [{ id: orderIdOrNum }, { orderNumber: orderIdOrNum }] },
+        select: { id: true, orderNumber: true },
+      });
+      if (!order) return error("ORDER_NOT_FOUND", "Order not found", 404);
+      if (route[4] && route[5] === "pdf") {
+        const pdf = await BillingDocumentService.getDocumentPdf(route[4], order.id);
+        const download =
+          url.searchParams.get("download") === "1" || url.searchParams.get("download") === "true";
+        return new NextResponse(new Uint8Array(pdf.buffer), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Cache-Control": "no-store, private, max-age=0",
+            "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${pdf.filename}"`,
+            "X-Content-Type-Options": "nosniff",
+            ...(pdf.doc.pdfSha256 ? { ETag: `"${pdf.doc.pdfSha256}"` } : {}),
+          },
+        });
+      }
+      const [documents, compliance] = await Promise.all([
+        BillingDocumentService.listOrderDocuments(order.id).catch(() => []),
+        BillingDocumentService.getComplianceStatus().catch(() => null),
+      ]);
+      return success({ documents, compliance });
+    }
+
     if (route[0] === "admin" && route[1] === "orders" && route[2] && route[2] !== "live") {
       const orderIdOrNum = route[2];
       const order = await prisma.order.findFirst({
@@ -1301,7 +1404,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
               where: {
                 aggregateType: "ReturnRequest",
                 aggregateId: { in: retIds },
-                eventName: "RETURN_METADATA",
+                eventName: { in: ["RETURN_METADATA_UPDATED", "RETURN_METADATA"] },
               },
               orderBy: { createdAt: "desc" },
             })
@@ -1818,16 +1921,28 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         const paymentMethodUpper = String(body.paymentMethod || "").toUpperCase();
         const isOnlinePrepayment = ["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY", "STRIPE"].includes(paymentMethodUpper);
 
+      const orderLocale = body?.locale === "ar" ? "ar" : "en";
         if (!isOnlinePrepayment) {
-          const orderLocale = body?.locale === "ar" ? "ar" : "en";
           after(async () => {
             try {
+              const issuedInv = await BillingDocumentService.issueOrderInvoice(order.id, orderLocale)
+                .then((r) => r.doc)
+                .catch(() => null);
               await Promise.allSettled([
                 NotificationService.notifyOrderEvent({
                   eventType: "ORDER_PLACED",
                   eventKey: `order:${order.id}:placed`,
                   order: orderToLog,
-                  extra: { locale: orderLocale },
+                  extra: {
+                    locale: orderLocale,
+                    ...(issuedInv && issuedInv.status === "ISSUED"
+                      ? {
+                          documentId: issuedInv.id,
+                          documentNumber: issuedInv.documentNumber,
+                          documentType: issuedInv.documentType,
+                        }
+                      : {}),
+                  },
                 }),
                 EmailService.sendAdminOrderAlert(orderToLog),
                 WhatsAppService.sendOrderConfirmation(orderToLog),
@@ -1835,6 +1950,32 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
               ]);
             } catch (notifyErr) {
               console.error("Order notification dispatch error:", notifyErr);
+            }
+          });
+        } else {
+          // Pre-payment online order: issue invoice record non-blockingly and notify placed/awaiting payment
+          after(async () => {
+            try {
+              const issuedInv = await BillingDocumentService.issueOrderInvoice(order.id, orderLocale)
+                .then((r) => r.doc)
+                .catch(() => null);
+              await NotificationService.notifyOrderEvent({
+                eventType: "ORDER_PLACED",
+                eventKey: `order:${order.id}:placed`,
+                order: orderToLog,
+                extra: {
+                  locale: orderLocale,
+                  ...(issuedInv && issuedInv.status === "ISSUED"
+                    ? {
+                        documentId: issuedInv.id,
+                        documentNumber: issuedInv.documentNumber,
+                        documentType: issuedInv.documentType,
+                      }
+                    : {}),
+                },
+              });
+            } catch (notifyErr) {
+              console.error("Online order placed notification error:", notifyErr);
             }
           });
         }
@@ -2006,11 +2147,28 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           // Dispatch confirmation email & admin alert if newly paid
           if (verifyRes.isNewlyPaid) {
             try {
+              const orderLocale = await NotificationService.resolveOrderLocale(targetOrder.id).catch(() => "en" as const);
+              const capturedPay = (targetOrder.payments || []).find((p: any) => p.status === "CAPTURED") || targetOrder.payments?.[0];
+              const issuedRcp = capturedPay
+                ? await BillingDocumentService.issuePaymentReceipt(targetOrder.id, capturedPay.id, orderLocale)
+                    .then((r) => r.doc)
+                    .catch(() => null)
+                : null;
               await Promise.allSettled([
                 NotificationService.notifyOrderEvent({
                   eventType: "PAYMENT_CONFIRMED",
                   eventKey: `order:${targetOrder.id}:paid`,
                   order: targetOrder,
+                  extra: {
+                    locale: orderLocale,
+                    ...(issuedRcp && issuedRcp.status === "ISSUED"
+                      ? {
+                          documentId: issuedRcp.id,
+                          documentNumber: issuedRcp.documentNumber,
+                          documentType: issuedRcp.documentType,
+                        }
+                      : {}),
+                  },
                 }),
                 EmailService.sendAdminOrderAlert(targetOrder),
                 WhatsAppService.sendOrderConfirmation(targetOrder),
@@ -2217,11 +2375,28 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
               const evType = String(body?.type || "");
               if (evType === "checkout.session.completed" || evType === "checkout.session.async_payment_succeeded") {
                 if (result.status === "PROCESSED") {
+                  const orderLocale = await NotificationService.resolveOrderLocale(freshOrder.id).catch(() => "en" as const);
+                  const capturedPay = (freshOrder.payments || []).find((p: any) => p.status === "CAPTURED") || freshOrder.payments?.[0];
+                  const issuedRcp = capturedPay
+                    ? await BillingDocumentService.issuePaymentReceipt(freshOrder.id, capturedPay.id, orderLocale)
+                        .then((r) => r.doc)
+                        .catch(() => null)
+                    : null;
                   await Promise.allSettled([
                     NotificationService.notifyOrderEvent({
                       eventType: "PAYMENT_CONFIRMED",
                       eventKey: `order:${freshOrder.id}:paid`,
                       order: freshOrder,
+                      extra: {
+                        locale: orderLocale,
+                        ...(issuedRcp && issuedRcp.status === "ISSUED"
+                          ? {
+                              documentId: issuedRcp.id,
+                              documentNumber: issuedRcp.documentNumber,
+                              documentType: issuedRcp.documentType,
+                            }
+                          : {}),
+                      },
                     }),
                     EmailService.sendAdminOrderAlert(freshOrder),
                     WhatsAppService.sendOrderConfirmation(freshOrder),
@@ -3341,6 +3516,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     // 16. Admin Order Status Workflow & Cancellation
     if (path === "admin/orders/status") {
       const admin = await verifyAdminAuth(req);
+      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
       const { orderId, orderNumber, status: rawStatus, reason, trackingNumber, carrier } = body || {};
       if (!rawStatus) return error("INVALID_INPUT", "Status is required", 400);
 
@@ -3366,6 +3542,12 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
             ? "PENDING_REFUND"
             : "NOT_APPLICABLE"
           : undefined;
+
+      // Issue payment receipt if payment was captured during this transition (e.g. COD delivered/paid)
+      if ((status === "PAID" || status === "DELIVERED") && primaryPay?.status === "CAPTURED") {
+        const orderLocale = await NotificationService.resolveOrderLocale(updatedOrder.id).catch(() => "en" as const);
+        await BillingDocumentService.issuePaymentReceipt(updatedOrder.id, primaryPay.id, orderLocale).catch(() => null);
+      }
 
       await dispatchOrderStatusNotifications(updatedOrder, {
         reason,
@@ -3421,6 +3603,62 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         },
       }).catch((err) => console.error("Cancellation review notification error:", err));
       return success(res);
+    }
+
+    // 16c-bis. Admin Out for Delivery (Assign / Update Delivery Agent & Notify Customer)
+    if (route[0] === "admin" && route[1] === "orders" && route[2] && route[3] === "out-for-delivery") {
+      const admin = await verifyAdminAuth(req);
+      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
+      const agentName = String(body?.agentName || "").trim();
+      const agentPhone = String(body?.agentPhone || "").trim();
+      if (!agentName) return error("AGENT_NAME_REQUIRED", "Delivery agent name is required", 400);
+      if (!agentPhone || agentPhone.length < 6 || !/^[+\d\s\-()]+$/.test(agentPhone)) {
+        return error("INVALID_PHONE", "Enter a valid delivery agent phone number", 400);
+      }
+
+      const result = await OrderLifecycleService.markOutForDelivery({
+        orderId: route[2],
+        shipmentId: typeof body?.shipmentId === "string" ? body.shipmentId : undefined,
+        agentName,
+        agentPhone,
+        vehicleInfo: typeof body?.vehicleInfo === "string" ? body.vehicleInfo : null,
+        deliveryWindow: typeof body?.deliveryWindow === "string" ? body.deliveryWindow : null,
+        note: typeof body?.note === "string" ? body.note : null,
+        actor: { type: "ADMIN", id: admin.id, label: admin.name || admin.email },
+      });
+
+      const fullOrder = await CheckoutService.getOrderById(route[2]).catch(() => result.order);
+      const agentKey = `${result.shipment.deliveryAgentPhone || ""}:${result.shipment.deliveryAgentName || ""}:${result.shipment.deliveryWindow || ""}`
+        .toLowerCase()
+        .replace(/[^a-z0-9:+-]/g, "");
+
+      let notification: unknown = null;
+      if (result.isAgentChanged && fullOrder) {
+        notification = await NotificationService.notifyOrderEvent({
+          eventType: "OUT_FOR_DELIVERY",
+          eventKey: `order:${route[2]}:out_for_delivery:${result.shipment.id}:${agentKey}`,
+          order: fullOrder,
+          extra: {
+            trackingNumber: result.shipment.trackingNumber,
+            carrier: result.shipment.carrier,
+            deliveryAgentName: result.shipment.deliveryAgentName,
+            deliveryAgentPhone: result.shipment.deliveryAgentPhone,
+            deliveryAgentVehicle: result.shipment.deliveryAgentVehicle,
+            deliveryWindow: result.shipment.deliveryWindow,
+            customerNote: typeof body?.note === "string" ? body.note.trim() : null,
+          },
+        }).catch((err) => {
+          console.error("Out for delivery notification error:", err);
+          return null;
+        });
+      }
+
+      return success({
+        shipment: result.shipment,
+        event: result.event,
+        notificationSent: result.isAgentChanged,
+        notification,
+      });
     }
 
     // 16c. Admin Failed Delivery / Returned-to-Sender Attempt Recording
@@ -3507,43 +3745,59 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         customerId: auth.customerId,
         guestSessionId: auth.guestSessionId,
         ownershipVerifiedByGrant: true,
-      } as any);
+      });
 
-      const fullOrder = await CheckoutService.getOrderById(res.order.id).catch(() => res.order);
+      const hasCapturedPayment = (res.order.payments || []).some((p: any) => p.status === "CAPTURED");
+      let refundOutcome: {
+        refundStatus: "SUCCEEDED" | "PENDING" | "PENDING_REFUND" | "FAILED" | "NOT_APPLICABLE";
+        refundId?: string | null;
+        amount?: number;
+        currency?: string;
+        error?: string | null;
+      } = { refundStatus: hasCapturedPayment ? "PENDING_REFUND" : "NOT_APPLICABLE" };
+
+      const fullOrder = (await CheckoutService.getOrderById(res.order.id).catch(() => null)) || res.order;
       if (res.mode === "CANCELLED") {
+        const effectiveRefundState =
+          refundOutcome.refundStatus === "SUCCEEDED"
+            ? "REFUNDED"
+            : hasCapturedPayment
+              ? "PENDING_REFUND"
+              : "NOT_APPLICABLE";
+
         await Promise.allSettled([
           NotificationService.notifyOrderEvent({
             eventType: "ORDER_CANCELLED",
             eventKey: `order:${res.order.id}:cancelled_by_customer`,
             order: fullOrder,
-            extra: { reason: reason || "Cancelled by customer before dispatch", refundState: "NOT_APPLICABLE" },
+            extra: {
+              reason: reason || "Cancelled by customer before preparation",
+              refundState: effectiveRefundState,
+            },
           }),
+          refundOutcome.refundStatus === "SUCCEEDED"
+            ? BillingDocumentService.issueCreditNote({
+                orderId: res.order.id,
+                refundReference: String(refundOutcome.refundId || `CANCEL-${res.order.orderNumber}`),
+                refundAmount: Number(refundOutcome.amount ?? res.order.totalAmount),
+                reason: reason || "Customer cancellation before preparation",
+                method: fullOrder.payments?.[0]?.provider || "CREDIT_CARD",
+              }).catch(() => null)
+            : Promise.resolve(null),
           EmailService.sendEmail({
             to: EmailService.getAdminEmail(),
-            subject: `[ORDER CANCELLED] ${res.order.orderNumber} — Customer Cancelled Before Dispatch`,
-            html: `<p>Order <strong>${EmailService.escapeHtml(res.order.orderNumber)}</strong> was cancelled by customer. Reason: ${EmailService.escapeHtml(reason || "Customer request")}</p>`,
+            subject: `[ORDER CANCELLED] ${res.order.orderNumber} — Customer Cancelled Before Preparation`,
+            html: `<p>Order <strong>${EmailService.escapeHtml(res.order.orderNumber)}</strong> was cancelled by customer. Reason: ${EmailService.escapeHtml(reason || "Customer request")}. Refund status: <strong>${EmailService.escapeHtml(refundOutcome.refundStatus)}</strong>.</p>`,
           }),
           WhatsAppService.sendOrderCancellation(res.order, reason || "Client Cancellation Request"),
-        ]).catch(() => null);
-      } else if (res.mode === "REQUESTED") {
-        await Promise.allSettled([
-          NotificationService.notifyOrderEvent({
-            eventType: "CANCELLATION_REQUESTED",
-            eventKey: `order:${res.order.id}:cancel_requested:${Date.now()}`,
-            order: fullOrder,
-            extra: { reason: reason || "Customer requested cancellation" },
-          }),
-          EmailService.sendEmail({
-            to: EmailService.getAdminEmail(),
-            subject: `[CANCELLATION REQUEST] ${res.order.orderNumber} — Review Needed`,
-            html: `<p>Customer requested pre-dispatch cancellation for <strong>${EmailService.escapeHtml(res.order.orderNumber)}</strong>. Reason: ${EmailService.escapeHtml(reason || "Customer request")}</p>`,
-          }),
         ]).catch(() => null);
       }
 
       return success({
         success: true,
         mode: res.mode,
+        refundStatus: refundOutcome.refundStatus,
+        refund: refundOutcome,
         order: res.order,
       });
     }
@@ -3582,8 +3836,69 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
     }
 
     // 19. Admin Resend Order Notifications (Email & WhatsApp)
+    // 16e. Admin Manual Billing Document Issuance (Invoice / Receipt / Credit Note)
+    if (route[0] === "admin" && route[1] === "orders" && route[2] && route[3] === "documents" && route[4] === "issue") {
+      const admin = await verifyAdminAuth(req);
+      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
+      const orderIdOrNum = route[2];
+      const order = await prisma.order.findFirst({
+        where: { OR: [{ id: orderIdOrNum }, { orderNumber: orderIdOrNum }] },
+        include: { payments: { orderBy: { createdAt: "desc" } } },
+      });
+      if (!order) return error("ORDER_NOT_FOUND", "Order not found", 404);
+      const docType = String(body?.documentType || "ORDER_INVOICE").toUpperCase();
+      const orderLocale: "en" | "ar" =
+        body?.locale === "ar"
+          ? "ar"
+          : body?.locale === "en"
+            ? "en"
+            : await NotificationService.resolveOrderLocale(order.id).catch(() => "en" as const);
+
+      let result: any;
+      if (docType === "PAYMENT_RECEIPT") {
+        const capturedPay = order.payments.find((p) => p.status === "CAPTURED");
+        if (!capturedPay) {
+          return error("PAYMENT_NOT_CAPTURED", "A payment receipt can only be issued after payment is confirmed captured.", 409);
+        }
+        result = await BillingDocumentService.issuePaymentReceipt(order.id, capturedPay.id, orderLocale);
+      } else if (docType === "ORDER_INVOICE" || docType === "TAX_INVOICE") {
+        result = await BillingDocumentService.issueOrderInvoice(order.id, orderLocale);
+      } else {
+        return error("INVALID_DOCUMENT_TYPE", "Unsupported document type for manual issuance.", 400);
+      }
+
+      if (result.created && result.doc?.status === "ISSUED" && body?.sendEmail === true) {
+        await NotificationService.notifyOrderEvent({
+          eventType: "DOCUMENT_READY",
+          eventKey: `document:${result.doc.id}:ready`,
+          order,
+          extra: {
+            locale: orderLocale,
+            documentId: result.doc.id,
+            documentNumber: result.doc.documentNumber,
+            documentType: result.doc.documentType,
+          },
+        }).catch(() => null);
+      }
+
+      return success({
+        created: result.created,
+        document: {
+          id: result.doc.id,
+          documentNumber: result.doc.documentNumber,
+          documentType: result.doc.documentType,
+          status: result.doc.status,
+          blockerCode: result.doc.blockerCode,
+          blockerMessage: result.doc.blockerMessage,
+          issuedAt: result.doc.issuedAt,
+        },
+      });
+    }
+
     if (path === "admin/orders/notify") {
-      const { orderId, orderNumber, channels = ["email", "whatsapp"], messageType = "confirmation" } = body || {};
+      const admin = await verifyAdminAuth(req);
+      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
+      const { orderId, orderNumber, channels = ["email", "whatsapp"], messageType = "confirmation", documentId } = body || {};
       const order = await prisma.order.findFirst({
         where: {
           OR: [
@@ -3599,10 +3914,35 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       const results: Record<string, any> = {};
 
       if (channels.includes("email")) {
+        const orderLocale = await NotificationService.resolveOrderLocale(order.id).catch(() => "en" as const);
         if (messageType === "cancellation") {
-          results.email = await EmailService.sendOrderCancellation(order, body?.reason);
+          results.email = await NotificationService.notifyOrderEvent({
+            eventType: "ORDER_CANCELLED",
+            eventKey: `order:${order.id}:manual-resend:cancel:${Date.now()}`,
+            order,
+            extra: { locale: orderLocale, reason: body?.reason },
+          });
         } else {
-          results.email = await EmailService.sendOrderConfirmation(order);
+          const docs = await BillingDocumentService.listOrderDocuments(order.id).catch(() => []);
+          const targetDoc =
+            (documentId ? docs.find((d) => d.id === documentId && d.status === "ISSUED") : null) ||
+            docs.filter((d) => d.status === "ISSUED").slice(-1)[0] ||
+            null;
+          results.email = await NotificationService.notifyOrderEvent({
+            eventType: targetDoc ? "DOCUMENT_READY" : "ORDER_PLACED",
+            eventKey: `order:${order.id}:manual-resend:${targetDoc?.id || "confirmation"}:${Date.now()}`,
+            order,
+            extra: {
+              locale: orderLocale,
+              ...(targetDoc
+                ? {
+                    documentId: targetDoc.id,
+                    documentNumber: targetDoc.documentNumber,
+                    documentType: targetDoc.documentType,
+                  }
+                : {}),
+            },
+          });
         }
       }
 
@@ -3919,11 +4259,28 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       });
       const fullOrder = await CheckoutService.getOrderById(route[2]).catch(() => null);
       if (fullOrder) {
+        const orderLocale = await NotificationService.resolveOrderLocale(fullOrder.id).catch(() => "en" as const);
+        const capturedPay = (fullOrder.payments || []).find((p: any) => p.status === "CAPTURED") || fullOrder.payments?.[0];
+        const issuedRcp = capturedPay
+          ? await BillingDocumentService.issuePaymentReceipt(fullOrder.id, capturedPay.id, orderLocale)
+              .then((r) => r.doc)
+              .catch(() => null)
+          : null;
         NotificationService.notifyOrderEvent({
           eventType: "PAYMENT_CONFIRMED",
           eventKey: `order:${fullOrder.id}:cod-collected:${outcome.collectionReference}`,
           order: fullOrder,
-          extra: { reason: `COD collection settled (${outcome.collectionReference})` },
+          extra: {
+            locale: orderLocale,
+            reason: `COD collection settled (${outcome.collectionReference})`,
+            ...(issuedRcp && issuedRcp.status === "ISSUED"
+              ? {
+                  documentId: issuedRcp.id,
+                  documentNumber: issuedRcp.documentNumber,
+                  documentType: issuedRcp.documentType,
+                }
+              : {}),
+          },
         }).catch((err) => console.error("[NotificationService] COD collect dispatch failed:", err));
       }
       return success(outcome);
@@ -4189,9 +4546,34 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           },
         });
         const fullOrderForCredit = await CheckoutService.getOrderById(orderId).catch(() => order);
+        const orderLocale = await NotificationService.resolveOrderLocale(orderId).catch(() => "en" as const);
+        const issuedCn = await BillingDocumentService.issueCreditNote({
+          orderId,
+          refundReference: voucherCode,
+          refundAmount: creditAmount,
+          reason: reason || "Store credit voucher issued",
+          method: "STORE_CREDIT",
+          voucherCode,
+          locale: orderLocale,
+        })
+          .then((r) => r.doc)
+          .catch(() => null);
         await dispatchRefundNotifications({
           order: fullOrderForCredit,
-          result: { status: "COMPLETED", action: "STORE_CREDIT", voucherCode, refundAmount: creditAmount, reason },
+          result: {
+            status: "COMPLETED",
+            action: "STORE_CREDIT",
+            voucherCode,
+            refundAmount: creditAmount,
+            reason,
+            ...(issuedCn && issuedCn.status === "ISSUED"
+              ? {
+                  documentId: issuedCn.id,
+                  documentNumber: issuedCn.documentNumber,
+                  documentType: issuedCn.documentType,
+                }
+              : {}),
+          },
         });
         return success({ refunded: true, action: "STORE_CREDIT", voucherCode, amount: creditAmount, voucher });
       }
@@ -4206,7 +4588,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         refundAmount !== undefined && Number(refundAmount) > 0 ? Number(refundAmount) : undefined;
 
       let refundOutcome: any;
-      if (primaryPayment?.provider === "CREDIT_CARD" && primaryPayment.gatewayPaymentIntentId) {
+      if (["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY"].includes(String(primaryPayment?.provider || "")) && primaryPayment?.gatewayPaymentIntentId) {
         refundOutcome = await PaymentService.refundOrder(orderId, reason || "Admin refund", {
           amountAed: numericAmount,
           actorId: admin.id,
@@ -4244,9 +4626,34 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         },
       });
       const fullOrderForRefund = await CheckoutService.getOrderById(orderId).catch(() => order);
+      let issuedCreditNote: any = null;
+      if (refundOutcome.status !== "PENDING" && refundOutcome.status !== "FAILED") {
+        const orderLocale = await NotificationService.resolveOrderLocale(orderId).catch(() => "en" as const);
+        issuedCreditNote = await BillingDocumentService.issueCreditNote({
+          orderId,
+          refundReference: String(refundOutcome.refundId || manualConfirmationReference?.trim() || `REF-${Date.now()}`),
+          refundAmount: Number(refundOutcome.amount ?? numericAmount ?? order.totalAmount),
+          reason: reason || "Refund settlement",
+          method: primaryPayment?.provider || "MANUAL",
+          locale: orderLocale,
+        })
+          .then((r) => r.doc)
+          .catch(() => null);
+      }
       await dispatchRefundNotifications({
         order: fullOrderForRefund,
-        result: { ...refundOutcome, manualConfirmationReference, reason },
+        result: {
+          ...refundOutcome,
+          manualConfirmationReference,
+          reason,
+          ...(issuedCreditNote && issuedCreditNote.status === "ISSUED"
+            ? {
+                documentId: issuedCreditNote.id,
+                documentNumber: issuedCreditNote.documentNumber,
+                documentType: issuedCreditNote.documentType,
+              }
+            : {}),
+        },
       });
       return success({ refunded: refundOutcome.status !== "PENDING", action: "REFUND", ...refundOutcome });
     }
@@ -4698,11 +5105,28 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
       });
       const fullOrder = await CheckoutService.getOrderById(route[2]).catch(() => null);
       if (fullOrder) {
+        const orderLocale = await NotificationService.resolveOrderLocale(fullOrder.id).catch(() => "en" as const);
+        const capturedPay = (fullOrder.payments || []).find((p: any) => p.status === "CAPTURED") || fullOrder.payments?.[0];
+        const issuedRcp = capturedPay
+          ? await BillingDocumentService.issuePaymentReceipt(fullOrder.id, capturedPay.id, orderLocale)
+              .then((r) => r.doc)
+              .catch(() => null)
+          : null;
         NotificationService.notifyOrderEvent({
           eventType: "PAYMENT_CONFIRMED",
           eventKey: `order:${fullOrder.id}:cod-collected:${outcome.collectionReference}`,
           order: fullOrder,
-          extra: { reason: `COD collection settled (${outcome.collectionReference})` },
+          extra: {
+            locale: orderLocale,
+            reason: `COD collection settled (${outcome.collectionReference})`,
+            ...(issuedRcp && issuedRcp.status === "ISSUED"
+              ? {
+                  documentId: issuedRcp.id,
+                  documentNumber: issuedRcp.documentNumber,
+                  documentType: issuedRcp.documentType,
+                }
+              : {}),
+          },
         }).catch((err) => console.error("[NotificationService] COD collect dispatch failed:", err));
       }
       return success(outcome);
@@ -4874,9 +5298,34 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
           },
         });
         const fullOrderForCredit = await CheckoutService.getOrderById(orderId).catch(() => order);
+        const orderLocale = await NotificationService.resolveOrderLocale(orderId).catch(() => "en" as const);
+        const issuedCn = await BillingDocumentService.issueCreditNote({
+          orderId,
+          refundReference: voucherCode,
+          refundAmount: creditAmount,
+          reason: reason || "Store credit voucher issued",
+          method: "STORE_CREDIT",
+          voucherCode,
+          locale: orderLocale,
+        })
+          .then((r) => r.doc)
+          .catch(() => null);
         await dispatchRefundNotifications({
           order: fullOrderForCredit,
-          result: { status: "COMPLETED", action: "STORE_CREDIT", voucherCode, refundAmount: creditAmount, reason },
+          result: {
+            status: "COMPLETED",
+            action: "STORE_CREDIT",
+            voucherCode,
+            refundAmount: creditAmount,
+            reason,
+            ...(issuedCn && issuedCn.status === "ISSUED"
+              ? {
+                  documentId: issuedCn.id,
+                  documentNumber: issuedCn.documentNumber,
+                  documentType: issuedCn.documentType,
+                }
+              : {}),
+          },
         });
         return success({ refunded: true, action: "STORE_CREDIT", voucherCode, amount: creditAmount, voucher });
       }
@@ -4891,7 +5340,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
         refundAmount !== undefined && Number(refundAmount) > 0 ? Number(refundAmount) : undefined;
 
       let refundOutcome: any;
-      if (primaryPayment?.provider === "CREDIT_CARD" && primaryPayment.gatewayPaymentIntentId) {
+      if (["CREDIT_CARD", "APPLE_PAY", "GOOGLE_PAY"].includes(String(primaryPayment?.provider || "")) && primaryPayment?.gatewayPaymentIntentId) {
         refundOutcome = await PaymentService.refundOrder(orderId, reason || "Admin refund", {
           amountAed: numericAmount,
           actorId: admin.id,
@@ -4929,9 +5378,34 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
         },
       });
       const fullOrderForRefund = await CheckoutService.getOrderById(orderId).catch(() => order);
+      let issuedCreditNote: any = null;
+      if (refundOutcome.status !== "PENDING" && refundOutcome.status !== "FAILED") {
+        const orderLocale = await NotificationService.resolveOrderLocale(orderId).catch(() => "en" as const);
+        issuedCreditNote = await BillingDocumentService.issueCreditNote({
+          orderId,
+          refundReference: String(refundOutcome.refundId || manualConfirmationReference?.trim() || `REF-${Date.now()}`),
+          refundAmount: Number(refundOutcome.amount ?? numericAmount ?? order.totalAmount),
+          reason: reason || "Refund settlement",
+          method: primaryPayment?.provider || "MANUAL",
+          locale: orderLocale,
+        })
+          .then((r) => r.doc)
+          .catch(() => null);
+      }
       await dispatchRefundNotifications({
         order: fullOrderForRefund,
-        result: { ...refundOutcome, manualConfirmationReference, reason },
+        result: {
+          ...refundOutcome,
+          manualConfirmationReference,
+          reason,
+          ...(issuedCreditNote && issuedCreditNote.status === "ISSUED"
+            ? {
+                documentId: issuedCreditNote.id,
+                documentNumber: issuedCreditNote.documentNumber,
+                documentType: issuedCreditNote.documentType,
+              }
+            : {}),
+        },
       });
       return success({ refunded: refundOutcome.status !== "PENDING", action: "REFUND", ...refundOutcome });
     }

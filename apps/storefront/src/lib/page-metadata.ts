@@ -80,7 +80,14 @@ export function buildLocalizedMetadata({
   const canonical = `${SITE_URL}/${locale}${routePath}`;
   const imageDetails: SocialImage | null | undefined = typeof image === "string" ? { url: image } : image;
   const customImage = imageDetails?.url && !imageDetails.url.includes("placeholder") ? imageDetails : undefined;
-  const socialImage = { ...customImage, url: absoluteUrl(customImage?.url ?? "/icon.png") };
+  const socialImage = customImage
+    ? { ...customImage, url: absoluteUrl(customImage.url) }
+    : {
+        url: absoluteUrl("/icon.png"),
+        width: 512,
+        height: 512,
+        alt: locale === "ar" ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
+      };
 
   return {
     title: { absolute: title },

@@ -120,10 +120,44 @@ against an isolated test database with `RUN_DATABASE_INTEGRATION_TESTS=true`.
 Before deploying the current changes to production:
 
 1. **Pre-migration backup / Neon branch**: Create a point-in-time snapshot or Neon branch backup before applying schema changes.
-2. **Apply pending migrations first** (both are additive nullable `TEXT` columns on `"Product"` and `"Brand"`, backward-compatible with existing rows and zero data loss):
+2. **Apply pending migrations first**:
    - `20261210000000_add_product_seo_metadata`
    - `20261210010000_add_brand_seo_metadata`
+   - `20261220000000_add_billing_documents` (additive `BillingDocument` and `BillingDocumentSequence` tables with `BillingDocumentType` and `BillingDocumentStatus` enums)
+   - `20261220010000_add_shipment_delivery_agent` (additive optional `outForDeliveryAt`, `deliveryAgentName`, `deliveryAgentPhone`, `deliveryAgentVehicle`, `deliveryWindow` columns on `Shipment`)
    Run `pnpm --filter @muschio/api exec prisma migrate deploy` against the target production database and verify `prisma migrate status` reports clean.
+
+### Order Cancellation & Progress Tracking
+
+- **Self-service cancellation eligibility (`OrderLifecycleService.getCustomerCancellationEligibility`)**:
+  - Customers can cancel orders while in `PENDING`, `PAYMENT_PENDING`, `AUTHORIZED`, `PAYMENT_FAILED`, or `PAID` (subject to the guest cancellation policy for paid guest orders).
+  - Self-service cancellation closes once the order enters `FULFILLING`. Concurrent cancellation and fulfillment transitions are serialized with PostgreSQL `SELECT ... FOR UPDATE` row locking so exactly one wins; if fulfillment wins, the API returns `409 PREPARATION_STARTED` and the UI refreshes the order state.
+  - For captured payments, cancellation triggers an idempotent refund attempt (`muschio-cancel-refund-${orderId}`) via `PaymentService.refundOrder` and exposes the actual refund status (`SUCCEEDED`, `PENDING`, `PENDING_REFUND`, or `FAILED`) on both storefront and admin views.
+  - `AdminService.updateOrderStatus` delegates to `OrderLifecycleService.adminTransitionOrderStatus` so admin transitions share the same state machine, `BusinessEvent` ledger, fulfillment/shipment sync, and `AuditLog`.
+- **Single milestone mapping (`apps/api/src/services/order-milestones.ts`)**:
+  - `buildOrderMilestones()` merges equivalent order, fulfillment/shipment, payment, and refund events into canonical customer-facing milestones (`Order Placed`, `Preparing`, `Shipped`, `Delivered`), eliminating duplicate `Preparing Order`, `Dispatched`/`ORDER SHIPPED`, and `Delivered`/`ORDER DELIVERED` entries.
+  - A `PAID` order awaiting fulfillment never displays `Preparing` as active or completed.
+  - A `CANCELLED` order stops progressing toward delivery.
+  - Legitimate multi-shipment records (distinct tracking numbers) and distinct partial refunds are preserved. Historical timestamps are never invented (`null` when unrecorded).
+  - Storefront order confirmation and tracking pages share the accessible `<OrderProgressTracker />` component (horizontal on desktop, vertical on mobile, English/Arabic RTL).
+
+### Billing Documents, PDFs & Status Emails
+
+- **Immutable PDF issuance (`apps/api/src/services/billing-document.service.ts` & `billing-pdf.service.ts`)**:
+  - Sequential gapless numbering uses PostgreSQL atomic upserts in `BillingDocumentSequence` (`INV-YYYY-XXXXXX`, `TINV-YYYY-XXXXXX`, `RCP-YYYY-XXXXXX`, `CN-YYYY-XXXXXX`).
+  - `ORDER_INVOICE` (or `TAX_INVOICE` when a valid 15-digit UAE VAT TRN is configured) is issued on order placement.
+  - `PAYMENT_RECEIPT` is issued strictly after payment capture (`verify-session`, Stripe webhook, COD collection, or admin COD `PAID`/`DELIVERED`).
+  - `CREDIT_NOTE` is issued on confirmed refund or store-credit settlement and links back to the original invoice number.
+  - PDFs use embedded static `NotoSans` and `NotoSansArabic` TTF fonts (`apps/api/assets/fonts/`) supporting English (LTR) and Arabic (RTL) with multi-page pagination and repeating table headers.
+  - Generated PDF bytes and SHA-256 hash are stored in `BillingDocument` and served with `Cache-Control: no-store, private` so email attachments, storefront downloads, and admin previews/downloads serve the exact same byte-for-byte document.
+- **Compliance & Release Blockers**:
+  - If the merchant's 15-digit UAE Federal Tax Authority TRN (`companyTrn` in Admin → Settings → Policies) is missing or invalid, invoices are issued clearly marked as non-tax commercial documents (`MISSING_MERCHANT_TRN`) rather than fabricating a TRN.
+  - UAE MoF PINT-AE structured XML e-invoicing via an Accredited Service Provider (ASP) is required for B2B/B2G from Jan/Jul 2027; B2C consumer orders are currently exempt.
+- **Historical Orders**:
+  - Orders missing required historical line items or containing invalid negative totals are recorded as `BLOCKED` (`MISSING_HISTORICAL_DATA`) with an actionable remediation message rather than fabricating values.
+- **Notifications & Attachments**:
+  - `NotificationService` supports `DOCUMENT_READY` follow-up emails (deduplicated per document ID) and automatically attaches the issued `BillingDocument` PDF in `EmailService` on SMTP and SendGrid transports, while retaining the authorized download link in the email body and plain-text alternative.
+  - Email or PDF generation failures never roll back a committed order, payment, refund, or shipment update.
 3. **Deploy application**: Deploy the updated API, Admin, and Storefront builds (`pnpm build` verified locally).
 4. **Post-deployment verification**:
    - Run `node scripts/audit-seo.mjs https://www.muschio.ae` to verify live sitemap URLs, canonicals, titles, and descriptions.

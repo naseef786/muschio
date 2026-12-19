@@ -750,6 +750,32 @@ export const muschioApi = {
     const qs = params.toString();
     return `${resolveApiBase()}/orders/${encodeURIComponent(orderNumber)}/receipt${qs ? `?${qs}` : ""}`;
   },
+  async getOrderDocuments(
+    orderNumber: string,
+    options?: { token?: string | null },
+  ): Promise<{ documents: any[]; compliance?: any } | null> {
+    const params = new URLSearchParams();
+    if (options?.token) params.set("token", options.token);
+    const qs = params.toString();
+    return apiRequest<{ documents: any[]; compliance?: any }>(
+      `/orders/${encodeURIComponent(orderNumber)}/documents${qs ? `?${qs}` : ""}`,
+      {
+        cache: "no-store",
+        headers: options?.token ? { "x-order-access": options.token } : undefined,
+      },
+    );
+  },
+  getOrderDocumentPdfUrl(
+    orderNumber: string,
+    documentId: string,
+    options?: { download?: boolean; token?: string | null },
+  ): string {
+    const params = new URLSearchParams();
+    if (options?.download) params.set("download", "1");
+    if (options?.token) params.set("token", options.token);
+    const qs = params.toString();
+    return `${resolveApiBase()}/orders/${encodeURIComponent(orderNumber)}/documents/${encodeURIComponent(documentId)}/pdf${qs ? `?${qs}` : ""}`;
+  },
   async getOrderTracking(
     orderNumber: string,
     options?: { email?: string; phone?: string; token?: string },

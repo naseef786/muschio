@@ -146,7 +146,12 @@ export function generateOrganizationJsonLd() {
     "@id": `${SITE_URL}/#organization`,
     name: "Muschio Haute Parfumerie",
     url: SITE_URL,
-    logo: `${SITE_URL}/icon.png`,
+    logo: {
+      "@type": "ImageObject",
+      url: `${SITE_URL}/icon.png`,
+      width: 512,
+      height: 512,
+    },
     description:
       "Luxury & niche fragrance store serving Dubai and all seven Emirates of the United Arab Emirates.",
     sameAs: [
@@ -169,6 +174,7 @@ export function generateWebSiteJsonLd(locale = "en") {
     "@type": "WebSite",
     "@id": `${SITE_URL}/#website`,
     url: `${SITE_URL}/${locale}`,
+    inLanguage: locale === "ar" ? "ar-AE" : "en-AE",
     name: locale === "ar" ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
     alternateName: [
       "Muschio",
@@ -176,6 +182,9 @@ export function generateWebSiteJsonLd(locale = "en") {
       "Muschio Perfumes Dubai",
       "Muschio UAE",
     ],
+    publisher: {
+      "@id": `${SITE_URL}/#organization`,
+    },
     potentialAction: {
       "@type": "SearchAction",
       target: {
@@ -205,6 +214,7 @@ export function generateArticleJsonLd(params: ArticleJsonLdParams) {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
     "@id": `${url}#article`,
+    inLanguage: locale === "ar" ? "ar-AE" : "en-AE",
     headline: params.title,
     description: params.description,
     url,

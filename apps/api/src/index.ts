@@ -40,6 +40,8 @@ export { EmailService } from "./services/email.service";
 export type { SendEmailParams, EmailServiceStatus } from "./services/email.service";
 export { NotificationService, NOTIFICATION_MATRIX } from "./services/notification.service";
 export type { NotificationEventType, NotificationTemplateContext } from "./services/notification.service";
+export { BillingDocumentService } from "./services/billing-document.service";
+export { renderBillingDocumentPdf, shapePdfText } from "./services/billing-pdf.service";
 export {
   assertOrderOwner,
   createGuestSession,

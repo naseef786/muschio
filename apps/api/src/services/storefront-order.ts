@@ -31,6 +31,20 @@ export function storefrontOrder(order: any) {
   const trackingNumber = shipment?.trackingNumber || order.trackingNumber || null;
   const carrier = shipment?.carrier || order.carrier || null;
   const shipmentStatus = shipment?.status || null;
+  const isOutForDeliveryActive =
+    shipmentStatus === "OUT_FOR_DELIVERY" &&
+    !["DELIVERED", "CANCELLED", "REFUNDED"].includes(String(order.status || "").toUpperCase());
+  const deliveryAgent = isOutForDeliveryActive && shipment?.deliveryAgentName
+    ? {
+        name: shipment.deliveryAgentName,
+        phone: shipment.deliveryAgentPhone || null,
+        vehicle: shipment.deliveryAgentVehicle || null,
+        window: shipment.deliveryWindow || null,
+        outForDeliveryAt: shipment.outForDeliveryAt
+          ? new Date(shipment.outForDeliveryAt).toISOString()
+          : null,
+      }
+    : null;
 
   const refundEvents = (order.payments || []).flatMap((p: any) =>
     (p.events || [])
@@ -106,6 +120,7 @@ export function storefrontOrder(order: any) {
     carrier,
     trackingNumber,
     shipmentStatus,
+    deliveryAgent,
     refundSummary: {
       totalRefunded: Number(totalRefunded.toFixed(2)),
       pendingRefundAmount: Number(pendingRefundAmount.toFixed(2)),

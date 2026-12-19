@@ -27,8 +27,8 @@ describe("customer order timeline", () => {
 
     expect(events[0]).toMatchObject({
       status: "FULFILLING",
-      titleEn: "Preparing Order",
-      descriptionEn: "Order status updated to fulfilling.",
+      titleEn: "Preparing",
+      descriptionEn: "Your items are being prepared for shipping.",
     });
     expect(events[0].descriptionEn).not.toContain("REFUNDED");
   });

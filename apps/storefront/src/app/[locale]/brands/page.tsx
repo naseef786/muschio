@@ -2,6 +2,7 @@ import React from "react";
 import { CatalogService } from "@muschio/api";
 import { BrandDirectory, DirectoryBrandItem } from "../../../components/BrandDirectory";
 import { muschioApi } from "../../../lib/api";
+import { generateBreadcrumbJsonLd, safeJsonLd } from "../../../lib/seo";
 
 export const dynamic = "force-dynamic";
 
@@ -32,5 +33,18 @@ export default async function BrandsDirectoryPage(props: {
       productCount: b._count?.products ?? b.productCount ?? undefined,
     }));
 
-  return <BrandDirectory brands={brands} locale={locale} />;
+  const breadcrumbJsonLd = generateBreadcrumbJsonLd([
+    { name: locale === "ar" ? "الرئيسية" : "Home", url: `/${locale}` },
+    { name: locale === "ar" ? "العلامات التجارية" : "Brands", url: `/${locale}/brands` },
+  ]);
+
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumbJsonLd) }}
+      />
+      <BrandDirectory brands={brands} locale={locale} />
+    </>
+  );
 }

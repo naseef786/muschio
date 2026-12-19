@@ -5,16 +5,15 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { StorefrontPolicyConfig } from "@muschio/types";
 import { muschioApi } from "../../../lib/api";
+import { OrderBillingDocuments } from "../../../components/order-billing-documents";
+import { OrderProgressTracker } from "../../../components/order-progress-tracker";
 import { customerCopy } from "../../../lib/customer-copy";
 import { useSupportChat } from "../../../context/support-context";
 import { PriceDisplay } from "@muschio/ui";
 import { Link } from "../../../navigation";
 import {
   Search,
-  Package,
   Truck,
-  Sparkles,
-  Clock,
   Copy,
   Check,
   RefreshCw,
@@ -115,16 +114,41 @@ export default function OrderTrackingPage(
         token: lookupTokenRef.current,
       });
       const mode = data?.mode;
+      const rStatus = (data as any)?.refundStatus;
       setCancelResultMsg(
-        mode === "REQUESTED" || mode === "ALREADY_REQUESTED"
-          ? c("Cancellation request submitted and awaiting staff review.", "تم إرسال طلب الإلغاء وهو قيد مراجعة فريق المتجر.")
-          : c("Your order has been cancelled and reserved stock released.", "تم إلغاء طلبك وتحرير المخزون المحجوز."),
+        mode === "ALREADY_CANCELLED"
+          ? c("This order is already cancelled.", "تم إلغاء هذا الطلب بالفعل.")
+          : rStatus === "SUCCEEDED"
+            ? c(
+                "Your order has been cancelled, reserved stock has been released, and your refund has been completed.",
+                "تم إلغاء طلبك وتحرير المخزون المحجوز، كما اكتملت عملية استرداد المبلغ.",
+              )
+            : rStatus === "PENDING" || rStatus === "PENDING_REFUND"
+              ? c(
+                  "Your order has been cancelled and reserved stock has been released. Your refund is pending and its status will update below.",
+                  "تم إلغاء طلبك وتحرير المخزون المحجوز. عملية استرداد المبلغ قيد المعالجة وسيتم تحديث حالتها أدناه.",
+                )
+              : c(
+                  "Your order has been cancelled and reserved stock has been released.",
+                  "تم إلغاء طلبك وتحرير المخزون المحجوز.",
+                ),
       );
       setShowCancelBox(false);
       setCancelReason("");
       await performLookup(orderData.orderNumber, true);
     } catch (err: any) {
-      setCancelError(err?.message || c("Could not cancel order.", "تعذر إلغاء الطلب."));
+      if (err?.code === "PREPARATION_STARTED" || err?.code === "ALREADY_DISPATCHED") {
+        await performLookup(orderData.orderNumber, true);
+        setShowCancelBox(false);
+      }
+      setCancelError(
+        err?.code === "PREPARATION_STARTED"
+          ? c(
+              "Preparation has already started for this order, so online cancellation is no longer available. We refreshed your order status.",
+              "بدأ تجهيز هذا الطلب بالفعل، لذلك لم يعد الإلغاء المباشر متاحاً. تم تحديث حالة الطلب.",
+            )
+          : err?.message || c("Could not cancel order.", "تعذر إلغاء الطلب."),
+      );
     } finally {
       setCancelSubmitting(false);
     }
@@ -455,49 +479,6 @@ export default function OrderTrackingPage(
   // Timeline Step calculation
   const status = orderData?.status || "PENDING";
   const isClosedOrder = status === "CANCELLED" || status === "REFUNDED";
-  const currentStep =
-    status === "DELIVERED"
-      ? 4
-      : status === "SHIPPED"
-        ? 3
-        : ["FULFILLING", "PAID"].includes(status)
-          ? 2
-          : 1;
-
-  const timelineSteps = [
-    {
-      num: 1,
-      titleEn: "Order Placed",
-      titleAr: "تم استلام الطلب",
-      descEn: "Order confirmed & recorded",
-      descAr: "تم تأكيد طلبك وتسجيله بنجاح",
-      icon: Clock,
-    },
-    {
-      num: 2,
-      titleEn: "Preparing",
-      titleAr: "جاري التجهيز",
-      descEn: "Inspecting seals & packaging",
-      descAr: "فحص الأختام والتغليف الفاخر",
-      icon: Package,
-    },
-    {
-      num: 3,
-      titleEn: "Dispatched",
-      titleAr: "تم الشحن",
-      descEn: "En route with Climate Courier",
-      descAr: "الشحنة في مسار النقل المبرد",
-      icon: Truck,
-    },
-    {
-      num: 4,
-      titleEn: "Delivered",
-      titleAr: "تم التوصيل",
-      descEn: "Handed over to doorstep",
-      descAr: "تم التسليم بنجاح إلى باب منزلك",
-      icon: Sparkles,
-    },
-  ];
 
   return (
     <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-14 space-y-10 font-sans">
@@ -1010,9 +991,6 @@ export default function OrderTrackingPage(
                           : c("ORDER PLACED", "تم استلام الطلب")}
                 </span>
 
-                <span className="text-[10px] font-mono text-neutral-400 hidden sm:inline">
-                  {c(`Updated ${secondsAgo}s ago`, `تم التحديث منذ ${secondsAgo} ثانية`)}
-                </span>
                 <button
                   type="button"
                   onClick={() => void performLookup(orderData.orderNumber, false)}
@@ -1025,72 +1003,22 @@ export default function OrderTrackingPage(
               </div>
             </div>
 
-            {/* Level Shoes Style Connected Progress Stepper */}
-            {!isClosedOrder && <div className="py-4">
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-xs uppercase font-sans tracking-[0.14em] font-medium text-neutral-400">
-                  {c("FULFILLMENT MILESTONES", "مراحل الشحن والتنفيذ")}
-                </span>
-                <span className="text-[11px] font-mono text-neutral-400">
-                  {c(`Step ${currentStep} of 4`, `المرحلة ${currentStep} من ٤`)}
-                </span>
-              </div>
-
-              {/* Connected Stepper Horizontal Bar */}
-              <div className="relative">
-                {/* Connecting Line */}
-                <div className="hidden sm:block absolute top-4 inset-x-8 h-[2px] bg-neutral-200 dark:bg-neutral-800 z-0">
-                  <div
-                    className="h-full bg-neutral-950 dark:bg-white transition-all duration-700 ease-out"
-                    style={{
-                      width: `${((currentStep - 1) / (timelineSteps.length - 1)) * 100}%`,
-                    }}
-                  />
-                </div>
-
-                {/* Milestones Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-2 relative z-10">
-                  {timelineSteps.map((step) => {
-                    const isCompleted = currentStep >= step.num;
-                    const isCurrent = currentStep === step.num;
-
-                    return (
-                      <div
-                        key={step.num}
-                        className={`flex flex-col sm:items-center text-start sm:text-center p-3 sm:p-2 rounded-sm sm:rounded-none border sm:border-0 ${
-                          isCurrent
-                            ? "border-neutral-950 dark:border-white bg-neutral-50 dark:bg-neutral-900/50"
-                            : isCompleted
-                              ? "border-neutral-200 dark:border-neutral-800 bg-transparent"
-                              : "border-neutral-100 dark:border-neutral-900 opacity-40 bg-transparent"
-                        }`}
-                      >
-                        {/* Circle Node */}
-                        <div
-                          className={`w-8 h-8 rounded-full flex items-center justify-center font-mono text-xs font-semibold mb-2.5 transition-all ${
-                            isCompleted
-                              ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950 shadow-sm"
-                              : isCurrent
-                                ? "bg-white text-neutral-950 border-2 border-neutral-950 dark:bg-neutral-900 dark:text-white dark:border-white ring-2 ring-neutral-300 dark:ring-neutral-700"
-                                : "bg-neutral-100 text-neutral-400 dark:bg-neutral-800 dark:text-neutral-500 border border-neutral-200 dark:border-neutral-700"
-                          }`}
-                        >
-                          {isCompleted ? "✓" : step.num}
-                        </div>
-
-                        {/* Title & Desc */}
-                        <h4 className="text-xs font-semibold text-neutral-900 dark:text-white uppercase tracking-wider font-sans">
-                          {c(step.titleEn, step.titleAr)}
-                        </h4>
-                        <p className="text-[11px] text-neutral-400 mt-0.5 leading-snug">
-                          {c(step.descEn, step.descAr)}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>}
+            {/* Unified Accessible Progress Tracker */}
+            <OrderProgressTracker
+              status={status}
+              currentStage={orderData.currentStage}
+              stepStates={orderData.stepStates}
+              events={orderData.events || []}
+              carrier={orderData.carrier}
+              trackingNumber={orderData.trackingNumber}
+              estimatedDelivery={orderData.estimatedDelivery}
+              deliveryAgent={orderData.deliveryAgent || null}
+              paymentStatus={orderData.paymentStatus}
+              refundTotal={orderData.refundSummary?.totalRefunded || 0}
+              refundPending={orderData.refundSummary?.pendingRefundAmount || 0}
+              currency={orderData.currency || "AED"}
+              locale={locale}
+            />
 
             {/* Courier Dispatch, Schedule & Address (3 Cards) */}
             {!isClosedOrder && <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-neutral-100 dark:border-neutral-800">
@@ -1406,8 +1334,10 @@ export default function OrderTrackingPage(
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {(policy?.allowGuestCancellationBeforeDispatch !== false) &&
-                  ["PENDING", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "FULFILLING", "AUTHORIZED"].includes(status) && (
+                {(orderData.cancellationEligibility
+                  ? orderData.cancellationEligibility.canCancel
+                  : (policy?.allowGuestCancellationBeforeDispatch !== false) &&
+                    ["PENDING", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "AUTHORIZED"].includes(status)) && (
                   <button
                     type="button"
                     data-testid="track-cancel-toggle-btn"
@@ -1415,11 +1345,7 @@ export default function OrderTrackingPage(
                     className="py-2.5 px-4 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
                   >
                     <X size={13} />
-                    <span>
-                      {["PAID", "FULFILLING", "AUTHORIZED"].includes(status)
-                        ? c("Request Cancellation", "طلب إلغاء الطلب")
-                        : c("Cancel Order", "إلغاء الطلب")}
-                    </span>
+                    <span>{c("Cancel Order", "إلغاء الطلب")}</span>
                   </button>
                 )}
 
@@ -1448,6 +1374,16 @@ export default function OrderTrackingPage(
                     </span>
                   </button>
                 )}
+
+                <div className="w-full">
+                  <OrderBillingDocuments
+                    orderNumber={orderData.orderNumber}
+                    paymentStatus={orderData.paymentStatus}
+                    orderStatus={orderData.status}
+                    locale={locale}
+                    accessToken={searchParams.get("access") || searchParams.get("token")}
+                  />
+                </div>
 
                 <a
                   href={muschioApi.getOrderReceiptUrl(orderData.orderNumber, { locale, download: true })}
@@ -1487,8 +1423,19 @@ export default function OrderTrackingPage(
 
             {showCancelBox && (
               <form onSubmit={handleCancelOrder} className="pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-3">
+                <div className="p-3 rounded-sm bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-950 dark:text-amber-200 leading-relaxed">
+                  {orderData.paymentStatus === "CAPTURED"
+                    ? c(
+                        `Please confirm cancellation of order ${orderData.orderNumber}. Because payment of ${Number(orderData.totalAmount || 0).toFixed(2)} ${orderData.currency || "AED"} has been confirmed, a refund will be initiated or queued and reserved items will be released.`,
+                        `يرجى تأكيد إلغاء الطلب ${orderData.orderNumber}. نظراً لتأكيد دفع مبلغ ${Number(orderData.totalAmount || 0).toFixed(2)} ${orderData.currency || "AED"}، سيتم بدء أو جدولة عملية الاسترداد وتحرير المخزون المحجوز.`,
+                      )
+                    : c(
+                        `Please confirm cancellation of order ${orderData.orderNumber}. No payment has been captured, and reserved items will be released immediately.`,
+                        `يرجى تأكيد إلغاء الطلب ${orderData.orderNumber}. لم يتم تحصيل أي مبلغ وسيتم تحرير المخزون المحجوز فوراً.`,
+                      )}
+                </div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-                  {c("Reason for Cancellation", "سبب طلب الإلغاء")}
+                  {c("Reason for Cancellation", "سبب إلغاء الطلب")}
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
@@ -1504,7 +1451,7 @@ export default function OrderTrackingPage(
                     data-testid="track-confirm-cancel-btn"
                     className="py-2.5 px-5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium uppercase tracking-wider disabled:opacity-50"
                   >
-                    {cancelSubmitting ? c("Submitting...", "جاري الإرسال...") : c("Confirm Cancellation", "تأكيد الإلغاء")}
+                    {cancelSubmitting ? c("Cancelling...", "جاري الإلغاء...") : c("Confirm Cancel Order", "تأكيد إلغاء الطلب")}
                   </button>
                 </div>
               </form>

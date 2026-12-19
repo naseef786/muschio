@@ -7,18 +7,18 @@ import { StorefrontOrder, StorefrontPolicyConfig } from "@muschio/types";
 import { PriceDisplay } from "@muschio/ui";
 import { Link } from "../../../../navigation";
 import { muschioApi } from "../../../../lib/api";
+import { OrderBillingDocuments } from "../../../../components/order-billing-documents";
+import { OrderProgressTracker } from "../../../../components/order-progress-tracker";
 import { customerCopy } from "../../../../lib/customer-copy";
 import { useCart } from "../../../../context/cart-context";
 import { useAuth } from "../../../../context/auth-context";
 import {
   CheckCircle2,
   Clock,
-  PackageCheck,
   Truck,
   ShieldCheck,
   RefreshCw,
   ArrowRight,
-  Sparkles,
   Copy,
   Check,
   Mail,
@@ -289,52 +289,6 @@ export default function OrderStatusPage(
       localStorage.removeItem("muschio_pending_order");
     } catch { }
   }, [cancelled, order]);
-
-  // Dynamic delivery progression step derived directly from order status
-  const currentStep = !order
-    ? 0
-    : status === "DELIVERED"
-      ? 4
-      : status === "SHIPPED"
-        ? 3
-        : ["FULFILLING", "PAID"].includes(status)
-          ? 2
-          : 1;
-
-  const timelineSteps = [
-    {
-      num: 1,
-      titleEn: "Order Placed",
-      titleAr: "تم استلام الطلب",
-      descEn: "Order confirmed & recorded",
-      descAr: "تم تأكيد طلبك وتسجيله",
-      icon: Clock,
-    },
-    {
-      num: 2,
-      titleEn: "Preparing",
-      titleAr: "جاري التجهيز",
-      descEn: "Inspection & packaging",
-      descAr: "فحص وتغليف المنتجات",
-      icon: PackageCheck,
-    },
-    {
-      num: 3,
-      titleEn: "Dispatched",
-      titleAr: "تم الشحن",
-      descEn: "En route with Climate Courier",
-      descAr: "في الطريق إليك مع الشاحن المبرد",
-      icon: Truck,
-    },
-    {
-      num: 4,
-      titleEn: "Delivered",
-      titleAr: "تم التوصيل",
-      descEn: "Handed over to doorstep",
-      descAr: "تم تسليم الطلب بنجاح",
-      icon: Sparkles,
-    },
-  ];
 
   const whatsappInquiryUrl =
     "https://wa.me/971543731674?text=" +
@@ -622,55 +576,21 @@ export default function OrderStatusPage(
           </Link>
         </div>
 
-        <div className="relative pt-2 pb-2">
-          {/* Connecting Line (desktop) */}
-          <div className="hidden sm:block absolute top-6 inset-x-8 h-[2px] bg-neutral-200 dark:bg-neutral-800 z-0">
-            <div
-              className="h-full bg-neutral-950 dark:bg-white transition-all duration-700 ease-out"
-              style={{
-                width: `${((Math.max(1, currentStep) - 1) / (timelineSteps.length - 1)) * 100}%`,
-              }}
-            />
-          </div>
-
-          {/* Stepper Nodes */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-2 relative z-10">
-            {timelineSteps.map((step) => {
-              const isCompleted = currentStep >= step.num;
-              const isCurrent = currentStep === step.num;
-
-              return (
-                <div
-                  key={step.num}
-                  className={`flex flex-col sm:items-center text-start sm:text-center p-3 sm:p-2 rounded-sm sm:rounded-none border sm:border-0 ${isCurrent
-                      ? "border-neutral-950 dark:border-white bg-neutral-50 dark:bg-neutral-900/50"
-                      : isCompleted
-                        ? "border-neutral-200 dark:border-neutral-800 bg-transparent"
-                        : "border-neutral-100 dark:border-neutral-900 opacity-40 bg-transparent"
-                    }`}
-                >
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center font-mono text-xs font-semibold mb-2.5 transition-all ${isCompleted
-                        ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950 shadow-sm"
-                        : isCurrent
-                          ? "bg-white text-neutral-950 border-2 border-neutral-950 dark:bg-neutral-900 dark:text-white dark:border-white ring-2 ring-neutral-300 dark:ring-neutral-700"
-                          : "bg-neutral-100 text-neutral-400 dark:bg-neutral-800 dark:text-neutral-500 border border-neutral-200 dark:border-neutral-700"
-                      }`}
-                  >
-                    {isCompleted ? "✓" : step.num}
-                  </div>
-
-                  <h3 className="break-words text-xs font-semibold text-neutral-900 dark:text-white uppercase tracking-wider font-sans">
-                    {c(step.titleEn, step.titleAr)}
-                  </h3>
-                  <p className="text-[11px] text-neutral-400 mt-0.5 leading-snug">
-                    {c(step.descEn, step.descAr)}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <OrderProgressTracker
+          status={order?.status || status}
+          currentStage={(order as any)?.currentStage}
+          stepStates={(order as any)?.stepStates}
+          events={(order as any)?.events || []}
+          carrier={order?.carrier}
+          trackingNumber={order?.trackingNumber}
+          estimatedDelivery={(order as any)?.estimatedDelivery}
+          deliveryAgent={(order as any)?.deliveryAgent || null}
+          paymentStatus={order?.paymentStatus}
+          refundTotal={(order as any)?.refundSummary?.totalRefunded || 0}
+          refundPending={(order as any)?.refundSummary?.pendingRefundAmount || 0}
+          currency={order?.currency || "AED"}
+          locale={locale}
+        />
       </div>}
 
       {/* 4. Order Items Breakdown & Financial Summary */}
@@ -1041,6 +961,13 @@ export default function OrderStatusPage(
             </div>
 
             {/* Download & Print Receipt Actions */}
+            <OrderBillingDocuments
+              orderNumber={order.orderNumber}
+              paymentStatus={order.paymentStatus}
+              orderStatus={order.status}
+              locale={locale}
+              accessToken={searchParams.get("access") || searchParams.get("token")}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <a
                 href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale, download: true })}
@@ -1091,13 +1018,15 @@ export default function OrderStatusPage(
             <Truck size={13} />
             <span>{c("Live Tracking Page", "صفحة التتبع المباشر")}</span>
           </Link>
-          {policy?.allowGuestCancellationBeforeDispatch !== false &&
-            ["PENDING", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "FULFILLING", "AUTHORIZED"].includes(order.status) && (
+          {((order as any)?.cancellationEligibility
+            ? (order as any).cancellationEligibility.canCancel
+            : policy?.allowGuestCancellationBeforeDispatch !== false &&
+              ["PENDING", "PAYMENT_PENDING", "PAYMENT_FAILED", "PAID", "AUTHORIZED"].includes(order.status)) && (
               <Link
                 href={`/track?order=${encodeURIComponent(order.orderNumber)}`}
                 className="py-2.5 px-4 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs uppercase tracking-wider font-medium inline-flex items-center gap-2 rounded-sm transition-colors"
               >
-                <span>{c(["PAID", "FULFILLING", "AUTHORIZED"].includes(order.status) ? "Request Cancellation" : "Cancel Order", "طلب إلغاء الطلب")}</span>
+                <span>{c("Cancel Order", "إلغاء الطلب")}</span>
               </Link>
             )}
         </div>

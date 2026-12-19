@@ -6,6 +6,7 @@ import styles from "../../../components/editorial-pages.module.css";
 import { customerCopy } from "../../../lib/customer-copy";
 
 import { buildLocalizedMetadata, type StorefrontLocale } from "../../../lib/page-metadata";
+import { generateBreadcrumbJsonLd, safeJsonLd } from "../../../lib/seo";
 
 export async function generateMetadata(
   props: {
@@ -105,8 +106,16 @@ export default async function AboutPage(
       href: "/discover/sets",
     },
   ];
+  const breadcrumbJsonLd = generateBreadcrumbJsonLd([
+    { name: c("Home", "الرئيسية"), url: `/${locale}` },
+    { name: c("About Muschio", "عن موسكيو"), url: `/${locale}/about` },
+  ]);
   return (
     <div className={styles.page}>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumbJsonLd) }}
+      />
       <div className={styles.container}>
         <nav
           aria-label={c("Breadcrumb", "مسار التصفح")}

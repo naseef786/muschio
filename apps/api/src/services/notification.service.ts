@@ -13,6 +13,7 @@ export type NotificationEventType =
   | "PAYMENT_FAILED"
   | "ORDER_PROCESSING"
   | "ORDER_DISPATCHED"
+  | "OUT_FOR_DELIVERY"
   | "ORDER_DELIVERED"
   | "DELIVERY_ATTEMPT_FAILED"
   | "ORDER_CUSTOMER_NOTE"
@@ -33,7 +34,8 @@ export type NotificationEventType =
   | "REFUND_COMPLETED"
   | "REFUND_FAILED"
   | "SUPPORT_HUMAN_REPLY"
-  | "GUEST_ORDER_ACCESS_VERIFICATION";
+  | "GUEST_ORDER_ACCESS_VERIFICATION"
+  | "DOCUMENT_READY";
 
 export interface NotificationTemplateContext {
   orderId?: string | null;
@@ -67,6 +69,14 @@ export interface NotificationTemplateContext {
   magicLinkUrl?: string | null;
   expiryMinutes?: number | null;
   guestAccessEpoch?: number | null;
+  documentId?: string | null;
+  documentNumber?: string | null;
+  documentType?: string | null;
+  documentDownloadUrl?: string | null;
+  deliveryAgentName?: string | null;
+  deliveryAgentPhone?: string | null;
+  deliveryAgentVehicle?: string | null;
+  deliveryWindow?: string | null;
 }
 
 interface EventTemplateDef {
@@ -191,6 +201,55 @@ export const NOTIFICATION_MATRIX: Record<NotificationEventType, EventTemplateDef
         nextStepAr: "تابع خط سير الشحنة مباشرة عبر رابط التتبع أدناه.",
         ctaLabelEn: "Track Shipment",
         ctaLabelAr: "تتبع الشحنة",
+      };
+    },
+  },
+  OUT_FOR_DELIVERY: {
+    sendEmail: true,
+    sendInAccount: true,
+    render: (c) => {
+      const trk = cleanPublicText(c.trackingNumber);
+      const agentName = cleanPublicText(c.deliveryAgentName, "Your courier");
+      const agentPhone = cleanPublicText(c.deliveryAgentPhone);
+      const vehicle = cleanPublicText(c.deliveryAgentVehicle);
+      const win = cleanPublicText(c.deliveryWindow);
+      const note = cleanPublicText(c.customerNote);
+
+      const detailsEn = [
+        `Delivery Agent: ${agentName}`,
+        agentPhone ? `Phone: ${agentPhone}` : "",
+        vehicle ? `Vehicle: ${vehicle}` : "",
+        win ? `Expected Window: ${win}` : "",
+        trk ? `Tracking: ${trk}` : "",
+        note ? `Note: ${note}` : "",
+      ].filter(Boolean).join(" · ");
+
+      const detailsAr = [
+        `المندوب: ${agentName}`,
+        agentPhone ? `الهاتف: ${agentPhone}` : "",
+        vehicle ? `المركبة: ${vehicle}` : "",
+        win ? `الوقت المتوقع: ${win}` : "",
+        trk ? `رقم التتبع: ${trk}` : "",
+        note ? `ملاحظة: ${note}` : "",
+      ].filter(Boolean).join(" · ");
+
+      return {
+        subjectEn: `Out for Delivery: Order ${c.orderNumber} — Muschio`,
+        subjectAr: `طلبك في طريقه للتسليم اليوم: ${c.orderNumber} — مسكيو`,
+        titleEn: `Out for Delivery (${c.orderNumber})`,
+        titleAr: `خارج للتوصيل (${c.orderNumber})`,
+        bodyEn: `Your order ${c.orderNumber} is out for delivery. ${detailsEn}`,
+        bodyAr: `طلبك رقم ${c.orderNumber} خرج للتوصيل الآن. ${detailsAr}`,
+        stateBadgeEn: "Out for Delivery",
+        stateBadgeAr: "خارج للتوصيل",
+        nextStepEn: agentPhone
+          ? `Please keep your phone reachable. You can contact ${agentName} on ${agentPhone} if you need to coordinate delivery.`
+          : "Please keep your phone reachable to coordinate delivery with the courier.",
+        nextStepAr: agentPhone
+          ? `يرجى إبقاء هاتفك متاحاً. يمكنك التواصل مع ${agentName} على الرقم ${agentPhone} لتنسيق التسليم.`
+          : "يرجى إبقاء هاتفك متاحاً لتنسيق استلام الطلب مع المندوب.",
+        ctaLabelEn: "Track Delivery",
+        ctaLabelAr: "تتبع التوصيل",
       };
     },
   },
@@ -600,6 +659,43 @@ export const NOTIFICATION_MATRIX: Record<NotificationEventType, EventTemplateDef
       ctaLabelAr: "تأكيد وفتح الطلب",
     }),
   },
+  DOCUMENT_READY: {
+    sendEmail: true,
+    sendInAccount: true,
+    render: (c) => {
+      const docNum = cleanPublicText(c.documentNumber, "Document");
+      const docLabelEn =
+        c.documentType === "PAYMENT_RECEIPT"
+          ? "Payment Receipt"
+          : c.documentType === "CREDIT_NOTE"
+            ? "Credit Note"
+            : c.documentType === "TAX_INVOICE"
+              ? "Tax Invoice"
+              : "Order Invoice";
+      const docLabelAr =
+        c.documentType === "PAYMENT_RECEIPT"
+          ? "إيصال الدفع"
+          : c.documentType === "CREDIT_NOTE"
+            ? "الإشعار الدائن"
+            : c.documentType === "TAX_INVOICE"
+              ? "الفاتورة الضريبية"
+              : "فاتورة الطلب";
+      return {
+        subjectEn: `${docLabelEn} Ready (${docNum}) — Order ${c.orderNumber} — Muschio`,
+        subjectAr: `${docLabelAr} جاهز (${docNum}) — الطلب ${c.orderNumber} — مسكيو`,
+        titleEn: `${docLabelEn} Ready (${docNum})`,
+        titleAr: `${docLabelAr} جاهز (${docNum})`,
+        bodyEn: `Your official ${docLabelEn.toLowerCase()} ${docNum} for order ${c.orderNumber} is now available. It is attached as a PDF when supported and can also be downloaded securely from your order page.`,
+        bodyAr: `أصبح ${docLabelAr} رقم ${docNum} للطلب ${c.orderNumber} جاهزاً الآن. تم إرفاق ملف PDF حيثما يدعم المزود، كما يمكنك تنزيله بشكل آمن من صفحة الطلب.`,
+        stateBadgeEn: `${docLabelEn} · ${docNum}`,
+        stateBadgeAr: `${docLabelAr} · ${docNum}`,
+        nextStepEn: "Keep this document for your records. You can download it again anytime from your order details page.",
+        nextStepAr: "احتفظ بهذا المستند لسجلاتك، ويمكنك تنزيله في أي وقت من صفحة تفاصيل الطلب.",
+        ctaLabelEn: `Download ${docLabelEn}`,
+        ctaLabelAr: `تنزيل ${docLabelAr}`,
+      };
+    },
+  },
 };
 
 export class NotificationService {
@@ -747,6 +843,8 @@ export class NotificationService {
     trackingNumber?: string | null;
     manualConfirmationReference?: string | null;
     otpCode?: string | null;
+    documentNumber?: string | null;
+    documentDownloadUrl?: string | null;
     referenceLabel?: string;
     category?: string;
   }): string {
@@ -754,6 +852,7 @@ export class NotificationService {
     const isAr = params.locale === "ar";
     const rows: Array<[string, unknown]> = [
       [params.referenceLabel || (isAr ? "رقم الطلب" : "Order number"), params.orderNumber],
+      [isAr ? "رقم المستند" : "Document number", params.documentNumber],
       [isAr ? "رقم التتبع" : "Tracking number", params.trackingNumber],
       [isAr ? "رمز القسيمة" : "Voucher code", params.voucherCode],
       [isAr ? "مرجع التأكيد" : "Payment reference", params.manualConfirmationReference],
@@ -766,6 +865,13 @@ export class NotificationService {
         + emailParagraph(params.body)
         + (params.otpCode ? `<div style="margin:24px 0;padding:20px;background:#f5f5f3;border:1px solid #e5e5e5;border-radius:8px;text-align:center;"><p style="margin:0 0 10px;font-size:13px;color:#666;">${isAr ? "رمز التحقق" : "Verification code"}</p><p dir="ltr" style="margin:0;font-family:monospace;font-size:28px;line-height:1.4;letter-spacing:5px;font-weight:700;color:#171717;">${e(params.otpCode)}</p></div>` : "")
         + emailDetails(rows, params.locale)
+        + (params.documentDownloadUrl
+          ? emailParagraph(
+              isAr
+                ? `رابط التنزيل الآمن للمستند (PDF): ${params.documentDownloadUrl}`
+                : `Secure PDF download link: ${params.documentDownloadUrl}`,
+            )
+          : "")
         + `<h2 style="margin:24px 0 12px;font-size:17px;line-height:1.4;">${isAr ? "الخطوة التالية" : "What happens next"}</h2>`
         + emailParagraph(params.nextStep) + emailButton(params.ctaLabel, params.ctaUrl),
     });
@@ -870,6 +976,8 @@ export class NotificationService {
         trackingNumber: ctx.trackingNumber,
         manualConfirmationReference: ctx.manualConfirmationReference,
         otpCode: ctx.otpCode,
+        documentNumber: ctx.documentNumber,
+        documentDownloadUrl: ctx.documentDownloadUrl,
       });
       const textBody = EmailService.stripHtmlToText(htmlBody);
 
@@ -893,6 +1001,9 @@ export class NotificationService {
             actionUrl: relativeActionUrl,
             returnRequestId: ctx.returnRequestId || null,
             supportConversationId: ctx.supportConversationId || null,
+            documentId: ctx.documentId || null,
+            documentNumber: ctx.documentNumber || null,
+            documentType: ctx.documentType || null,
           } as Prisma.InputJsonValue,
         },
         update: {},
@@ -939,6 +1050,25 @@ export class NotificationService {
       });
     }
 
+    const payload = (job.payload && typeof job.payload === "object" ? job.payload : {}) as Record<string, any>;
+    const attachments: Array<{ filename: string; content: Buffer; contentType: string; disposition: "attachment" }> = [];
+    if (payload.documentId) {
+      try {
+        const { BillingDocumentService } = await import("./billing-document.service.js");
+        const pdfDoc = await BillingDocumentService.getDocumentPdf(String(payload.documentId), job.orderId || undefined);
+        if (pdfDoc?.buffer) {
+          attachments.push({
+            filename: pdfDoc.filename,
+            content: pdfDoc.buffer,
+            contentType: "application/pdf",
+            disposition: "attachment",
+          });
+        }
+      } catch (attErr) {
+        console.warn("[NotificationService] Could not attach billing PDF (falling back to secure link):", attErr);
+      }
+    }
+
     const res = await EmailService.sendEmail({
       to: job.recipientEmail,
       subject: job.subject,
@@ -949,6 +1079,7 @@ export class NotificationService {
         "X-Muschio-Outbox-Id": job.id,
         "X-Muschio-Event-Type": job.eventType,
       },
+      ...(attachments.length > 0 ? { attachments } : {}),
     });
 
     if (res.success && res.simulated) {

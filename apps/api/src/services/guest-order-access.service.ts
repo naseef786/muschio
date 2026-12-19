@@ -944,7 +944,8 @@ export class GuestOrderAccessService {
   <div class="card">
     <div class="header">
       <div>
-        <div class="brand">${esc(isAr ? policy.legalEntityNameAr : policy.legalEntityNameEn)}</div>
+        <img src="/brand/muschio-wordmark.png" alt="${esc(isAr ? policy.legalEntityNameAr : policy.legalEntityNameEn)}" style="height:36px;width:auto;display:block;margin-bottom:8px;" />
+        <div class="brand" style="font-size:13px;letter-spacing:0.08em;">${esc(isAr ? policy.legalEntityNameAr : policy.legalEntityNameEn)}</div>
         <div class="meta">${isAr ? "إيصال طلب رسمي" : "Official Order Receipt"}</div>
         ${trnLine}
       </div>

@@ -111,12 +111,144 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   const [deliveryOutcome, setDeliveryOutcome] = useState<"FAILED_ATTEMPT" | "RETURNED_TO_SENDER" | "RESCHEDULED">("FAILED_ATTEMPT");
   const [deliveryReason, setDeliveryReason] = useState<string>("");
   const [rescheduledNote, setRescheduledNote] = useState<string>("");
+  const [agentName, setAgentName] = useState<string>("");
+  const [agentPhone, setAgentPhone] = useState<string>("");
+  const [agentVehicle, setAgentVehicle] = useState<string>("");
+  const [agentWindow, setAgentWindow] = useState<string>("");
+  const [agentNote, setAgentNote] = useState<string>("");
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [agentError, setAgentError] = useState<string | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [noteInput, setNoteInput] = useState<string>("");
   const [noteIsInternal, setNoteIsInternal] = useState<boolean>(true);
   const [noteBusy, setNoteBusy] = useState(false);
   const [codCollectRef, setCodCollectRef] = useState<string>("");
   const [codCollectBusy, setCodCollectBusy] = useState(false);
+
+  // Billing Documents State
+  const [billingDocs, setBillingDocs] = useState<any[]>([]);
+  const [billingCompliance, setBillingCompliance] = useState<any>(null);
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [billingBusy, setBillingBusy] = useState(false);
+  const [billingFeedback, setBillingFeedback] = useState<string | null>(null);
+
+  const loadBillingDocuments = async (targetOrderId?: string) => {
+    const id = targetOrderId || activeOrder?.id;
+    if (!id) return;
+    setBillingLoading(true);
+    try {
+      const token = getStoredAdminToken();
+      const res = await fetch(`/api/v1/admin/orders/${encodeURIComponent(id)}/documents`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.success && json.data) {
+        setBillingDocs(Array.isArray(json.data.documents) ? json.data.documents : []);
+        setBillingCompliance(json.data.compliance || null);
+      }
+    } catch {
+      // ignore fetch errors for non-blocking panel
+    } finally {
+      setBillingLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || !order?.id) return;
+    void loadBillingDocuments(order.id);
+  }, [isOpen, order?.id]);
+
+  const handleOpenBillingPdf = async (doc: any, download: boolean) => {
+    const token = getStoredAdminToken();
+    if (!token) {
+      setBillingFeedback("Sign in again to access billing documents.");
+      return;
+    }
+    setBillingFeedback(null);
+    const url = `/api/v1/admin/orders/${encodeURIComponent(activeOrder.id)}/documents/${encodeURIComponent(doc.id)}/pdf${download ? "?download=1" : ""}`;
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.error?.message || "Could not load billing PDF.");
+      }
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      if (download) {
+        const a = document.createElement("a");
+        a.href = objectUrl;
+        a.download = `Muschio-${String(doc.documentNumber || "document").replace(/[^A-Za-z0-9_-]/g, "")}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+      } else {
+        window.open(objectUrl, "_blank", "noopener,noreferrer");
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+      }
+    } catch (err: any) {
+      setBillingFeedback(err?.message || "Could not open billing PDF.");
+    }
+  };
+
+  const handleIssueBillingDoc = async (documentType: "ORDER_INVOICE" | "PAYMENT_RECEIPT") => {
+    if (billingBusy || !activeOrder?.id) return;
+    setBillingBusy(true);
+    setBillingFeedback(null);
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${encodeURIComponent(activeOrder.id)}/documents/issue`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ documentType }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json?.error?.message || "Could not issue billing document.");
+      }
+      setBillingFeedback(
+        json.data?.document?.status === "BLOCKED"
+          ? `Document blocked: ${json.data.document.blockerMessage || "Missing required data."}`
+          : `${json.data?.document?.documentNumber || "Document"} ready.`,
+      );
+      await loadBillingDocuments(activeOrder.id);
+    } catch (err: any) {
+      setBillingFeedback(err?.message || "Could not issue billing document.");
+    } finally {
+      setBillingBusy(false);
+    }
+  };
+
+  const handleResendDocumentEmail = async (doc: any) => {
+    if (billingBusy || !activeOrder?.id) return;
+    setBillingBusy(true);
+    setBillingFeedback(null);
+    try {
+      const res = await fetch("/api/v1/admin/orders/notify", {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          orderId: activeOrder.id,
+          channels: ["email"],
+          messageType: "confirmation",
+          documentId: doc.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json?.error?.message || "Could not resend document email.");
+      }
+      setBillingFeedback(`Queued email resend with ${doc.documentNumber}.`);
+    } catch (err: any) {
+      setBillingFeedback(err?.message || "Could not resend document email.");
+    } finally {
+      setBillingBusy(false);
+    }
+  };
 
   const orderNum = activeOrder.orderNumber || activeOrder.number || activeOrder.id;
   const clientName =
@@ -293,6 +425,41 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
       setRefundFeedback(`Refund error: ${err?.message || "Cancellation review failed"}`);
     } finally {
       setLifecycleBusy(false);
+    }
+  };
+
+  const handleMarkOutForDelivery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!agentName.trim() || !agentPhone.trim() || agentBusy) return;
+    setAgentBusy(true);
+    setAgentError(null);
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${encodeURIComponent(activeOrder.id)}/out-for-delivery`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          agentName: agentName.trim(),
+          agentPhone: agentPhone.trim(),
+          vehicleInfo: agentVehicle.trim() || null,
+          deliveryWindow: agentWindow.trim() || null,
+          note: agentNote.trim() || null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json?.error?.message || "Failed to update out for delivery details");
+      }
+      setActionSuccess(
+        json.data?.notificationSent
+          ? "Marked out for delivery and queued customer email with agent details."
+          : "Out for delivery details already match the current agent (no duplicate email sent).",
+      );
+      await refreshDetailedOrder();
+    } catch (err: any) {
+      setAgentError(err?.message || "Failed to mark order out for delivery.");
+    } finally {
+      setAgentBusy(false);
     }
   };
 
@@ -1105,17 +1272,132 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             );
           })()}
 
+          {/* 4a-bis. Billing Documents (Invoices, Receipts & Credit Notes) */}
+          <div className="p-4 border border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-900/30 space-y-3" data-testid="admin-billing-documents-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
+                <Printer size={14} />
+                Billing Documents (PDF)
+              </h4>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={billingBusy}
+                  onClick={() => void handleIssueBillingDoc("ORDER_INVOICE")}
+                  className="px-2.5 py-1 text-[11px] font-medium border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:border-neutral-900 dark:hover:border-white disabled:opacity-50"
+                >
+                  Issue Invoice
+                </button>
+                <button
+                  type="button"
+                  disabled={billingBusy || !payments.some((p: any) => p.status === "CAPTURED" || p.status === "PARTIALLY_REFUNDED")}
+                  title={!payments.some((p: any) => p.status === "CAPTURED" || p.status === "PARTIALLY_REFUNDED") ? "Payment must be captured before issuing a receipt" : "Issue paid receipt"}
+                  onClick={() => void handleIssueBillingDoc("PAYMENT_RECEIPT")}
+                  className="px-2.5 py-1 text-[11px] font-medium border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:border-neutral-900 dark:hover:border-white disabled:opacity-50"
+                >
+                  Issue Paid Receipt
+                </button>
+              </div>
+            </div>
+
+            {billingCompliance && !billingCompliance.isTaxInvoiceReady && (
+              <div className="p-2.5 border border-amber-500/40 bg-amber-50/70 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[11px]">
+                <strong>Compliance notice:</strong> Merchant 15-digit UAE VAT TRN is not configured. Invoices are issued as non-tax commercial documents until a verified TRN is configured in Settings → Policies.
+              </div>
+            )}
+
+            {billingFeedback && (
+              <p className="text-[11px] text-neutral-700 dark:text-neutral-300 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 px-2.5 py-1.5">
+                {billingFeedback}
+              </p>
+            )}
+
+            {billingLoading ? (
+              <p className="text-[11px] text-neutral-500">Loading billing documents…</p>
+            ) : billingDocs.length === 0 ? (
+              <p className="text-[11px] text-neutral-500">
+                No PDF billing documents issued yet for this order.
+                {!payments.some((p: any) => p.status === "CAPTURED" || p.status === "PARTIALLY_REFUNDED" || p.status === "REFUNDED")
+                  ? " Payment receipt is unavailable until payment is confirmed captured."
+                  : ""}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {billingDocs.map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="p-2.5 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-semibold text-neutral-900 dark:text-white">
+                          {doc.documentNumber}
+                        </span>
+                        <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
+                          {String(doc.documentType).replace(/_/g, " ")}
+                        </span>
+                        <span className={`px-1.5 py-0.5 text-[10px] font-mono uppercase ${doc.status === "ISSUED" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/10 text-amber-700 dark:text-amber-400"}`}>
+                          {doc.status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-neutral-500">
+                        Issued {new Date(doc.issuedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })} · Payment: {doc.paymentStatus} · {Number(doc.totalAmount).toFixed(2)} {doc.currency}
+                        {doc.originalDocumentNumber ? ` · Ref: ${doc.originalDocumentNumber}` : ""}
+                      </p>
+                      {doc.blockerMessage && (
+                        <p className="text-[10px] text-amber-700 dark:text-amber-400">{doc.blockerMessage}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {doc.status === "ISSUED" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenBillingPdf(doc, false)}
+                            className="px-2.5 py-1 text-[11px] border border-neutral-300 dark:border-neutral-700 hover:border-neutral-900 dark:hover:border-white"
+                          >
+                            Preview PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenBillingPdf(doc, true)}
+                            className="px-2.5 py-1 text-[11px] bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+                          >
+                            Download PDF
+                          </button>
+                          <button
+                            type="button"
+                            disabled={billingBusy}
+                            onClick={() => void handleResendDocumentEmail(doc)}
+                            className="px-2.5 py-1 text-[11px] border border-neutral-300 dark:border-neutral-700 hover:border-neutral-900 dark:hover:border-white disabled:opacity-50"
+                          >
+                            Email PDF
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* 4b. Order Refund & Store Credit Issuance Panel */}
           {(() => {
             const paidAmount = payments.reduce(
               (acc: number, p: any) =>
-                p.status === "CAPTURED" || p.status === "REFUNDED" ? acc + Number(p.amount || 0) : acc,
+                ["CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"].includes(String(p.status || ""))
+                  ? acc + Number(p.amount || 0)
+                  : acc,
               0
             );
-            const alreadyRefunded = payments.reduce(
-              (acc: number, p: any) => acc + Number(p.refundedAmount || 0),
-              0
-            );
+            const alreadyRefunded = payments.reduce((acc: number, p: any) => {
+              if (p.refundedAmount != null) return acc + Number(p.refundedAmount || 0);
+              const evTotal = (Array.isArray(p.events) ? p.events : [])
+                .filter((ev: any) => ["REFUND_SUCCEEDED", "MANUAL_REFUND_CONFIRMED"].includes(String(ev.eventType || "")))
+                .reduce((s: number, ev: any) => s + Number(ev.payload?.amount || 0), 0);
+              return acc + evTotal;
+            }, 0);
             const remainingRefundable = Math.max(0, Number((paidAmount - alreadyRefunded).toFixed(2)));
             const isManualProvider =
               !primaryPayment || primaryPayment.provider === "COD" || primaryPayment.provider === "BANK_TRANSFER" || primaryPayment.provider === "CASH";
@@ -1338,6 +1620,69 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               </button>
             </div>
           </form>
+
+          {/* 5b. Out for Delivery — Delivery Agent Details & Customer Notification */}
+          {(activeOrder.status === "SHIPPED" || activeOrder.status === "PARTIALLY_SHIPPED") && (
+            <form onSubmit={handleMarkOutForDelivery} className="p-4 border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 space-y-3">
+              <span className="font-mono text-xs font-semibold uppercase tracking-wider text-blue-900 dark:text-blue-200 block">
+                Out for Delivery — Assign Delivery Agent
+              </span>
+              <p className="text-[11px] text-blue-800/80 dark:text-blue-200/80">
+                Save the courier’s details to mark this shipment out for delivery and email the customer. Reassigning a different agent sends an updated email; saving unchanged details will not send a duplicate.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={agentName}
+                  onChange={(e) => setAgentName(e.target.value)}
+                  placeholder="Delivery agent name *"
+                  required
+                  className="bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded"
+                />
+                <input
+                  type="tel"
+                  value={agentPhone}
+                  onChange={(e) => setAgentPhone(e.target.value)}
+                  placeholder="Agent phone (+971 50 ...) *"
+                  required
+                  className="bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded"
+                />
+                <input
+                  type="text"
+                  value={agentVehicle}
+                  onChange={(e) => setAgentVehicle(e.target.value)}
+                  placeholder="Vehicle / plate (optional)"
+                  className="bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded"
+                />
+                <input
+                  type="text"
+                  value={agentWindow}
+                  onChange={(e) => setAgentWindow(e.target.value)}
+                  placeholder="Expected window (e.g. 2:00 PM – 5:00 PM)"
+                  className="bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded"
+                />
+              </div>
+              <input
+                type="text"
+                value={agentNote}
+                onChange={(e) => setAgentNote(e.target.value)}
+                placeholder="Optional note for customer (e.g. Call 10 minutes before arrival)"
+                className="w-full bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-2.5 py-1.5 rounded"
+              />
+              {agentError && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">{agentError}</p>
+              )}
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={agentBusy || !agentName.trim() || !agentPhone.trim()}
+                  className="px-3.5 py-1.5 bg-blue-900 dark:bg-blue-100 text-white dark:text-blue-950 text-xs font-medium rounded hover:opacity-90 disabled:opacity-50"
+                >
+                  {agentBusy ? "Sending..." : "Mark Out for Delivery & Notify Customer"}
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* 6. Delivery Attempt & Returned-to-Sender Outcome */}
           {(activeOrder.status === "SHIPPED" || activeOrder.status === "PARTIALLY_SHIPPED" || activeOrder.status === "FULFILLING") && (

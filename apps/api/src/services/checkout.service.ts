@@ -42,46 +42,18 @@ type TimelineBusinessEvent = {
   createdAt: Date | string;
 };
 
+import { buildOrderMilestones } from "./order-milestones";
+
 export function visibleOrderUpdates(
   businessEvents: TimelineBusinessEvent[],
   isAdmin = false,
 ) {
-  const seenPayments = new Set<string>();
-  return businessEvents.flatMap((event) => {
-    const payload = (event.payload || {}) as Record<string, unknown>;
-    if (!isAdmin && (event.eventName === "ORDER_INTERNAL_NOTE" || payload.isInternal)) return [];
-    if (["GUEST_RECOVERY_CHALLENGE_CREATED", "GUEST_RECOVERY_VERIFIED", "ORDER_CREATED"].includes(event.eventName)) return [];
-
-    // Older payment return checks could record the same session more than once.
-    // Keep the audit rows, but show one customer event per payment session.
-    if (event.eventName === "ORDER_PAID") {
-      const paymentKey = String(payload.sessionId || payload.transactionId || "order-payment");
-      if (seenPayments.has(paymentKey)) return [];
-      seenPayments.add(paymentKey);
-    }
-
-    const newStatus = typeof payload.newStatus === "string" ? payload.newStatus
-      : ["ORDER_CANCELLED", "ORDER_REFUNDED"].includes(event.eventName) ? event.eventName.slice(6)
-      : null;
-    const detail = event.eventName === "ORDER_PAID" ? "Payment was confirmed."
-      : typeof payload.message === "string" ? payload.message
-      : typeof payload.note === "string" ? payload.note
-      : newStatus ? `Order status updated to ${newStatus.replace(/_/g, " ").toLowerCase()}.`
-      : "Order update recorded.";
-    return [{
-      id: event.id,
-      status: newStatus || (event.eventName === "ORDER_PAID" ? "PAID" : "UPDATE"),
-      titleEn: event.eventName === "ORDER_PAID" ? "Payment Confirmed"
-        : event.eventName === "ORDER_FULFILLING" ? "Preparing Order"
-        : event.eventName === "ORDER_CANCELLED" ? "Order Cancelled"
-        : event.eventName.replace(/_/g, " "),
-      titleAr: event.eventName === "ORDER_PAID" ? "تم تأكيد الدفع" : "تحديث حالة الطلب",
-      descriptionEn: detail,
-      descriptionAr: event.eventName === "ORDER_PAID" ? "تم تأكيد استلام الدفع." : "تم تسجيل تحديث جديد على حالة الطلب.",
-      timestamp: new Date(event.createdAt).toISOString(),
-      completed: true,
-    }];
+  const result = buildOrderMilestones({
+    order: { id: "temp", orderNumber: "", status: "PENDING" },
+    businessEvents,
+    isAdmin,
   });
+  return result.events.filter((e) => e.milestoneKey !== "PLACED");
 }
 
 export class CheckoutService {
@@ -727,106 +699,17 @@ export class CheckoutService {
     const shipment = order.fulfillments?.[0]?.shipments?.[0];
     const trackingNumber = shipment?.trackingNumber || order.trackingNumber || null;
 
-    const events: Array<{
-      id: string;
-      status: string;
-      titleEn: string;
-      titleAr: string;
-      descriptionEn: string;
-      descriptionAr: string;
-      timestamp: string;
-      completed: boolean;
-    }> = [
-      {
-        id: `evt_created_${order.id}`,
-        status: "PENDING",
-        titleEn: "Order Placed",
-        titleAr: "تم استلام الطلب",
-        descriptionEn: `Order #${order.orderNumber} has been received.`,
-        descriptionAr: `تم استلام طلبك رقم #${order.orderNumber}.`,
-        timestamp: new Date(order.createdAt).toISOString(),
-        completed: true,
-      },
-    ];
-
-    const capturedPayment = (order.payments || []).find((p: any) => p.status === "CAPTURED");
-    const paidBusinessEvent = businessEvents.find((event: TimelineBusinessEvent) => event.eventName === "ORDER_PAID");
-    const previouslyPaid = (order.payments || []).some((p: any) => ["REFUNDED", "PARTIALLY_REFUNDED"].includes(p.status));
-    if (capturedPayment || paidBusinessEvent || previouslyPaid || ["PAID", "FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status)) {
-      events.push({
-        id: `evt_paid_${order.id}`,
-        status: "PAID",
-        titleEn: "Payment Confirmed",
-        titleAr: "تم تأكيد الدفع",
-        descriptionEn: `Payment of ${order.currency || "AED"} ${Number(order.totalAmount).toLocaleString()} confirmed.`,
-        descriptionAr: `تم تأكيد استلام مبلغ ${Number(order.totalAmount).toLocaleString()} ${order.currency || "AED"}.`,
-        timestamp: paidBusinessEvent?.createdAt
-          ? new Date(paidBusinessEvent.createdAt).toISOString()
-          : capturedPayment?.updatedAt
-          ? new Date(capturedPayment.updatedAt).toISOString()
-          : new Date(order.createdAt).toISOString(),
-        completed: true,
-      });
-    }
-
-    if (["FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status)) {
-      events.push({
-        id: `evt_fulfilling_${order.id}`,
-        status: "FULFILLING",
-        titleEn: "Preparing Order",
-        titleAr: "جاري تجهيز الطلب",
-        descriptionEn: "Your items are being prepared for dispatch.",
-        descriptionAr: "نقوم الآن بتجهيز وتغليف طلبك بعناية.",
-        timestamp: new Date(order.updatedAt).toISOString(),
-        completed: true,
-      });
-    }
-
-    if (["SHIPPED", "DELIVERED"].includes(order.status)) {
-      events.push({
-        id: `evt_shipped_${order.id}`,
-        status: "SHIPPED",
-        titleEn: "Dispatched",
-        titleAr: "تم الشحن",
-        descriptionEn: `Handed over to ${shipment?.carrier ? String(shipment.carrier).replace(/_/g, " ") : "Courier"}${trackingNumber ? ` (Tracking: ${trackingNumber})` : ""}.`,
-        descriptionAr: `تم تسليم الشحنة لشركة التوصيل${trackingNumber ? ` برقم تتبع: ${trackingNumber}` : ""}.`,
-        timestamp: shipment?.shippedAt
-          ? new Date(shipment.shippedAt).toISOString()
-          : new Date(order.updatedAt).toISOString(),
-        completed: true,
-      });
-    }
-
-    if (order.status === "DELIVERED") {
-      events.push({
-        id: `evt_delivered_${order.id}`,
-        status: "DELIVERED",
-        titleEn: "Delivered",
-        titleAr: "تم التوصيل",
-        descriptionEn: "Your package has been delivered.",
-        descriptionAr: "تم توصيل الطلب بنجاح.",
-        timestamp: shipment?.deliveredAt
-          ? new Date(shipment.deliveredAt).toISOString()
-          : new Date(order.updatedAt).toISOString(),
-        completed: true,
-      });
-    }
-
-    // The placed and paid milestones above represent those audit events once.
-    events.push(...visibleOrderUpdates(businessEvents, opts?.isAdmin).filter((event) => event.status !== "PAID"));
-
-    if (order.status === "REFUNDED" && !events.some((event) => event.status === "REFUNDED")) {
-      events.push({
-        id: `evt_refunded_${order.id}`,
-        status: "REFUNDED",
-        titleEn: "Refund Completed",
-        titleAr: "تم إكمال استرداد المبلغ",
-        descriptionEn: "Your payment has been refunded.",
-        descriptionAr: "تم استرداد مبلغ الدفع.",
-        timestamp: new Date(order.updatedAt).toISOString(),
-        completed: true,
-      });
-    }
+    const { OrderLifecycleService } = await import("./order-lifecycle.service.js");
+    const { SettingsService } = await import("./settings.service.js");
+    const policy = await SettingsService.getPolicySettings().catch(() => null);
+    const milestoneResult = buildOrderMilestones({
+      order,
+      businessEvents,
+      isAdmin: opts?.isAdmin,
+    });
+    const cancellationEligibility = OrderLifecycleService.getCustomerCancellationEligibility(order, {
+      allowGuestCancellationBeforeDispatch: policy?.allowGuestCancellationBeforeDispatch,
+    });
 
     const appliedPromotions = redemptions.map((r) => ({
       code: r.coupon?.code || null,
@@ -921,7 +804,10 @@ export class CheckoutService {
       trackingNumber,
       carrier: shipment?.carrier ? String(shipment.carrier).replace(/_/g, " ") : null,
       estimatedDelivery,
-      events: events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()),
+      currentStage: milestoneResult.currentStage,
+      stepStates: milestoneResult.stepStates,
+      cancellationEligibility,
+      events: milestoneResult.events,
     };
   }
 }

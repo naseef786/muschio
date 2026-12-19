@@ -656,6 +656,12 @@ export default async function HomePage(
 
   return (
     <div className="pb-16">
+      <h1 className="sr-only">
+        {c(
+          "Muschio — Luxury Niche & Designer Fragrances in Dubai & UAE",
+          "موسكيو — عطور النيش والعطور الفاخرة في دبي والإمارات",
+        )}
+      </h1>
       {/* Top Promotional Announcement Strip (configurable end-to-end from Admin) */}
       <PromoStripBanner banner={promoStrip} locale={locale} />
 

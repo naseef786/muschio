@@ -20,6 +20,7 @@ import { NotesService } from "../services/notes.service";
 import { CartService } from "../services/cart.service";
 import { CheckoutService } from "../services/checkout.service";
 import { NotificationService } from "../services/notification.service";
+import { BillingDocumentService } from "../services/billing-document.service";
 import { prisma } from "../prisma";
 import { PaymentService } from "../services/payment.service";
 import { AIScentDiscoveryService } from "../services/ai-discovery.service";
@@ -732,6 +733,114 @@ router.post("/orders/recovery/exchange", sessionLimiter, async (req, res, next) 
       },
       meta: { requestId: req.id },
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/orders/:orderNumber/documents", async (req, res, next) => {
+  try {
+    const orderNum = z.string().min(1).max(80).parse(req.params.orderNumber);
+    const headerToken =
+      (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+      (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+    const authClaims = headerToken ? verifyStorefrontToken(headerToken) : null;
+    const orderAccessHeader = req.headers["x-order-access"] as string | undefined;
+    const trackToken = typeof req.query.token === "string" ? req.query.token : typeof req.query.access === "string" ? req.query.access : null;
+
+    const authorizedIds = GuestOrderAccessService.extractAuthorizedOrderIdsFromCookies(
+      req.headers.cookie,
+      orderAccessHeader,
+    );
+    if (!authClaims && authorizedIds.length === 0 && !trackToken) {
+      throw new ApiError(401, "SESSION_REQUIRED", "Order authorization is required");
+    }
+
+    const order = await CheckoutService.getOrderByNumber(orderNum);
+    if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+
+    const authz = await GuestOrderAccessService.authorizeOrderActor({
+      order,
+      customerId: authClaims?.customerId,
+      guestSessionId: authClaims?.guestSessionId,
+      cookieHeader: req.headers.cookie,
+      orderAccessHeader,
+      trackToken,
+    });
+    if (!authz.authorized) {
+      if (authz.failureReason === "EXPIRED") {
+        throw new ApiError(401, "ORDER_LINK_EXPIRED", "Order access link has expired.");
+      }
+      if (authz.failureReason === "REVOKED") {
+        throw new ApiError(401, "ORDER_LINK_REVOKED", "Order access link is no longer active.");
+      }
+      throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+    }
+
+    const [documents, compliance] = await Promise.all([
+      BillingDocumentService.listOrderDocuments(order.id).catch(() => []),
+      BillingDocumentService.getComplianceStatus().catch(() => null),
+    ]);
+    res.setHeader("Cache-Control", "no-store, private");
+    res.json({ success: true, data: { documents, compliance } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/orders/:orderNumber/documents/:docId/pdf", async (req, res, next) => {
+  try {
+    const orderNum = z.string().min(1).max(80).parse(req.params.orderNumber);
+    const docId = z.string().uuid().parse(req.params.docId);
+    const headerToken =
+      (typeof req.headers["x-storefront-session"] === "string" && req.headers["x-storefront-session"].trim()) ||
+      (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
+    const authClaims = headerToken ? verifyStorefrontToken(headerToken) : null;
+    const orderAccessHeader = req.headers["x-order-access"] as string | undefined;
+    const trackToken = typeof req.query.token === "string" ? req.query.token : typeof req.query.access === "string" ? req.query.access : null;
+
+    const authorizedIds = GuestOrderAccessService.extractAuthorizedOrderIdsFromCookies(
+      req.headers.cookie,
+      orderAccessHeader,
+    );
+    if (!authClaims && authorizedIds.length === 0 && !trackToken) {
+      throw new ApiError(401, "SESSION_REQUIRED", "Order authorization is required");
+    }
+
+    const order = await CheckoutService.getOrderByNumber(orderNum);
+    if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+
+    const authz = await GuestOrderAccessService.authorizeOrderActor({
+      order,
+      customerId: authClaims?.customerId,
+      guestSessionId: authClaims?.guestSessionId,
+      cookieHeader: req.headers.cookie,
+      orderAccessHeader,
+      trackToken,
+    });
+    if (!authz.authorized) {
+      if (authz.failureReason === "EXPIRED") {
+        throw new ApiError(401, "ORDER_LINK_EXPIRED", "Order access link has expired.");
+      }
+      if (authz.failureReason === "REVOKED") {
+        throw new ApiError(401, "ORDER_LINK_REVOKED", "Order access link is no longer active.");
+      }
+      throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+    }
+
+    const pdf = await BillingDocumentService.getDocumentPdf(docId, order.id);
+    const download = req.query.download === "1" || req.query.download === "true";
+    res.setHeader("Cache-Control", "no-store, private");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader(
+      "Content-Disposition",
+      `${download ? "attachment" : "inline"}; filename="${pdf.filename}"`,
+    );
+    if (pdf.doc.pdfSha256) {
+      res.setHeader("ETag", `"${pdf.doc.pdfSha256}"`);
+    }
+    res.send(pdf.buffer);
   } catch (err) {
     next(err);
   }
@@ -1529,6 +1638,124 @@ router.get(
 );
 
 router.get(
+  "/admin/billing/compliance",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.ORDER_MANAGER]),
+  async (_req, res, next) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ success: true, data: await BillingDocumentService.getComplianceStatus() });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.get(
+  "/admin/orders/:id/documents",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.ORDER_MANAGER]),
+  async (req, res, next) => {
+    try {
+      const orderIdOrNum = String(req.params.id || "").trim();
+      const order = await prisma.order.findFirst({
+        where: { OR: [{ id: orderIdOrNum }, { orderNumber: orderIdOrNum }] },
+        select: { id: true, orderNumber: true },
+      });
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      const [documents, compliance] = await Promise.all([
+        BillingDocumentService.listOrderDocuments(order.id).catch(() => []),
+        BillingDocumentService.getComplianceStatus().catch(() => null),
+      ]);
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ success: true, data: { documents, compliance } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.get(
+  "/admin/orders/:id/documents/:docId/pdf",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.ORDER_MANAGER]),
+  async (req, res, next) => {
+    try {
+      const orderIdOrNum = String(req.params.id || "").trim();
+      const docId = z.string().uuid().parse(req.params.docId);
+      const order = await prisma.order.findFirst({
+        where: { OR: [{ id: orderIdOrNum }, { orderNumber: orderIdOrNum }] },
+        select: { id: true, orderNumber: true },
+      });
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      const pdf = await BillingDocumentService.getDocumentPdf(docId, order.id);
+      const download = req.query.download === "1" || req.query.download === "true";
+      res.setHeader("Cache-Control", "no-store, private");
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader(
+        "Content-Disposition",
+        `${download ? "attachment" : "inline"}; filename="${pdf.filename}"`,
+      );
+      if (pdf.doc.pdfSha256) res.setHeader("ETag", `"${pdf.doc.pdfSha256}"`);
+      res.send(pdf.buffer);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.post(
+  "/admin/orders/:id/documents/issue",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.ORDER_MANAGER]),
+  async (req, res, next) => {
+    try {
+      const orderIdOrNum = String(req.params.id || "").trim();
+      const order = await prisma.order.findFirst({
+        where: { OR: [{ id: orderIdOrNum }, { orderNumber: orderIdOrNum }] },
+        include: { payments: { orderBy: { createdAt: "desc" } } },
+      });
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
+      const docType = String(req.body?.documentType || "ORDER_INVOICE").toUpperCase();
+      const locale: "en" | "ar" =
+        req.body?.locale === "ar"
+          ? "ar"
+          : req.body?.locale === "en"
+            ? "en"
+            : await NotificationService.resolveOrderLocale(order.id).catch(() => "en" as const);
+      let result: any;
+      if (docType === "PAYMENT_RECEIPT") {
+        const captured = order.payments.find((p) => p.status === "CAPTURED");
+        if (!captured) {
+          throw new ApiError(409, "PAYMENT_NOT_CAPTURED", "A payment receipt can only be issued after payment capture.");
+        }
+        result = await BillingDocumentService.issuePaymentReceipt(order.id, captured.id, locale);
+      } else {
+        result = await BillingDocumentService.issueOrderInvoice(order.id, locale);
+      }
+      if (result.created && result.doc?.status === "ISSUED" && req.body?.sendEmail === true) {
+        await NotificationService.notifyOrderEvent({
+          eventType: "DOCUMENT_READY",
+          eventKey: `document:${result.doc.id}:ready`,
+          order,
+          extra: {
+            locale,
+            documentId: result.doc.id,
+            documentNumber: result.doc.documentNumber,
+            documentType: result.doc.documentType,
+          },
+        }).catch(() => null);
+      }
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ success: true, data: { created: result.created, document: result.doc } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.get(
   "/admin/orders/:id/customer-link",
   requireAdminAuth,
   requireRoles([AdminRole.SUPER_ADMIN, AdminRole.ORDER_MANAGER]),
@@ -1659,6 +1886,85 @@ router.get(
   },
 );
 
+const OutForDeliveryBodySchema = z.object({
+  shipmentId: z.string().uuid().optional(),
+  agentName: z.string().trim().min(1).max(100),
+  agentPhone: z
+    .string()
+    .trim()
+    .min(6)
+    .max(30)
+    .regex(/^[+\d\s\-()]+$/, "Enter a valid phone number"),
+  vehicleInfo: z.string().trim().max(80).optional().nullable(),
+  deliveryWindow: z.string().trim().max(80).optional().nullable(),
+  note: z.string().trim().max(300).optional().nullable(),
+});
+
+router.post(
+  "/admin/orders/:id/out-for-delivery",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.ORDER_MANAGER]),
+  async (req, res, next) => {
+    try {
+      const orderId = req.params.id as string;
+      const body = OutForDeliveryBodySchema.parse(req.body || {});
+      const result = await OrderLifecycleService.markOutForDelivery({
+        orderId,
+        shipmentId: body.shipmentId,
+        agentName: body.agentName,
+        agentPhone: body.agentPhone,
+        vehicleInfo: body.vehicleInfo || null,
+        deliveryWindow: body.deliveryWindow || null,
+        note: body.note || null,
+        actor: {
+          type: "ADMIN",
+          id: req.admin!.id,
+          label: (req.admin as { name?: string | null; email: string }).name || req.admin!.email,
+        },
+      });
+
+      const fullOrder = await CheckoutService.getOrderById(orderId).catch(() => result.order);
+      const agentKey = `${result.shipment.deliveryAgentPhone || ""}:${result.shipment.deliveryAgentName || ""}:${result.shipment.deliveryWindow || ""}`
+        .toLowerCase()
+        .replace(/[^a-z0-9:+-]/g, "");
+
+      let notification: unknown = null;
+      if (result.isAgentChanged) {
+        notification = await NotificationService.notifyOrderEvent({
+          eventType: "OUT_FOR_DELIVERY",
+          eventKey: `order:${orderId}:out_for_delivery:${result.shipment.id}:${agentKey}`,
+          order: fullOrder,
+          extra: {
+            trackingNumber: result.shipment.trackingNumber,
+            carrier: result.shipment.carrier,
+            deliveryAgentName: result.shipment.deliveryAgentName,
+            deliveryAgentPhone: result.shipment.deliveryAgentPhone,
+            deliveryAgentVehicle: result.shipment.deliveryAgentVehicle,
+            deliveryWindow: result.shipment.deliveryWindow,
+            customerNote: body.note || null,
+          },
+        }).catch((err) => {
+          console.error("[NotificationService] out_for_delivery dispatch failed:", err);
+          return null;
+        });
+      }
+
+      res.json({
+        success: true,
+        data: {
+          shipment: result.shipment,
+          event: result.event,
+          notificationSent: result.isAgentChanged,
+          notification,
+        },
+        meta: { requestId: req.id },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 router.patch(
   "/admin/orders/:id/status",
   requireAdminAuth,
@@ -1671,7 +1977,32 @@ router.patch(
         orderId,
         status,
         req.admin!.id,
+        {
+          reason: typeof req.body?.reason === "string" ? req.body.reason : undefined,
+          trackingNumber: typeof req.body?.trackingNumber === "string" ? req.body.trackingNumber : undefined,
+          carrier: typeof req.body?.carrier === "string" ? req.body.carrier : undefined,
+          actorLabel: (req.admin as { name?: string | null; email: string }).name || req.admin!.email,
+        },
       );
+      const statusEventMap: Record<string, "ORDER_PROCESSING" | "ORDER_DISPATCHED" | "ORDER_DELIVERED" | "ORDER_CANCELLED"> = {
+        FULFILLING: "ORDER_PROCESSING",
+        SHIPPED: "ORDER_DISPATCHED",
+        DELIVERED: "ORDER_DELIVERED",
+        CANCELLED: "ORDER_CANCELLED",
+      };
+      const notifEvent = statusEventMap[updated.status];
+      if (notifEvent) {
+        await NotificationService.notifyOrderEvent({
+          eventType: notifEvent,
+          eventKey: `order:${updated.id}:status:${updated.status}`,
+          order: updated,
+          extra: {
+            reason: req.body?.reason || null,
+            trackingNumber: req.body?.trackingNumber || null,
+            carrier: req.body?.carrier || null,
+          },
+        }).catch((err) => console.error("[NotificationService] admin status dispatch failed:", err));
+      }
       res.json({ success: true, data: updated, meta: { requestId: req.id } });
     } catch (err) {
       next(err);
@@ -2355,8 +2686,52 @@ router.post("/orders/cancel", async (req, res, next) => {
       guestSessionId: authClaims?.guestSessionId,
       ownershipVerifiedByGrant: true,
     });
+
+    let refundResult: {
+      refundStatus: string;
+      refundId?: string | null;
+      amount?: number;
+      currency?: string;
+      error?: string | null;
+    } = { refundStatus: "NOT_APPLICABLE" };
+
+    if (result.mode === "CANCELLED" && result.hasCapturedPayment) {
+      refundResult = await OrderLifecycleService.initiateCancellationRefundIfNeeded({
+        orderId: result.order.id,
+        orderNumber: result.order.orderNumber,
+        reason: req.body?.reason,
+        actorId: authClaims?.customerId || null,
+      });
+    }
+
+    if (result.mode === "CANCELLED") {
+      const fullOrder = await CheckoutService.getOrderById(result.order.id).catch(() => result.order);
+      await NotificationService.notifyOrderEvent({
+        eventType: "ORDER_CANCELLED",
+        eventKey: `order:${result.order.id}:cancelled_by_customer`,
+        order: fullOrder,
+        extra: {
+          reason: req.body?.reason || "Cancelled by customer before preparation",
+          refundState:
+            refundResult.refundStatus === "SUCCEEDED"
+              ? "REFUNDED"
+              : result.hasCapturedPayment
+                ? "PENDING_REFUND"
+                : "NOT_APPLICABLE",
+        },
+      }).catch((err) => console.error("[NotificationService] cancel dispatch failed:", err));
+    }
+
     res.setHeader("Cache-Control", "no-store");
-    res.json({ success: true, data: result, meta: { requestId: req.id } });
+    res.json({
+      success: true,
+      data: {
+        ...result,
+        refundStatus: refundResult.refundStatus,
+        refund: refundResult,
+      },
+      meta: { requestId: req.id },
+    });
   } catch (err) {
     next(err);
   }

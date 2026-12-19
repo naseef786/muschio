@@ -14,6 +14,14 @@ import nodemailer, { Transporter } from "nodemailer";
 import { applicationEnvironment } from "../config/runtime-env";
 import { renderBrandedEmail, escapeEmailHtml, emailLogoUrl, emailSiteUrl, emailDetails, emailParagraph, emailButton, type BrandedEmailOptions } from "./email-template";
 
+export interface EmailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+  disposition?: "attachment" | "inline";
+  contentId?: string;
+}
+
 export interface SendEmailParams {
   to: string | string[];
   subject: string;
@@ -22,6 +30,7 @@ export interface SendEmailParams {
   from?: string;
   replyTo?: string;
   headers?: Record<string, string>;
+  attachments?: EmailAttachment[];
 }
 
 export interface EmailServiceStatus {
@@ -187,7 +196,7 @@ export class EmailService {
   /**
    * Core transmission handler with SendGrid API -> SMTP -> Simulation Fallback
    */
-  public static async sendEmail({ to, subject, html, text, from, replyTo, headers }: SendEmailParams): Promise<{
+  public static async sendEmail({ to, subject, html, text, from, replyTo, headers, attachments }: SendEmailParams): Promise<{
     success: boolean;
     simulated: boolean;
     provider?: string;
@@ -244,7 +253,22 @@ export class EmailService {
             tracking_settings: {
               subscription_tracking: { enable: false },
             },
-            ...(logo ? { attachments: [{ content: logo.toString("base64"), filename: "muschio-logo.png", type: "image/png", disposition: "inline", content_id: "muschio-logo" }] } : {}),
+            ...(logo || (attachments && attachments.length > 0)
+              ? {
+                  attachments: [
+                    ...(logo
+                      ? [{ content: logo.toString("base64"), filename: "muschio-logo.png", type: "image/png", disposition: "inline", content_id: "muschio-logo" }]
+                      : []),
+                    ...(attachments || []).map((att) => ({
+                      content: att.content.toString("base64"),
+                      filename: sanitizeHeader(att.filename),
+                      type: att.contentType,
+                      disposition: att.disposition || "attachment",
+                      ...(att.contentId ? { content_id: att.contentId } : {}),
+                    })),
+                  ],
+                }
+              : {}),
             content: [
               { type: "text/plain", value: plainText },
               { type: "text/html", value: deliveryHtml },
@@ -277,7 +301,22 @@ export class EmailService {
           subject: safeSubject,
           text: plainText,
           html: deliveryHtml,
-          ...(logo ? { attachments: [{ filename: "muschio-logo.png", content: logo, contentType: "image/png", contentDisposition: "inline" as const, cid: "muschio-logo" }] } : {}),
+          ...(logo || (attachments && attachments.length > 0)
+            ? {
+                attachments: [
+                  ...(logo
+                    ? [{ filename: "muschio-logo.png", content: logo, contentType: "image/png", contentDisposition: "inline" as const, cid: "muschio-logo" }]
+                    : []),
+                  ...(attachments || []).map((att) => ({
+                    filename: sanitizeHeader(att.filename),
+                    content: att.content,
+                    contentType: att.contentType,
+                    contentDisposition: (att.disposition || "attachment") as "attachment" | "inline",
+                    ...(att.contentId ? { cid: att.contentId } : {}),
+                  })),
+                ],
+              }
+            : {}),
           headers: mergedHeaders,
         });
 

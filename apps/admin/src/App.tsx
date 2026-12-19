@@ -938,13 +938,14 @@ export function App() {
           nameAr: n.nameAr,
           slug: n.slugEn || n.slug,
           family: n.categoryEn || "General",
-          heroImageUrl: n.heroImageUrl || "https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=1000&q=85",
-          status: "PUBLISHED" as const,
+          heroImageUrl: n.heroImageUrl || "",
+          thumbnailUrl: n.thumbnailUrl || "",
+          status: (n.status || "PUBLISHED") as "PUBLISHED" | "DRAFT" | "ARCHIVED",
           descriptionEn: n.descriptionEn || "",
           descriptionAr: n.descriptionAr || "",
           metaTitle: n.metaTitleEn || "",
           metaDescription: n.metaDescriptionEn || "",
-          perfumesCount: 2,
+          perfumesCount: n._count?.products ?? n.productCount ?? 0,
         })));
       }
       if (colRes?.data && Array.isArray(colRes.data)) {
@@ -981,6 +982,28 @@ export function App() {
   const [orderStatusFilter, setOrderStatusFilter] = useState("ALL");
   const [selectedOrderForDetail, setSelectedOrderForDetail] = useState<any | null>(null);
   const [showOrderDetailModal, setShowOrderDetailModal] = useState(false);
+  const [pendingStatusChange, setPendingStatusChange] = useState<{
+    order: any;
+    nextStatus: string;
+    reason: string;
+    carrier: string;
+    trackingNumber: string;
+    submitting: boolean;
+    error: string | null;
+  } | null>(null);
+
+  const requestOrderStatusChange = (order: any, nextStatus: string) => {
+    if (!nextStatus || nextStatus === order.status) return;
+    setPendingStatusChange({
+      order,
+      nextStatus,
+      reason: "",
+      carrier: order.carrier || "DHL_EXPRESS",
+      trackingNumber: order.trackingNumber || "",
+      submitting: false,
+      error: null,
+    });
+  };
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -3835,74 +3858,122 @@ export function App() {
 
         {/* 2. Scrollable Navigation List - Fully Isolated Container */}
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar overscroll-contain px-2.5 py-2">
-          <nav className="space-y-0.5 text-xs font-sans pb-6">
-            {[
-              { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-              { id: "orders", label: "Orders", icon: ShoppingBag, count: dashboardMetrics?.totalOrders },
-              { id: "customers", label: "Customers", icon: Users },
-              { id: "products", label: "Products", icon: Package, count: dashboardMetrics?.allProducts },
-              { id: "media", label: "Media Library", icon: ImageIcon },
-              { id: "inventory", label: "Inventory", icon: Warehouse },
-              { id: "collections", label: "Collections", icon: Sparkles, count: collections.length },
-              { id: "homepage-collections", label: "Homepage Collections", icon: LayoutList },
-              { id: "brands", label: "Brands", icon: Award, count: brands.length },
-              { id: "notes", label: "Notes", icon: Layers, count: notes.length },
-              { id: "tags", label: "Tags", icon: Tag, count: tags.length },
-              { id: "scent-profiles", label: "Scent Profiles", icon: Compass, count: scentProfiles.length },
-              { id: "purchasing", label: "Purchasing", icon: FileText },
-              { id: "returns", label: "Returns", icon: RotateCcw, count: returns.length },
-              { id: "support", label: "Support Chat", icon: MessageCircle, count: supportUnreadCount > 0 ? supportUnreadCount : undefined },
-              { id: "notifications", label: "Email Delivery", icon: Mail },
-              { id: "enquiries", label: "Messages & Inquiries", icon: MessageSquare, count: enquiries.filter(e => e.status === "NEW").length || undefined },
-              { id: "reviews", label: "Reviews", icon: Star, count: pendingReviewsCount > 0 ? pendingReviewsCount : undefined },
-              { id: "marketing", label: "Promotions & Rewards", icon: Gift },
-              { id: "markets", label: "Markets", icon: Globe },
-              { id: "banners", label: "Banners", icon: ImageIcon, count: banners.length },
-              { id: "settings", label: "Settings", icon: Share2 },
-              { id: "audit", label: "Audit Log", icon: ShieldCheck },
-            ].filter((item) => item.id !== "customers" || authSession?.user.role === "SUPER_ADMIN" || authSession?.user.role === "ORDER_MANAGER").map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
+          <nav className="space-y-1 text-xs font-sans pb-6">
+            {([
+              {
+                title: "Overview",
+                items: [
+                  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+                ],
+              },
+              {
+                title: "Operations",
+                items: [
+                  { id: "orders", label: "Orders", icon: ShoppingBag, count: dashboardMetrics?.totalOrders },
+                  { id: "customers", label: "Customers", icon: Users },
+                  { id: "returns", label: "Returns", icon: RotateCcw, count: returns.length },
+                  { id: "support", label: "Support Chat", icon: MessageCircle, count: supportUnreadCount > 0 ? supportUnreadCount : undefined },
+                  { id: "enquiries", label: "Messages & Inquiries", icon: MessageSquare, count: enquiries.filter(e => e.status === "NEW").length || undefined },
+                  { id: "notifications", label: "Email Delivery", icon: Mail },
+                ],
+              },
+              {
+                title: "Catalog",
+                items: [
+                  { id: "products", label: "Products", icon: Package, count: dashboardMetrics?.allProducts },
+                  { id: "inventory", label: "Inventory", icon: Warehouse },
+                  { id: "brands", label: "Brands", icon: Award, count: brands.length },
+                  { id: "notes", label: "Notes", icon: Layers, count: notes.length },
+                  { id: "collections", label: "Collections", icon: Sparkles, count: collections.length },
+                  { id: "homepage-collections", label: "Homepage Collections", icon: LayoutList },
+                  { id: "tags", label: "Tags", icon: Tag, count: tags.length },
+                  { id: "scent-profiles", label: "Scent Profiles", icon: Compass, count: scentProfiles.length },
+                  { id: "media", label: "Media Library", icon: ImageIcon },
+                  { id: "purchasing", label: "Purchasing", icon: FileText },
+                ],
+              },
+              {
+                title: "Marketing & Growth",
+                items: [
+                  { id: "banners", label: "Banners", icon: ImageIcon, count: banners.length },
+                  { id: "marketing", label: "Promotions & Rewards", icon: Gift },
+                  { id: "reviews", label: "Reviews", icon: Star, count: pendingReviewsCount > 0 ? pendingReviewsCount : undefined },
+                  { id: "markets", label: "Markets", icon: Globe },
+                ],
+              },
+              {
+                title: "System",
+                items: [
+                  { id: "settings", label: "Settings", icon: Share2 },
+                  { id: "audit", label: "Audit Log", icon: ShieldCheck },
+                ],
+              },
+            ] as Array<{
+              title: string;
+              items: Array<{ id: string; label: string; icon: any; count?: number }>;
+            }>).map((group, groupIdx) => {
+              const visibleItems = group.items.filter(
+                (item) =>
+                  item.id !== "customers" ||
+                  authSession?.user.role === "SUPER_ADMIN" ||
+                  authSession?.user.role === "ORDER_MANAGER",
+              );
+              if (visibleItems.length === 0) return null;
               const showText = !isSidebarCollapsed || isMobileNavOpen;
-              const isServerTotal = item.id === "orders" || item.id === "products";
-              const showCount = item.count !== undefined && (item.count > 0 || isServerTotal);
               return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setActiveTab(item.id as AdminTab);
-                    setIsMobileNavOpen(false);
-                  }}
-                  title={`${item.label}${item.count !== undefined ? ` (${item.count}${isServerTotal ? " total" : ""})` : ""}${isServerTotal && countsStatus === "stale" ? " — count may be out of date" : ""}`}
-                  className={`w-full shrink-0 flex items-center ${showText ? "justify-between px-3 py-2" : "justify-center px-2 py-2"
-                    } rounded-lg text-xs font-medium transition-all ${isActive
-                      ? "bg-black text-white dark:bg-white dark:text-black shadow-sm"
-                      : "text-neutral-700 hover:text-black dark:text-neutral-300 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-900"
-                    }`}
-                >
-                  <span className={`flex items-center min-w-0 ${showText ? "gap-2.5" : "justify-center"}`}>
-                    <div className="relative flex items-center justify-center shrink-0">
-                      <Icon size={16} />
-                      {!showText && showCount && (
-                        <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 text-xs rounded-full bg-black text-white dark:bg-white dark:text-black flex items-center justify-center font-mono font-bold ring-2 ring-white dark:ring-black leading-none">
-                          {(item.count ?? 0) > 99 ? "99+" : item.count}
-                        </span>
-                      )}
+                <div key={group.title} className={groupIdx > 0 ? (showText ? "pt-2.5" : "pt-2 mt-2 border-t border-neutral-200 dark:border-neutral-800") : ""}>
+                  {showText && (
+                    <div className="px-3 pb-1 text-[10px] font-mono font-semibold uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                      {group.title}
                     </div>
-                    {showText && <span className="truncate">{item.label}</span>}
-                  </span>
-                  {showText && showCount && (
-                    <span
-                      className={`text-xs px-2 py-0.5 rounded font-mono font-medium shrink-0 ${isActive
-                        ? "bg-neutral-800 text-white dark:bg-neutral-200 dark:text-black"
-                        : "bg-neutral-100 text-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 border border-neutral-300 dark:border-neutral-700"
-                        }`}
-                    >
-                      {item.count}
-                    </span>
                   )}
-                  {showText && isServerTotal && item.count === undefined && <span className="text-xs text-neutral-400" aria-label="Count unavailable">—</span>}
-                </button>
+                  <div className="space-y-0.5">
+                    {visibleItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.id;
+                      const isServerTotal = item.id === "orders" || item.id === "products";
+                      const showCount = item.count !== undefined && (item.count > 0 || isServerTotal);
+                      return (
+                        <button
+                          key={item.id}
+                          onClick={() => {
+                            setActiveTab(item.id as AdminTab);
+                            setIsMobileNavOpen(false);
+                          }}
+                          title={`${item.label}${item.count !== undefined ? ` (${item.count}${isServerTotal ? " total" : ""})` : ""}${isServerTotal && countsStatus === "stale" ? " — count may be out of date" : ""}`}
+                          className={`w-full shrink-0 flex items-center ${showText ? "justify-between px-3 py-2" : "justify-center px-2 py-2"
+                            } rounded-lg text-xs font-medium transition-all ${isActive
+                              ? "bg-black text-white dark:bg-white dark:text-black shadow-sm"
+                              : "text-neutral-700 hover:text-black dark:text-neutral-300 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-900"
+                            }`}
+                        >
+                          <span className={`flex items-center min-w-0 ${showText ? "gap-2.5" : "justify-center"}`}>
+                            <div className="relative flex items-center justify-center shrink-0">
+                              <Icon size={16} />
+                              {!showText && showCount && (
+                                <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 text-xs rounded-full bg-black text-white dark:bg-white dark:text-black flex items-center justify-center font-mono font-bold ring-2 ring-white dark:ring-black leading-none">
+                                  {(item.count ?? 0) > 99 ? "99+" : item.count}
+                                </span>
+                              )}
+                            </div>
+                            {showText && <span className="truncate">{item.label}</span>}
+                          </span>
+                          {showText && showCount && (
+                            <span
+                              className={`text-xs px-2 py-0.5 rounded font-mono font-medium shrink-0 ${isActive
+                                ? "bg-neutral-800 text-white dark:bg-neutral-200 dark:text-black"
+                                : "bg-neutral-100 text-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 border border-neutral-300 dark:border-neutral-700"
+                                }`}
+                            >
+                              {item.count}
+                            </span>
+                          )}
+                          {showText && isServerTotal && item.count === undefined && <span className="text-xs text-neutral-400" aria-label="Count unavailable">—</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               );
             })}
           </nav>
@@ -4009,7 +4080,7 @@ export function App() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 min-w-0 shrink-0">
             {/* Live Sync Status Toggle */}
             <button
               onClick={() => setIsLiveActive(!isLiveActive)}
@@ -6603,16 +6674,16 @@ export function App() {
 
             {/* DESKTOP & LAPTOP BRANDS TABLE (hidden on mobile, visible md+) */}
             <div className="hidden md:block border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 overflow-x-auto rounded-lg shadow-sm">
-              <table className="w-full text-start text-xs font-sans min-w-[920px]">
-                <thead className="bg-neutral-50 dark:bg-neutral-900/80 text-neutral-700 dark:text-neutral-200 font-semibold uppercase tracking-wider text-xs border-b border-neutral-200 dark:border-neutral-800">
+              <table className="w-full text-start text-xs font-sans">
+                <thead className="bg-neutral-50 dark:bg-neutral-900/80 text-neutral-700 dark:text-neutral-200 font-semibold uppercase tracking-wider text-[11px] border-b border-neutral-200 dark:border-neutral-800">
                   <tr>
-                    <th className="py-3.5 px-4 text-start min-w-[220px]">Brand Name</th>
-                    <th className="py-3.5 px-4 text-start min-w-[150px]">URL Slug</th>
-                    <th className="py-3.5 px-4 text-start min-w-[120px]">Category</th>
-                    <th className="py-3.5 px-4 text-start min-w-[130px]">Country & Year</th>
-                    <th className="py-3.5 px-4 text-start min-w-[110px]">Products</th>
-                    <th className="py-3.5 px-4 text-start min-w-[190px]">Description</th>
-                    <th className="py-3.5 px-4 text-end min-w-[100px]">Actions</th>
+                    <th className="py-3 px-4 text-start whitespace-nowrap">Brand Name</th>
+                    <th className="py-3 px-3 text-start whitespace-nowrap">URL Slug</th>
+                    <th className="py-3 px-3 text-start whitespace-nowrap">Category</th>
+                    <th className="py-3 px-3 text-start whitespace-nowrap">Country & Year</th>
+                    <th className="py-3 px-3 text-start whitespace-nowrap">Products</th>
+                    <th className="py-3 px-3 text-start">Description</th>
+                    <th className="py-3 px-4 text-end whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
@@ -6625,9 +6696,9 @@ export function App() {
                   ) : (
                     filteredBrands.map((b) => (
                       <tr key={b.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/50 transition-colors">
-                        <td className="py-3.5 px-4">
+                        <td className="py-3 px-4 whitespace-nowrap">
                           <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-lg overflow-hidden bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shrink-0 flex items-center justify-center p-1">
+                            <div className="w-9 h-9 rounded-lg overflow-hidden bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shrink-0 flex items-center justify-center p-1">
                               {b.logoUrl || b.heroImageUrl ? (
                                 <img
                                   src={b.logoUrl || b.heroImageUrl}
@@ -6640,41 +6711,41 @@ export function App() {
                                 </span>
                               )}
                             </div>
-                            <div>
+                            <div className="min-w-0">
                               <span className="font-semibold text-neutral-900 dark:text-white block text-sm">{b.name}</span>
                               <span className="text-neutral-500 dark:text-neutral-400 text-xs">{b.countryEn || "Prestige House"}</span>
                             </div>
                           </div>
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-xs">
-                          <div className="flex items-center gap-1 text-neutral-500 dark:text-neutral-400">
+                        <td className="py-3 px-3 font-mono text-xs whitespace-nowrap">
+                          <div className="flex items-center text-neutral-500 dark:text-neutral-400">
                             <span className="text-neutral-400">/brands/</span>
-                            <span className="text-amber-500 font-medium">{b.slug}</span>
+                            <span className="text-amber-600 dark:text-amber-400 font-medium">{b.slug}</span>
                           </div>
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           <span
-                            className={`px-2.5 py-0.5 text-xs font-bold rounded ${b.type === "NICHE"
-                              ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30"
-                              : "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30"
+                            className={`inline-flex items-center whitespace-nowrap px-2.5 py-0.5 text-[11px] font-semibold rounded-full ${b.type === "NICHE"
+                              ? "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/30"
+                              : "bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/30"
                               }`}
                           >
-                            {b.type === "NICHE" ? "Niche Brand" : "Designer"}
+                            {b.type === "NICHE" ? "Niche" : "Designer"}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           <span className="text-neutral-900 dark:text-neutral-100 block text-xs">{b.countryEn}</span>
                           <span className="text-neutral-500 dark:text-neutral-400 text-xs">Est. {b.year}</span>
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-xs">
+                        <td className="py-3 px-3 font-mono text-xs whitespace-nowrap">
                           <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                             {products.filter((p) => p.brand.toLowerCase() === b.name.toLowerCase()).length} products
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-neutral-600 dark:text-neutral-300 max-w-sm truncate text-xs">
+                        <td className="py-3 px-3 text-neutral-600 dark:text-neutral-300 max-w-[200px] truncate text-xs" title={b.storyEn || undefined}>
                           {b.storyEn || "Brand description available."}
                         </td>
-                        <td className="py-3.5 px-4 text-end">
+                        <td className="py-3 px-4 text-end whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => {
@@ -7081,9 +7152,9 @@ export function App() {
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-lg overflow-hidden bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shrink-0 flex items-center justify-center">
-                              {n.heroImageUrl || n.thumbnailUrl ? (
+                              {n.thumbnailUrl || n.heroImageUrl ? (
                                 <img
-                                  src={n.heroImageUrl || n.thumbnailUrl}
+                                  src={n.thumbnailUrl || n.heroImageUrl}
                                   alt={n.nameEn}
                                   className="w-full h-full object-cover"
                                 />
@@ -7217,13 +7288,13 @@ export function App() {
           <div className="space-y-6">
             <p className="text-sm text-neutral-600 dark:text-neutral-300">{ordersLoadState === "loading" ? "Loading recent orders…" : ordersLoadState === "error" ? "Recent orders could not be loaded. Refresh to retry." : `Showing ${orders.length} most recent orders${dashboardMetrics?.totalOrders !== undefined ? ` of ${dashboardMetrics.totalOrders} total` : ""}.`} Status totals include all orders.</p>
             {/* Status & Market Filters + Real-Time Live Status */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-neutral-200 dark:border-neutral-800">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col md:flex-row md:items-start justify-between gap-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible min-w-0">
                 {["ALL", "PENDING", "PAYMENT_PENDING", "AUTHORIZED", "PAID", "FULFILLING", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "CANCELLED", "PAYMENT_FAILED", "REFUNDED"].map((st) => (
                   <button
                     key={st}
                     onClick={() => setOrderStatusFilter(st)}
-                    className={`px-3 py-1 text-xs rounded-md border transition-colors font-mono ${orderStatusFilter === st
+                    className={`px-3 py-1.5 sm:py-1 text-xs rounded-md border transition-colors font-mono whitespace-nowrap shrink-0 ${orderStatusFilter === st
                       ? "bg-black text-white dark:bg-white dark:text-black border-black dark:border-white font-semibold"
                       : "bg-white dark:bg-black border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
                       }`}
@@ -7234,21 +7305,21 @@ export function App() {
                 ))}
               </div>
 
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs font-mono font-medium text-neutral-700 dark:text-neutral-300">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs font-mono font-medium text-neutral-700 dark:text-neutral-300 whitespace-nowrap shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
                   <span>All orders: {dashboardMetrics?.totalOrders ?? "—"}</span>
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 w-full sm:w-auto">
                 {["ALL", "AE", "SA", "KW", "QA"].map((mkt) => (
                   <button
                     key={mkt}
                     onClick={() => setOrderMarketFilter(mkt)}
-                    className={`px-3 py-1.5 text-xs rounded border transition-colors ${orderMarketFilter === mkt
+                    className={`px-3 py-1.5 text-xs rounded border transition-colors whitespace-nowrap shrink-0 ${orderMarketFilter === mkt
                       ? "bg-black text-white dark:bg-white dark:text-black border-black dark:border-white font-semibold"
                       : "bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white"
                       }`}
@@ -7262,7 +7333,7 @@ export function App() {
                 placeholder="Search by order # or customer..."
                 value={orderSearch}
                 onChange={(e) => setOrderSearch(e.target.value)}
-                className="w-full sm:w-72 bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-900 dark:text-white px-3 py-1.5 rounded focus:outline-none"
+                className="w-full sm:w-72 bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-900 dark:text-white px-3 py-2 sm:py-1.5 rounded focus:outline-none"
               />
             </div>
 
@@ -7348,8 +7419,9 @@ export function App() {
                     >
                       <select
                         value={o.status}
-                        onChange={(e) => { void updateOrderStatus(o.id, e.target.value).catch(() => undefined); }}
-                        className="bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white text-xs px-2.5 py-1.5 rounded focus:outline-none font-medium flex-1 max-w-[130px]"
+                        aria-label={`Change status for order ${o.number}`}
+                        onChange={(e) => requestOrderStatusChange(o, e.target.value)}
+                        className="bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white text-xs px-2.5 py-2 rounded focus:outline-none font-medium flex-1 max-w-[150px]"
                       >
                         <option value="PENDING">PENDING</option>
                         <option value="PAID">PAID</option>
@@ -7462,8 +7534,9 @@ export function App() {
                         <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
                           <select
                             value={o.status}
-                            onChange={(e) => { void updateOrderStatus(o.id, e.target.value).catch(() => undefined); }}
-                            className="bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white text-xs px-2.5 py-1 rounded focus:outline-none font-medium"
+                            aria-label={`Change status for order ${o.number}`}
+                            onChange={(e) => requestOrderStatusChange(o, e.target.value)}
+                            className="bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white text-xs px-2.5 py-1.5 rounded focus:outline-none font-medium cursor-pointer"
                           >
                             <option value="PENDING">PENDING</option>
                             <option value="PAID">PAID</option>
@@ -8623,6 +8696,145 @@ export function App() {
           );
         }}
       />
+
+      {/* ORDER STATUS UPDATE CONFIRMATION MODAL */}
+      {pendingStatusChange && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-status-title"
+          onClick={() => !pendingStatusChange.submitting && setPendingStatusChange(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-2xl p-5 sm:p-6 space-y-4 text-xs font-sans"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 id="confirm-status-title" className="font-serif text-lg font-semibold text-neutral-900 dark:text-white">
+                Confirm Order Status Change
+              </h3>
+              <p className="text-neutral-600 dark:text-neutral-400">
+                Order <strong className="font-mono text-neutral-900 dark:text-white">{pendingStatusChange.order.number}</strong>
+                {pendingStatusChange.order.customer ? ` · ${pendingStatusChange.order.customer}` : ""}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-center gap-3 p-3 rounded-lg bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 font-mono">
+              <span className="px-2.5 py-1 rounded bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 font-semibold">
+                {pendingStatusChange.order.status}
+              </span>
+              <span className="text-neutral-400">→</span>
+              <span className={`px-2.5 py-1 rounded font-semibold border ${
+                pendingStatusChange.nextStatus === "CANCELLED"
+                  ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/30"
+                  : pendingStatusChange.nextStatus === "DELIVERED"
+                    ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                    : "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 border-neutral-900 dark:border-white"
+              }`}>
+                {pendingStatusChange.nextStatus}
+              </span>
+            </div>
+
+            {pendingStatusChange.nextStatus === "CANCELLED" && (
+              <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300">
+                Unshipped reserved stock will be released and the customer will be notified by email. Captured payments will remain flagged for refund.
+              </div>
+            )}
+
+            {pendingStatusChange.nextStatus === "SHIPPED" && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="space-y-1">
+                  <span className="block font-medium text-neutral-700 dark:text-neutral-300">Carrier</span>
+                  <select
+                    value={pendingStatusChange.carrier}
+                    onChange={(e) => setPendingStatusChange((prev) => prev ? { ...prev, carrier: e.target.value } : prev)}
+                    className="w-full px-3 py-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white"
+                  >
+                    <option value="DHL_EXPRESS">DHL Express</option>
+                    <option value="ARAMEX">Aramex</option>
+                    <option value="SMSA">SMSA</option>
+                    <option value="FETCHR">Fetchr</option>
+                    <option value="EMIRATES_POST">Emirates Post</option>
+                    <option value="LOCAL_COURIER">Local Courier</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="block font-medium text-neutral-700 dark:text-neutral-300">Tracking Number</span>
+                  <input
+                    type="text"
+                    value={pendingStatusChange.trackingNumber}
+                    onChange={(e) => setPendingStatusChange((prev) => prev ? { ...prev, trackingNumber: e.target.value } : prev)}
+                    placeholder="Optional tracking ref"
+                    className="w-full px-3 py-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white"
+                  />
+                </label>
+              </div>
+            )}
+
+            <label className="block space-y-1">
+              <span className="block font-medium text-neutral-700 dark:text-neutral-300">
+                {pendingStatusChange.nextStatus === "CANCELLED" ? "Cancellation Reason (recommended)" : "Note / Reason (optional)"}
+              </span>
+              <input
+                type="text"
+                value={pendingStatusChange.reason}
+                onChange={(e) => setPendingStatusChange((prev) => prev ? { ...prev, reason: e.target.value } : prev)}
+                placeholder="Add context for audit log and customer email..."
+                className="w-full px-3 py-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white"
+              />
+            </label>
+
+            {pendingStatusChange.error && (
+              <div role="alert" className="p-2.5 rounded border border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300">
+                {pendingStatusChange.error}
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={pendingStatusChange.submitting}
+                onClick={() => setPendingStatusChange(null)}
+                className="px-4 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 font-medium disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={pendingStatusChange.submitting}
+                onClick={async () => {
+                  const current = pendingStatusChange;
+                  setPendingStatusChange({ ...current, submitting: true, error: null });
+                  try {
+                    await updateOrderStatus(
+                      current.order.id,
+                      current.nextStatus,
+                      current.nextStatus === "SHIPPED" ? current.trackingNumber : undefined,
+                      current.nextStatus === "SHIPPED" ? current.carrier : undefined,
+                      current.reason.trim() || undefined,
+                    );
+                    setPendingStatusChange(null);
+                  } catch (err: any) {
+                    setPendingStatusChange({
+                      ...current,
+                      submitting: false,
+                      error: err instanceof Error ? err.message : "Could not update order status.",
+                    });
+                  }
+                }}
+                className={`px-4 py-2 rounded-lg font-semibold text-white disabled:opacity-50 ${
+                  pendingStatusChange.nextStatus === "CANCELLED"
+                    ? "bg-rose-600 hover:bg-rose-700"
+                    : "bg-black hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+                }`}
+              >
+                {pendingStatusChange.submitting ? "Updating…" : `Confirm ${pendingStatusChange.nextStatus}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* GLOBAL DELETE CONFIRMATION DIALOG MODAL (SAFETY & ERROR FALLBACK) */}
       {deleteConfirm.isOpen && (

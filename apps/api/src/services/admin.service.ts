@@ -3,8 +3,6 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { ApiError } from "../middleware/error-handler";
 import { signingSecret } from "../middleware/storefront-auth";
-import { InventoryService } from "./inventory.service";
-import { LoyaltyService } from "./loyalty.service";
 
 export class AdminService {
   static async login(
@@ -162,53 +160,27 @@ export class AdminService {
     orderId: string,
     status: any,
     adminUserId: string,
+    opts?: { reason?: string; trackingNumber?: string; carrier?: string; actorLabel?: string },
   ) {
-    if (!["FULFILLING", "SHIPPED", "DELIVERED", "CANCELLED"].includes(status))
+    if (!["FULFILLING", "SHIPPED", "DELIVERED", "CANCELLED"].includes(status)) {
       throw new ApiError(
         400,
         "INVALID_ORDER_TRANSITION",
         "Payment status must be verified by the payment provider",
       );
-    return prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
-      const current = await tx.order.findUnique({ where: { id: orderId } });
-      if (!current)
-        throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found");
-      const allowed: Record<string, string[]> = {
-        PAID: ["FULFILLING"],
-        FULFILLING: ["SHIPPED"],
-        SHIPPED: ["DELIVERED"],
-        PENDING: ["CANCELLED"],
-      };
-      if (!allowed[current.status]?.includes(status))
-        throw new ApiError(
-          409,
-          "INVALID_ORDER_TRANSITION",
-          "Order cannot move to the requested status",
-        );
-      const order = await tx.order.update({
-        where: { id: orderId },
-        data: { status },
-      });
-
-      if (status === "CANCELLED") {
-        await InventoryService.releaseOrderReservations(orderId, tx);
-        await LoyaltyService.refundOrderRedemption(orderId, tx);
-      }
-      if (status === "DELIVERED") {
-        await LoyaltyService.awardOrderPoints(orderId, tx);
-      }
-      await tx.auditLog.create({
-        data: {
-          adminUserId,
-          action: "UPDATE_ORDER_STATUS",
-          resourceType: "ORDER",
-          resourceId: orderId,
-          diff: { newStatus: status },
-        },
-      });
-
-      return order;
+    }
+    const { OrderLifecycleService } = await import("./order-lifecycle.service.js");
+    return OrderLifecycleService.adminTransitionOrderStatus({
+      orderId,
+      status,
+      reason: opts?.reason,
+      trackingNumber: opts?.trackingNumber,
+      carrier: opts?.carrier,
+      actor: {
+        type: "ADMIN",
+        id: adminUserId,
+        label: opts?.actorLabel || "Admin",
+      },
     });
   }
 }
