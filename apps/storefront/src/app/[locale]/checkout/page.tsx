@@ -236,6 +236,190 @@ export default function CheckoutPage(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [delivery, setDelivery] = useState<{ id?: string; fee?: number }>({});
+  const [pendingOrder, setPendingOrder] = useState<{
+    orderNumber: string;
+    orderId?: string;
+    totalAmount?: number;
+    status: string;
+    fingerprint?: string;
+    trackingToken?: string;
+  } | null>(null);
+  const [cancellingPending, setCancellingPending] = useState(false);
+  const [resumingPending, setResumingPending] = useState(false);
+
+  const syncPendingOrderState = useCallback(async () => {
+    setLoading(false);
+    if (typeof window === "undefined") return;
+
+    let saved: any = null;
+    try {
+      const raw = localStorage.getItem("muschio_pending_order");
+      if (raw) saved = JSON.parse(raw);
+    } catch {
+      saved = null;
+    }
+
+    const orderFromQuery = searchParams.get("order")?.trim();
+    const targetOrderNumber =
+      (typeof saved?.orderNumber === "string" && saved.orderNumber) || orderFromQuery || null;
+
+    if (!targetOrderNumber) {
+      setPendingOrder(null);
+      return;
+    }
+
+    const trackingToken =
+      typeof saved?.trackingToken === "string" ? saved.trackingToken : undefined;
+
+    try {
+      const existing = await muschioApi.getOrder(targetOrderNumber, { token: trackingToken });
+      if (!existing) {
+        setPendingOrder(null);
+        return;
+      }
+
+      if (["PAID", "FULFILLING", "SHIPPED", "DELIVERED"].includes(existing.status)) {
+        try {
+          localStorage.removeItem("muschio_pending_order");
+          sessionStorage.removeItem("muschio_checkout_attempt");
+        } catch {
+          // ignore
+        }
+        clearCart();
+        window.location.assign(
+          `${window.location.origin}/${locale}/order-confirmation/${encodeURIComponent(existing.orderNumber)}`,
+        );
+        return;
+      }
+
+      if (["CANCELLED", "REFUNDED"].includes(existing.status)) {
+        try {
+          localStorage.removeItem("muschio_pending_order");
+        } catch {
+          // ignore
+        }
+        setPendingOrder(null);
+        return;
+      }
+
+      if (["PAYMENT_PENDING", "PENDING", "PAYMENT_FAILED"].includes(existing.status)) {
+        setPendingOrder({
+          orderNumber: existing.orderNumber,
+          orderId: existing.id,
+          totalAmount: Number(existing.totalAmount),
+          status: existing.status,
+          fingerprint: typeof saved?.fingerprint === "string" ? saved.fingerprint : undefined,
+          trackingToken,
+        });
+      } else {
+        setPendingOrder(null);
+      }
+    } catch {
+      // Keep current state if transient network error
+    }
+  }, [clearCart, locale, searchParams]);
+
+  useEffect(() => {
+    void syncPendingOrderState();
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void syncPendingOrderState();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void syncPendingOrderState();
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [syncPendingOrderState]);
+
+  const handleResumePendingPayment = async () => {
+    if (!pendingOrder?.orderId || resumingPending) return;
+    setResumingPending(true);
+    setError("");
+    try {
+      const origin = window.location.origin;
+      const resumeMethod =
+        paymentMethod === "CASH_ON_DELIVERY" ? "CREDIT_CARD" : paymentMethod;
+      const session = await muschioApi.initiatePaymentSession(
+        {
+          orderId: pendingOrder.orderId,
+          amount: Number(pendingOrder.totalAmount || estimatedTotal),
+          currency: "AED",
+          method: resumeMethod,
+          returnUrl: `${origin}/${locale}/order-confirmation/${encodeURIComponent(pendingOrder.orderNumber)}?session_id={CHECKOUT_SESSION_ID}`,
+          cancelUrl: `${origin}/${locale}/checkout?cancelled=true&order=${encodeURIComponent(pendingOrder.orderNumber)}`,
+          customerEmail: form.email || undefined,
+          customerPhone: form.phone || undefined,
+        },
+        pendingOrder.orderNumber,
+      );
+      if (session?.redirectUrl) {
+        window.location.assign(session.redirectUrl);
+        return;
+      }
+      throw new Error("Unable to resume payment session");
+    } catch (err: any) {
+      if (err?.code === "ORDER_ALREADY_PAID") {
+        try {
+          localStorage.removeItem("muschio_pending_order");
+          sessionStorage.removeItem("muschio_checkout_attempt");
+        } catch {
+          // ignore
+        }
+        clearCart();
+        window.location.assign(
+          `${window.location.origin}/${locale}/order-confirmation/${encodeURIComponent(pendingOrder.orderNumber)}`,
+        );
+        return;
+      }
+      setError(
+        err?.message ||
+          c(
+            "Unable to resume your payment session. You can cancel the pending order below and try again.",
+            "تعذر استئناف جلسة الدفع. يمكنك إلغاء الطلب المعلق أدناه والمحاولة مرة أخرى.",
+          ),
+      );
+    } finally {
+      setResumingPending(false);
+    }
+  };
+
+  const handleCancelPendingOrder = async () => {
+    if (!pendingOrder || cancellingPending) return;
+    setCancellingPending(true);
+    setError("");
+    try {
+      await muschioApi.cancelOrder({
+        orderNumber: pendingOrder.orderNumber,
+        reason: "Customer returned from payment page to update order or payment method",
+        token: pendingOrder.trackingToken,
+      });
+      try {
+        localStorage.removeItem("muschio_pending_order");
+        sessionStorage.removeItem("muschio_checkout_attempt");
+      } catch {
+        // ignore
+      }
+      setPendingOrder(null);
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          c(
+            "Could not cancel the pending order. Please try again.",
+            "تعذر إلغاء الطلب المعلق. يرجى المحاولة مرة أخرى.",
+          ),
+      );
+    } finally {
+      setCancellingPending(false);
+    }
+  };
 
   const selectDelivery = useCallback(
     (id?: string, fee?: number) => setDelivery({ id, fee }),
@@ -527,15 +711,32 @@ export default function CheckoutPage(
       if (saved) {
         try {
           const pending = JSON.parse(saved);
+          const pendingToken = typeof pending.trackingToken === "string" ? pending.trackingToken : undefined;
           if (
             pending.fingerprint === fingerprint &&
             typeof pending.orderNumber === "string"
           ) {
-            trackingToken = typeof pending.trackingToken === "string" ? pending.trackingToken : undefined;
+            trackingToken = pendingToken;
             order = await muschioApi.getOrder(pending.orderNumber, { token: trackingToken });
+            if (order && !["PENDING", "PAYMENT_PENDING"].includes(order.status)) {
+              throw new Error("Existing order cannot accept payment");
+            }
+          } else if (typeof pending.orderNumber === "string") {
+            // Customer changed payment method, address, coupon, or items after returning from Stripe:
+            // cancel the prior PAYMENT_PENDING order so its inventory and loyalty holds are released cleanly.
+            const staleOrder = await muschioApi.getOrder(pending.orderNumber, { token: pendingToken }).catch(() => null);
+            if (staleOrder && staleOrder.status === "PAYMENT_PENDING") {
+              await muschioApi
+                .cancelOrder({
+                  orderNumber: staleOrder.orderNumber,
+                  reason: "Replaced by updated checkout details",
+                  token: pendingToken,
+                })
+                .catch(() => null);
+            }
+            localStorage.removeItem("muschio_pending_order");
+            setPendingOrder(null);
           }
-          if (order && !["PENDING", "PAYMENT_PENDING"].includes(order.status))
-            throw new Error("Existing order cannot accept payment");
         } catch {
           order = null;
         }
@@ -680,16 +881,19 @@ export default function CheckoutPage(
 
       // 2. Stripe Checkout (Credit/Debit Card, Apple Pay, Google Pay)
       try {
-        const session = await muschioApi.initiatePaymentSession({
-          orderId: order.id,
-          amount: Number(order.totalAmount),
-          currency: "AED",
-          method: paymentMethod,
-          returnUrl: `${origin}/${locale}/order-confirmation/${encodeURIComponent(order.orderNumber)}?session_id={CHECKOUT_SESSION_ID}`,
-          cancelUrl: `${origin}/${locale}/checkout?cancelled=true&order=${encodeURIComponent(order.orderNumber)}`,
-          customerEmail: cleanEmail,
-          customerPhone: cleanPhone,
-        });
+        const session = await muschioApi.initiatePaymentSession(
+          {
+            orderId: order.id,
+            amount: Number(order.totalAmount),
+            currency: "AED",
+            method: paymentMethod,
+            returnUrl: `${origin}/${locale}/order-confirmation/${encodeURIComponent(order.orderNumber)}?session_id={CHECKOUT_SESSION_ID}`,
+            cancelUrl: `${origin}/${locale}/checkout?cancelled=true&order=${encodeURIComponent(order.orderNumber)}`,
+            customerEmail: cleanEmail,
+            customerPhone: cleanPhone,
+          },
+          order.orderNumber,
+        );
 
         if (session && session.redirectUrl) {
           // Keep shopping bag in local storage in case user backs out, then redirect to Stripe
@@ -699,6 +903,15 @@ export default function CheckoutPage(
 
         throw new Error("Unable to establish secure card session with Stripe");
       } catch (payErr: any) {
+        if (payErr?.code === "ORDER_ALREADY_PAID") {
+          clearCart();
+          localStorage.removeItem("muschio_pending_order");
+          try {
+            sessionStorage.removeItem("muschio_checkout_attempt");
+          } catch { }
+          window.location.assign(confirmationUrl);
+          return;
+        }
         console.warn("Stripe Checkout initiation error:", payErr);
         setError(
           c(
@@ -762,21 +975,59 @@ export default function CheckoutPage(
         </div>
       </div>
 
-      {/* Cancelled Payment Session Notice */}
-      {isCancelled && (
-        <div className="mb-6 p-4 rounded-sm bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs flex items-start gap-3">
-          <ShieldCheck size={16} className="shrink-0 mt-0.5 text-amber-600" />
-          <div>
-            <p className="font-semibold">
-              {c("Previous Payment Session Cancelled", "تم إلغاء جلسة الدفع السابقة")}
-            </p>
-            <p className="text-[11px] mt-0.5 opacity-90 leading-relaxed">
-              {c(
-                "Your bag and selections remain safely preserved. You can complete your transaction with another card, Apple Pay, or choose VIP Cash on Delivery.",
-                "تم الحفاظ على محتويات حقيبتك واختياراتك بأمان. يمكنك إتمام الشراء باستخدام بطاقة أخرى، أو Apple Pay، أو اختيار الدفع عند الاستلام.",
-              )}
-            </p>
+      {/* Pending / Cancelled Payment Session Notice (covers both ?cancelled=true and browser Back button) */}
+      {(isCancelled || pendingOrder) && (
+        <div className="mb-6 p-4 rounded-sm bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <ShieldCheck size={16} className="shrink-0 mt-0.5 text-amber-600" />
+            <div>
+              <p className="font-semibold">
+                {pendingOrder
+                  ? c(
+                      `Payment Pending for Order ${pendingOrder.orderNumber}`,
+                      `في انتظار إتمام الدفع للطلب ${pendingOrder.orderNumber}`,
+                    )
+                  : c("Previous Payment Session Cancelled", "تم إلغاء جلسة الدفع السابقة")}
+              </p>
+              <p className="text-[11px] mt-0.5 opacity-90 leading-relaxed">
+                {pendingOrder
+                  ? c(
+                      "Your payment was not completed and your items are currently reserved. Resume payment now, or cancel this pending order to edit your bag or switch to Cash on Delivery.",
+                      "لم تكتمل عملية الدفع، ولا تزال منتجاتك محجوزة لك. يمكنك استئناف الدفع الآن، أو إلغاء الطلب المعلق لتعديل حقيبتك أو التحويل إلى الدفع عند الاستلام.",
+                    )
+                  : c(
+                      "Your bag and selections remain safely preserved. You can complete your transaction with another card, Apple Pay, or choose VIP Cash on Delivery.",
+                      "تم الحفاظ على محتويات حقيبتك واختياراتك بأمان. يمكنك إتمام الشراء باستخدام بطاقة أخرى، أو Apple Pay، أو اختيار الدفع عند الاستلام.",
+                    )}
+              </p>
+            </div>
           </div>
+          {pendingOrder && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {pendingOrder.orderId && (
+                <button
+                  type="button"
+                  onClick={() => void handleResumePendingPayment()}
+                  disabled={resumingPending || cancellingPending}
+                  className="px-3.5 py-2 rounded-sm bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium transition-colors disabled:opacity-50"
+                >
+                  {resumingPending
+                    ? c("Opening Payment...", "جاري فتح الدفع...")
+                    : c("Resume Payment", "استئناف الدفع")}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleCancelPendingOrder()}
+                disabled={cancellingPending || resumingPending}
+                className="px-3.5 py-2 rounded-sm border border-amber-600/40 hover:bg-amber-500/10 text-[11px] font-medium transition-colors disabled:opacity-50"
+              >
+                {cancellingPending
+                  ? c("Cancelling...", "جاري الإلغاء...")
+                  : c("Cancel & Edit Order", "إلغاء وتعديل الطلب")}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

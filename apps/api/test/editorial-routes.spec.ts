@@ -1,9 +1,31 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getLegacyRedirect } from "../../storefront/src/lib/seo-redirects";
 
+vi.mock("../../storefront/src/navigation", () => ({ Link: "a" }));
+
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Storefront crawl metadata", () => {
+  it.each([
+    ["en", "en_AE", "Meet Muschio", "Muschio wordmark beside two perfume bottles on light stone"],
+    ["ar", "ar_AE", "تعرّف على موسكيو", "شعار موسكيو بجانب زجاجتي عطر على حجر فاتح"],
+  ] as const)("publishes the branded About preview for %s", async (locale, ogLocale, title, alt) => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://store.example");
+    vi.resetModules();
+    const { generateMetadata } = await import("../../storefront/src/app/[locale]/about/page");
+
+    const metadata = await generateMetadata({ params: Promise.resolve({ locale }) });
+    const url = "https://store.example/brand/muschio-about-social.jpg";
+
+    expect(metadata.openGraph).toMatchObject({
+      title,
+      locale: ogLocale,
+      url: `https://store.example/${locale}/about`,
+      images: [{ url, width: 1200, height: 630, alt }],
+    });
+    expect(metadata.twitter).toMatchObject({ card: "summary_large_image", title, images: [{ url, alt }] });
+  });
+
   it("uses the same configured host in robots.txt and localized page metadata", async () => {
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
     vi.stubEnv("NEXT_PUBLIC_STORE_URL", "https://store.example/");

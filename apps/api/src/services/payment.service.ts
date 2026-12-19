@@ -556,21 +556,52 @@ export class PaymentService {
           : "Stripe credentials are not configured for the selected mode",
       );
     }
+    let activePayment = payment;
     let session;
-    if (payment.gatewayReference) {
+    if (activePayment.gatewayReference) {
       const pairs = resolveConfiguredStripePairs();
-      const sessionKey = payment.gatewayReference.startsWith("cs_test_") && pairs.test.valid
+      const sessionKey = activePayment.gatewayReference.startsWith("cs_test_") && pairs.test.valid
         ? pairs.test.secretKey
-        : payment.gatewayReference.startsWith("cs_live_") && !pairs.nonProduction && pairs.live.valid
+        : activePayment.gatewayReference.startsWith("cs_live_") && !pairs.nonProduction && pairs.live.valid
           ? pairs.live.secretKey
           : activeStripeCreds.secretKey;
-      session = await stripeRequest(
-        `checkout/sessions/${encodeURIComponent(payment.gatewayReference)}`,
+      const existingSession = await stripeRequest(
+        `checkout/sessions/${encodeURIComponent(activePayment.gatewayReference)}`,
         undefined,
         undefined,
         sessionKey,
       );
-    } else {
+
+      if (existingSession.payment_status === "paid" || existingSession.status === "complete") {
+        await this.verifyPaymentSession(existingSession.id).catch(() => null);
+        throw new ApiError(
+          409,
+          "ORDER_ALREADY_PAID",
+          "Payment for this order has already been completed.",
+        );
+      }
+
+      if (existingSession.status === "open" && existingSession.url) {
+        session = existingSession;
+      } else {
+        // Previous Stripe session expired or closed before completion: retire it and issue a fresh one.
+        await prisma.payment.update({
+          where: { id: activePayment.id },
+          data: { status: "CANCELLED" },
+        });
+        activePayment = await prisma.payment.create({
+          data: {
+            orderId: order.id,
+            provider: STRIPE_PROVIDERS.includes(request.method) ? request.method : "CREDIT_CARD",
+            amount: order.totalAmount,
+            currency: order.currency,
+            status: "INITIATED",
+          },
+        });
+      }
+    }
+
+    if (!session) {
       const body = new URLSearchParams({
         mode: "payment",
         "payment_method_types[0]": "card",
@@ -598,11 +629,11 @@ export class PaymentService {
       session = await stripeRequest(
         "checkout/sessions",
         body,
-        `muschio-payment-${payment.id}`,
+        `muschio-payment-${activePayment.id}`,
         activeStripeCreds.secretKey,
       );
       await prisma.payment.update({
-        where: { id: payment.id },
+        where: { id: activePayment.id },
         data: {
           provider: STRIPE_PROVIDERS.includes(request.method) ? request.method : "CREDIT_CARD",
           gatewayReference: session.id,
@@ -615,7 +646,7 @@ export class PaymentService {
       });
     }
     return {
-      paymentId: payment.id,
+      paymentId: activePayment.id,
       sessionId: session.id,
       redirectUrl: redirectFor(session),
       status: "REQUIRES_ACTION",

@@ -4,9 +4,12 @@ import { ApiError } from "../middleware/error-handler";
 import {
   CollectionOverrideEntry,
   CollectionOverrideEntrySchema,
+  DEFAULT_HOMEPAGE_COLLECTIONS_CONFIG,
   DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_STOREFRONT_DESIGN_CONFIG,
   DEFAULT_STOREFRONT_POLICY,
+  HomepageCollectionsConfig,
+  HomepageCollectionsConfigSchema,
   PaymentSettingsConfig,
   PaymentSettingsConfigSchema,
   StorefrontDesignConfig,
@@ -194,6 +197,10 @@ export class SettingsService {
       collectionOverrides: {
         ...DEFAULT_STOREFRONT_DESIGN_CONFIG.collectionOverrides,
         ...(obj.collectionOverrides || {}),
+      },
+      homepageCollections: {
+        ...DEFAULT_HOMEPAGE_COLLECTIONS_CONFIG,
+        ...(obj.homepageCollections || {}),
       },
     };
     const parsed = StorefrontDesignConfigSchema.safeParse(merged);
@@ -482,6 +489,59 @@ export class SettingsService {
         note: `Updated collection override (${collectionId.slice(0, 8)})`,
       },
     );
+  }
+
+  static async getHomepageCollectionsConfig(): Promise<HomepageCollectionsConfig> {
+    const design = await this.getPublishedDesignConfig();
+    return design.homepageCollections ?? DEFAULT_HOMEPAGE_COLLECTIONS_CONFIG;
+  }
+
+  static async saveHomepageCollectionsConfig(
+    input: Partial<HomepageCollectionsConfig>,
+    admin?: { id?: string; email?: string },
+  ): Promise<HomepageCollectionsConfig> {
+    const current = await this.getPublishedDesignConfig();
+    const parsed = HomepageCollectionsConfigSchema.safeParse({
+      ...DEFAULT_HOMEPAGE_COLLECTIONS_CONFIG,
+      ...current.homepageCollections,
+      ...input,
+      isConfigured: true,
+    });
+    if (!parsed.success) {
+      throw new ApiError(
+        400,
+        "INVALID_HOMEPAGE_COLLECTIONS",
+        parsed.error.issues[0]?.message || "Invalid homepage collections configuration",
+      );
+    }
+
+    // Deduplicate collection IDs while preserving admin-selected order
+    const dedupe = (items: { collectionId: string; isVisible: boolean }[]) => {
+      const seen = new Set<string>();
+      return items.filter((item) => {
+        if (!item.collectionId || seen.has(item.collectionId)) return false;
+        seen.add(item.collectionId);
+        return true;
+      });
+    };
+
+    const nextConfig: HomepageCollectionsConfig = {
+      ...parsed.data,
+      isConfigured: true,
+      tabs: dedupe(parsed.data.tabs),
+      sections: dedupe(parsed.data.sections),
+    };
+
+    await this.publishDesignConfig(
+      { ...current, homepageCollections: nextConfig },
+      {
+        id: admin?.id,
+        email: admin?.email,
+        note: "Updated homepage collection display configuration",
+      },
+    );
+
+    return nextConfig;
   }
 
   static resolveCollectionTemplateFor(

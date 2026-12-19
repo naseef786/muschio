@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { X, Compass, CheckCircle2, Loader2, Image as ImageIcon } from "lucide-react";
+import { X, Compass, CheckCircle2, Loader2 } from "lucide-react";
 import { ScentProfile } from "@muschio/types";
+import { MediaUploadField } from "./MediaUploadField";
 
 interface ScentProfileModalProps {
   isOpen: boolean;
@@ -206,20 +207,19 @@ export function ScentProfileModal({ isOpen, onClose, profileToEdit, onSave }: Sc
           </div>
 
           <div>
-            <label className="block text-neutral-700 dark:text-neutral-300 font-medium mb-1 flex items-center gap-1.5">
-              <ImageIcon size={13} className="text-neutral-400" />
-              <span>Image URL (Storefront Card & Banner)</span>
-            </label>
-            <input
-              type="url"
+            <MediaUploadField
+              label="Scent Family Image (Circular Thumbnail)"
               value={formData.imageUrl}
-              onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
-              placeholder="https://..."
-              className="w-full bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-white px-3 py-2 rounded text-xs focus:outline-none focus:border-amber-500"
+              onChange={(url) => setFormData({ ...formData, imageUrl: url })}
+              hint="Upload or paste a square image. Displayed as a circular thumbnail in Discover Your Scent."
+              folder="muschio/scent-profiles"
             />
             {formData.imageUrl && (
-              <div className="mt-2 w-24 h-16 rounded border border-neutral-200 dark:border-neutral-800 overflow-hidden bg-neutral-100">
-                <img src={formData.imageUrl} alt="Preview" className="w-full h-full object-cover" />
+              <div className="mt-2.5 flex items-center gap-3">
+                <div className="w-16 h-16 rounded-full border border-neutral-200 dark:border-neutral-700 overflow-hidden bg-neutral-100 shrink-0 ring-1 ring-neutral-200 dark:ring-neutral-700">
+                  <img src={formData.imageUrl} alt="Circular preview" className="w-full h-full object-cover" />
+                </div>
+                <span className="text-[11px] text-neutral-500">Circular homepage preview</span>
               </div>
             )}
           </div>
@@ -274,7 +274,7 @@ export function ScentProfileModal({ isOpen, onClose, profileToEdit, onSave }: Sc
                 className="rounded border-neutral-300 text-amber-600 focus:ring-amber-500 h-4 w-4"
               />
               <label htmlFor="isFeatured" className="text-neutral-800 dark:text-neutral-200 font-medium cursor-pointer">
-                Featured on Storefront
+                Visible in Discover Your Scent
               </label>
             </div>
           </div>

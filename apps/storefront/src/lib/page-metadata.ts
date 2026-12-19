@@ -31,12 +31,19 @@ export function buildShopMetadata(locale: StorefrontLocale, query: Record<string
   });
 }
 
+type SocialImage = {
+  url: string;
+  width?: number;
+  height?: number;
+  alt?: string;
+};
+
 type LocalizedMetadataOptions = {
   locale: StorefrontLocale;
   path: string;
   title: string;
   description: string;
-  image?: string | null;
+  image?: string | SocialImage | null;
   index?: boolean;
 };
 
@@ -71,7 +78,9 @@ export function buildLocalizedMetadata({
 }: LocalizedMetadataOptions): Metadata {
   const routePath = normalizePath(path);
   const canonical = `${SITE_URL}/${locale}${routePath}`;
-  const socialImage = absoluteUrl(image && !image.includes("placeholder") ? image : "/icon.png");
+  const imageDetails: SocialImage | null | undefined = typeof image === "string" ? { url: image } : image;
+  const customImage = imageDetails?.url && !imageDetails.url.includes("placeholder") ? imageDetails : undefined;
+  const socialImage = { ...customImage, url: absoluteUrl(customImage?.url ?? "/icon.png") };
 
   return {
     title: { absolute: title },
@@ -92,13 +101,13 @@ export function buildLocalizedMetadata({
       locale: locale === "ar" ? "ar_AE" : "en_AE",
       alternateLocale: locale === "ar" ? ["en_AE"] : ["ar_AE"],
       type: "website",
-      ...(socialImage ? { images: [{ url: socialImage }] } : {}),
+      images: [socialImage],
     },
     twitter: {
-      card: image && !image.includes("placeholder") ? "summary_large_image" : "summary",
+      card: customImage ? "summary_large_image" : "summary",
       title,
       description,
-      ...(socialImage ? { images: [socialImage] } : {}),
+      images: [socialImage.alt ? { url: socialImage.url, alt: socialImage.alt } : socialImage.url],
     },
   };
 }

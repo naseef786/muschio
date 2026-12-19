@@ -513,7 +513,11 @@ export class OrderLifecycleService {
         throw new ApiError(404, "NOT_FOUND", "Order not found");
       }
 
-      if (!order.customerId && policy && !policy.allowGuestCancellationBeforeDispatch) {
+      const isUnpaidPendingCheckout =
+        order.status === "PAYMENT_PENDING" &&
+        !order.payments.some((p) => p.status === "CAPTURED" || p.status === "AUTHORIZED");
+
+      if (!order.customerId && !isUnpaidPendingCheckout && policy && !policy.allowGuestCancellationBeforeDispatch) {
         throw new ApiError(
           403,
           "GUEST_CANCELLATION_DISABLED",

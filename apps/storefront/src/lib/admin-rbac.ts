@@ -42,7 +42,7 @@ export function getRequiredAdminRoles(method: string, route: string[]): AdminRol
 
   const resource = route[1] || "";
   if (resource === "dashboard" || resource === "counts") return [];
-  if (resource === "collections") return [...CATALOG_ROLES, ...EDITOR_ROLES];
+  if (resource === "collections" || resource === "homepage-collections") return [...CATALOG_ROLES, ...EDITOR_ROLES];
   if (CATALOG_RESOURCES.has(resource)) return CATALOG_ROLES;
   if (CUSTOMER_RESOURCES.has(resource)) return ORDER_ROLES;
   if (ORDER_RESOURCES.has(resource)) return ORDER_ROLES;

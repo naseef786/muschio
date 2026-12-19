@@ -1433,6 +1433,35 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       return success(state);
     }
 
+    if (path === "admin/homepage-collections") {
+      const config = await SettingsService.getHomepageCollectionsConfig();
+      const allCollections = await prisma.collection.findMany({
+        orderBy: [{ createdAt: "desc" }],
+        include: {
+          products: {
+            select: {
+              product: {
+                select: { isPublished: true },
+              },
+            },
+          },
+        },
+      });
+      return success({
+        config,
+        collections: allCollections.map((c) => ({
+          id: c.id,
+          nameEn: c.nameEn,
+          nameAr: c.nameAr,
+          slug: c.slug,
+          heroImageUrl: c.heroImageUrl,
+          isFeatured: c.isFeatured,
+          totalProducts: c.products.length,
+          publishedProducts: c.products.filter((p) => p.product.isPublished).length,
+        })),
+      });
+    }
+
     if (path === "admin/payments/settings") {
       const [settings, availability, history] = await Promise.all([
         SettingsService.getPaymentSettings(),
@@ -2871,6 +2900,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           sortOrder: typeof sortOrder === "number" ? sortOrder : 0,
         },
       });
+      revalidateCatalogPaths();
       return success(created, 201);
     }
     if (route[0] === "admin" && route[1] === "scent-profiles" && route[2]) {
@@ -2890,6 +2920,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           ...(sortOrder !== undefined ? { sortOrder: Number(sortOrder) } : {}),
         },
       });
+      revalidateCatalogPaths();
       return success(updated);
     }
 
@@ -3843,6 +3874,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       return success(restored);
     }
 
+    if (path === "admin/homepage-collections") {
+      const admin = await verifyAdminAuth(req);
+      const saved = await SettingsService.saveHomepageCollectionsConfig(
+        body || {},
+        admin ? { id: admin.id, email: admin.email } : undefined,
+      );
+      revalidateCatalogPaths();
+      return success(saved);
+    }
+
     if (route[0] === "admin" && route[1] === "collections" && route[2] && route[3] === "design") {
       const admin = await verifyAdminAuth(req);
       const updated = await SettingsService.setCollectionOverride(
@@ -4610,6 +4651,16 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
       );
       revalidateCatalogPaths();
       return success(restored);
+    }
+
+    if (path === "admin/homepage-collections") {
+      const admin = await verifyAdminAuth(req);
+      const saved = await SettingsService.saveHomepageCollectionsConfig(
+        body || {},
+        admin ? { id: admin.id, email: admin.email } : undefined,
+      );
+      revalidateCatalogPaths();
+      return success(saved);
     }
 
     if (route[0] === "admin" && route[1] === "collections" && route[2] && route[3] === "design") {

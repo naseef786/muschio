@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspens
 import { GlobalHeroDesignSchema, type GlobalHeroDesign } from "@muschio/types";
 import {
   LayoutDashboard,
+  LayoutList,
   Package,
   Layers,
   ShoppingBag,
@@ -81,6 +82,7 @@ import { OrderDetailModal } from "./components/OrderDetailModal";
 import { MarketingPromotionsTab } from "./components/MarketingPromotionsTab";
 import { BannerModal, BannerFormState } from "./components/BannerModal";
 import { HomepageCarouselSettings, type EditableCarouselSection } from "./components/HomepageCarouselSettings";
+import { HomepageCollectionsManager } from "./components/HomepageCollectionsManager";
 import { SupportInboxTab } from "./components/SupportInboxTab";
 import { NotificationsOutboxTab } from "./components/NotificationsOutboxTab";
 import { ReturnsWorkflowTab, AdminReturnRow } from "./components/ReturnsWorkflowTab";
@@ -103,6 +105,7 @@ type AdminTab =
   | "products"
   | "media"
   | "collections"
+  | "homepage-collections"
   | "tags"
   | "scent-profiles"
   | "brands"
@@ -127,6 +130,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   products: "Products",
   media: "Media Library",
   collections: "Collections",
+  "homepage-collections": "Homepage Collections",
   tags: "Tags & Curations",
   "scent-profiles": "Scent Profiles",
   brands: "Brands",
@@ -151,7 +155,8 @@ const TAB_SUBTITLES: Record<AdminTab, string> = {
   dashboard: "Store operations, inventory, and order activity",
   products: "Manage catalog products, pricing, and stock",
   media: "Bulk upload, organize, and remove Cloudinary product images",
-  collections: "Curate fragrance collections and showcase them in storefront sliders according to your preference",
+  collections: "Curate fragrance collections and manage their products",
+  "homepage-collections": "Choose, show/hide, and drag-and-drop reorder homepage collection tabs and sections",
   tags: "Curate fragrance tags, olfactory classifications, and storefront filter badges",
   "scent-profiles": "Manage 12 olfactory profiles, imagery, descriptions, and bulk fragrance mappings",
   brands: "Manage perfume brands and brand profiles",
@@ -2802,12 +2807,75 @@ export function App() {
     const profile = saved.data || saved;
     setScentProfiles((prev) => {
       const exists = prev.some((p) => p.id === profile.id);
-      if (exists) {
-        return prev.map((p) => (p.id === profile.id ? { ...p, ...profile } : p));
-      }
-      return [...prev, profile].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+      const next = exists
+        ? prev.map((p) => (p.id === profile.id ? { ...p, ...profile } : p))
+        : [...prev, profile];
+      return [...next].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
     });
     addToast("system", isEdit ? "Profile Updated" : "Profile Created", `"${profile.nameEn}" scent profile is saved.`);
+  };
+
+  const handleToggleScentProfileVisibility = async (profile: ScentProfile) => {
+    try {
+      await handleSaveScentProfile({
+        id: profile.id,
+        isFeatured: !profile.isFeatured,
+      });
+    } catch (err: any) {
+      addToast("system", "Update Failed", err?.message || "Could not update visibility.");
+    }
+  };
+
+  const handleMoveScentProfile = async (profileId: string, direction: "up" | "down") => {
+    const ordered = [...scentProfiles].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    const idx = ordered.findIndex((p) => p.id === profileId);
+    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= ordered.length) return;
+
+    const current = ordered[idx]!;
+    const target = ordered[targetIdx]!;
+    const swapped = [...ordered];
+    swapped[idx] = target;
+    swapped[targetIdx] = current;
+
+    // Normalize sequential sortOrder for the two swapped items (or all if colliding)
+    const needsFullNormalize = (current.sortOrder || 0) === (target.sortOrder || 0);
+    const updates = needsFullNormalize
+      ? swapped.map((p, i) => ({ id: p.id, sortOrder: i }))
+      : [
+          { id: current.id, sortOrder: target.sortOrder ?? targetIdx },
+          { id: target.id, sortOrder: current.sortOrder ?? idx },
+        ];
+
+    const token = authSession?.token;
+    const prevProfiles = scentProfiles;
+    setScentProfiles(
+      swapped.map((p, i) => ({
+        ...p,
+        sortOrder: needsFullNormalize ? i : (updates.find((u) => u.id === p.id)?.sortOrder ?? p.sortOrder ?? i),
+      })),
+    );
+
+    try {
+      await Promise.all(
+        updates.map((u) =>
+          fetch(`/api/v1/admin/scent-profiles/${u.id}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ sortOrder: u.sortOrder }),
+          }).then((res) => {
+            if (!res.ok) throw new Error("Failed to save scent profile order");
+          }),
+        ),
+      );
+      addToast("system", "Order Updated", `Updated display order for "${current.nameEn}".`);
+    } catch (err: any) {
+      setScentProfiles(prevProfiles);
+      addToast("system", "Reorder Failed", err?.message || "Could not reorder scent profiles.");
+    }
   };
 
   const promptDeleteScentProfile = (profileId: string, profileName: string) => {
@@ -3776,6 +3844,7 @@ export function App() {
               { id: "media", label: "Media Library", icon: ImageIcon },
               { id: "inventory", label: "Inventory", icon: Warehouse },
               { id: "collections", label: "Collections", icon: Sparkles, count: collections.length },
+              { id: "homepage-collections", label: "Homepage Collections", icon: LayoutList },
               { id: "brands", label: "Brands", icon: Award, count: brands.length },
               { id: "notes", label: "Notes", icon: Layers, count: notes.length },
               { id: "tags", label: "Tags", icon: Tag, count: tags.length },
@@ -5699,14 +5768,16 @@ export function App() {
 
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs text-neutral-500">
-                  {collections.filter((c) => {
-                    const count = c.products
-                      ? c.products.filter((p) => p.isPublished !== false).length
-                      : (c.productIds?.length || 0);
-                    return c.isFeatured && count > 0;
-                  }).length}{" "}
-                  of {collections.length} visible on storefront slider (Featured + &ge;1 published fragrance)
+                  {collections.length} total collections · Visibility &amp; order managed in Homepage Collections
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("homepage-collections")}
+                  className="px-3 py-2 border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-900 text-neutral-800 dark:text-neutral-200 text-xs font-medium rounded flex items-center gap-1.5 transition-colors"
+                >
+                  <LayoutList size={14} />
+                  <span>Manage Homepage Display</span>
+                </button>
                 <button
                   onClick={() => {
                     setCollectionToEdit(null);
@@ -6296,7 +6367,8 @@ export function App() {
 
             {/* Scent Profiles Luxury Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {scentProfiles
+              {[...scentProfiles]
+                .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
                 .filter((p) => {
                   if (!scentProfileSearch.trim()) return true;
                   const q = scentProfileSearch.toLowerCase();
@@ -6307,13 +6379,17 @@ export function App() {
                     (p.descriptionEn && p.descriptionEn.toLowerCase().includes(q))
                   );
                 })
-                .map((p) => (
+                .map((p, idx, arr) => (
                   <div
                     key={p.id}
-                    className="p-4 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-sm space-y-3 relative overflow-hidden"
+                    className={`p-4 bg-white dark:bg-neutral-950 border rounded-xl shadow-sm space-y-3 relative overflow-hidden transition-opacity ${
+                      p.isFeatured !== false
+                        ? "border-neutral-200 dark:border-neutral-800"
+                        : "border-dashed border-neutral-300 dark:border-neutral-700 opacity-75"
+                    }`}
                   >
                     <div className="flex items-start gap-3">
-                      <div className="w-16 h-16 rounded-lg border border-neutral-200 dark:border-neutral-800 overflow-hidden shrink-0 bg-neutral-100 dark:bg-neutral-900 relative">
+                      <div className="w-16 h-16 rounded-full border border-neutral-200 dark:border-neutral-800 overflow-hidden shrink-0 bg-neutral-100 dark:bg-neutral-900 relative ring-1 ring-neutral-200/80 dark:ring-neutral-800">
                         {p.imageUrl ? (
                           <img src={p.imageUrl} alt={p.nameEn} className="w-full h-full object-cover" />
                         ) : (
@@ -6321,10 +6397,6 @@ export function App() {
                             <Compass size={22} className="text-neutral-400" />
                           </div>
                         )}
-                        <span
-                          className="absolute bottom-1 end-1 w-3 h-3 rounded-full border border-white dark:border-black shadow-xs"
-                          style={{ backgroundColor: p.colorHex || "#78350f" }}
-                        />
                       </div>
 
                       <div className="flex-1 min-w-0">
@@ -6345,15 +6417,48 @@ export function App() {
                       </div>
                     </div>
 
-                    <p className="text-xs text-neutral-600 dark:text-neutral-400 line-clamp-2 leading-relaxed">
-                      {p.descriptionEn || "Luxury olfactory profile curation."}
-                    </p>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-neutral-100 dark:border-neutral-900">
-                      <span className="text-[11px] text-neutral-400 font-mono">
-                        Order #{p.sortOrder || 0}
-                      </span>
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-900">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[11px] text-neutral-400 font-mono mr-1">
+                          #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleMoveScentProfile(p.id, "up")}
+                          disabled={idx === 0 || Boolean(scentProfileSearch.trim())}
+                          aria-label={`Move ${p.nameEn} earlier`}
+                          title="Move earlier"
+                          className="grid h-7 w-7 place-items-center rounded border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-30"
+                        >
+                          <ChevronUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleMoveScentProfile(p.id, "down")}
+                          disabled={idx === arr.length - 1 || Boolean(scentProfileSearch.trim())}
+                          aria-label={`Move ${p.nameEn} later`}
+                          title="Move later"
+                          className="grid h-7 w-7 place-items-center rounded border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-30"
+                        >
+                          <ChevronDown size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={p.isFeatured !== false}
+                          onClick={() => void handleToggleScentProfileVisibility(p)}
+                          title={p.isFeatured !== false ? "Hide from homepage" : "Show on homepage"}
+                          className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors ${
+                            p.isFeatured !== false
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                              : "border-neutral-300 bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+                          }`}
+                        >
+                          {p.isFeatured !== false ? <Eye size={11} /> : <EyeOff size={11} />}
+                          <span>{p.isFeatured !== false ? "Shown" : "Hidden"}</span>
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => {
@@ -7940,6 +8045,30 @@ export function App() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* HOMEPAGE COLLECTIONS DISPLAY MANAGEMENT TAB */}
+        {activeTab === "homepage-collections" && (
+          <div className="max-w-7xl">
+            <HomepageCollectionsManager
+              authHeaders={{
+                ...(authSession?.token ? { Authorization: `Bearer ${authSession.token}` } : {}),
+              }}
+              onSaved={(homepageCollections) => {
+                setDesignConfigState((prev) => ({
+                  ...prev,
+                  homepageCollections,
+                }));
+              }}
+              onNotification={(msg, type) => {
+                addToast(
+                  type === "error" ? "system" : "order",
+                  type === "error" ? "Homepage Collections Error" : "Homepage Collections Saved",
+                  msg,
+                );
+              }}
+            />
           </div>
         )}
 

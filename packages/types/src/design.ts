@@ -133,12 +133,30 @@ export const CollectionOverrideEntrySchema = CollectionTemplateConfigSchema.part
 
 export type CollectionOverrideEntry = z.infer<typeof CollectionOverrideEntrySchema>;
 
+export const HomepageCollectionItemSchema = z.object({
+  collectionId: z.string().trim().min(1),
+  isVisible: z.boolean().default(true),
+});
+
+export type HomepageCollectionItem = z.infer<typeof HomepageCollectionItemSchema>;
+
+export const HomepageCollectionsConfigSchema = z.object({
+  isConfigured: z.boolean().default(false),
+  showTabsBar: z.boolean().default(true),
+  showAllTab: z.boolean().default(true),
+  tabs: z.array(HomepageCollectionItemSchema).default([]),
+  sections: z.array(HomepageCollectionItemSchema).default([]),
+});
+
+export type HomepageCollectionsConfig = z.infer<typeof HomepageCollectionsConfigSchema>;
+
 export const StorefrontDesignConfigSchema = z.object({
   collectionTemplate: CollectionTemplateConfigSchema,
   brandDirectory: BrandDirectoryConfigSchema,
   productGallery: ProductGalleryConfigSchema,
   footer: FooterDesignConfigSchema,
   collectionOverrides: z.record(z.string(), CollectionOverrideEntrySchema).default({}),
+  homepageCollections: HomepageCollectionsConfigSchema.default({}),
 });
 
 export type StorefrontDesignConfig = z.infer<typeof StorefrontDesignConfigSchema>;
@@ -155,12 +173,16 @@ export const DEFAULT_PRODUCT_GALLERY_CONFIG: ProductGalleryConfig =
 export const DEFAULT_FOOTER_DESIGN_CONFIG: FooterDesignConfig =
   FooterDesignConfigSchema.parse({});
 
+export const DEFAULT_HOMEPAGE_COLLECTIONS_CONFIG: HomepageCollectionsConfig =
+  HomepageCollectionsConfigSchema.parse({});
+
 export const DEFAULT_STOREFRONT_DESIGN_CONFIG: StorefrontDesignConfig = {
   collectionTemplate: DEFAULT_COLLECTION_TEMPLATE,
   brandDirectory: DEFAULT_BRAND_DIRECTORY_CONFIG,
   productGallery: DEFAULT_PRODUCT_GALLERY_CONFIG,
   footer: DEFAULT_FOOTER_DESIGN_CONFIG,
   collectionOverrides: {},
+  homepageCollections: DEFAULT_HOMEPAGE_COLLECTIONS_CONFIG,
 };
 
 export function resolveCollectionTemplate(

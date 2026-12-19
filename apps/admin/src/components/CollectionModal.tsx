@@ -27,7 +27,7 @@ export function CollectionModal({
   const [descriptionEn, setDescriptionEn] = useState("");
   const [descriptionAr, setDescriptionAr] = useState("");
   const [heroImageUrl, setHeroImageUrl] = useState("");
-  const [isFeatured, setIsFeatured] = useState(true);
+  const [isFeatured, setIsFeatured] = useState(false);
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [overrideEnabled, setOverrideEnabled] = useState(false);
   const [overrideLayout, setOverrideLayout] = useState<"carousel" | "grid">("carousel");
@@ -58,7 +58,7 @@ export function CollectionModal({
       setDescriptionEn("");
       setDescriptionAr("");
       setHeroImageUrl("");
-      setIsFeatured(true);
+      setIsFeatured(false);
       setSelectedProductIds([]);
     }
     setOverrideEnabled(Boolean(currentOverride?.overrideEnabled));
@@ -243,7 +243,7 @@ export function CollectionModal({
 
             <div>
               <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-                Featured on Storefront Slider
+                Legacy Featured Flag
               </label>
               <label className="flex items-center gap-2.5 mt-2 cursor-pointer select-none">
                 <input
@@ -253,7 +253,7 @@ export function CollectionModal({
                   className="rounded border-neutral-300 text-black focus:ring-black h-4 w-4"
                 />
                 <span className="text-xs text-neutral-700 dark:text-neutral-300">
-                  Feature this collection in the Storefront Collection Slider
+                  Mark as featured (homepage visibility &amp; order are controlled in Homepage Collections)
                 </span>
               </label>
             </div>

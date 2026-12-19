@@ -26,6 +26,8 @@ The storefront uses the supplied Muschio wordmark in the header, mobile menu, an
 
 The storefront Help bar expands to show store chat and WhatsApp. It stays above floating purchase controls and is hidden on the cart, checkout, and order confirmation pages.
 
+About Us (`/en/about` and `/ar/about`) links directly to the shop and scent finder. Its localized Open Graph and X previews share the 1200 × 630 branded image in `apps/storefront/public/brand/muschio-about-social.jpg`.
+
 In **Banners → Banner buttons**, edit each button’s English and Arabic labels, destination URL, and position. You can independently move or hide each button and hide the visible headline using **Show headline**. The banner name stays available in the admin and as the image description. Use the labeled **Active / Inactive** control to publish each banner. Multiple active Hero Slider banners support mobile swipe and slide indicators.
 
 In **Banners → Homepage Visual Section Reordering → Manage**, control whether the hero and brand collection sections appear and whether they auto advance, with a selectable speed. The brand section also supports English and Arabic headings, a View all brands link toggle, card size and style, and a chosen brand order. Section order in the admin is the storefront order. Reduced-motion settings disable automatic movement.

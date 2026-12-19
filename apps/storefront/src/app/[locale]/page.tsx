@@ -92,7 +92,6 @@ export default async function HomePage(
       }).then((items) => items.map(storefrontProduct)).catch(() => muschioApi.getProducts({ limit: 16 })),
       CatalogService.getBrands().catch(() => muschioApi.getBrands()),
       prisma.collection.findMany({
-        where: { isFeatured: true },
         orderBy: [{ isFeatured: "desc" }, { createdAt: "desc" }],
         include: {
           products: {
@@ -111,7 +110,7 @@ export default async function HomePage(
             },
           },
         },
-      }).catch(() => muschioApi.getCollections({ featured: true })),
+      }).catch(() => muschioApi.getCollections()),
       prisma.blogPost.findFirst({
         where: { isPublished: true },
         orderBy: { publishedAt: "desc" },
@@ -139,7 +138,7 @@ export default async function HomePage(
       muschioApi.getHomepageSections(),
       muschioApi.getProducts({ limit: 16 }),
       muschioApi.getBrands(),
-      muschioApi.getCollections({ featured: true }),
+      muschioApi.getCollections(),
       muschioApi.getBlogPosts(1, 1).then((r: any) => (Array.isArray(r) ? r[0] : (r?.items ? r.items[0] : null))),
       muschioApi.getScentProfiles().catch(() => []),
     ]);
@@ -256,6 +255,7 @@ export default async function HomePage(
     slug: col.slug,
     descriptionEn: col.descriptionEn,
     descriptionAr: col.descriptionAr,
+    isFeatured: Boolean(col.isFeatured),
     products: (col.products || []).map((item: any) => {
       const p = item.product || item;
       const v = p.variants?.find((variant: any) => !variant.isSampleVial) || p.variants?.[0];
@@ -330,6 +330,46 @@ export default async function HomePage(
   const renderFeaturedProducts = (sec?: any) => {
     const rawTitleEn = sec?.titleEn && sec.titleEn !== "Curated Masterpieces" ? sec.titleEn : "Curated Picks";
     const rawTitleAr = sec?.titleAr && sec.titleAr !== "تحف عطرية مختارة" ? sec.titleAr : "مختارات موسكيو";
+
+    const homepageColConfig = liveDesignConfig?.homepageCollections;
+    const isManualHomepage = Boolean(homepageColConfig?.isConfigured);
+    const collectionsById = new Map<string, any>(
+      (formattedCollections as Array<any>).map((col: any) => [col.id, col]),
+    );
+
+    const tabCollections = isManualHomepage
+      ? (homepageColConfig.tabs || [])
+          .filter((item: any) => item.isVisible !== false)
+          .map((item: any) => collectionsById.get(item.collectionId))
+          .filter((col: any) => col && col.products && col.products.length > 0)
+      : (formattedCollections as Array<any>).filter((col: any) => col.isFeatured);
+
+    const sectionEntries = isManualHomepage
+      ? (homepageColConfig.sections || [])
+          .filter((item: any) => item.isVisible !== false)
+          .map((item: any) => ({
+            col: collectionsById.get(item.collectionId),
+            override: liveDesignConfig?.collectionOverrides?.[item.collectionId] || null,
+          }))
+          .filter((entry: { col: any }) => entry.col && entry.col.products && entry.col.products.length > 0)
+      : (formattedCollections as Array<any>)
+          .map((col: any, idx: number) => ({
+            col,
+            override: liveDesignConfig?.collectionOverrides?.[col.id] || null,
+            idx,
+          }))
+          .filter(
+            (entry: { col: any; override: any }) =>
+              entry.col.isFeatured &&
+              entry.col.products &&
+              entry.col.products.length > 0 &&
+              entry.override?.showOnHomepage !== false,
+          )
+          .sort(
+            (a: { override: any; idx: number }, b: { override: any; idx: number }) =>
+              (a.override?.homepageOrder ?? a.idx) - (b.override?.homepageOrder ?? b.idx),
+          );
+
     return (
       <section key="FEATURED_PRODUCTS" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 space-y-10">
         <CollectionSlider
@@ -342,33 +382,27 @@ export default async function HomePage(
           viewAllHref="/shop"
           viewAllText={c("View All", "عرض الكل")}
           products={featuredProducts}
-          collections={formattedCollections}
+          collections={tabCollections}
           locale={locale}
-          enableTabs={true}
+          enableTabs={isManualHomepage ? homepageColConfig.showTabsBar !== false : true}
+          showAllTab={isManualHomepage ? homepageColConfig.showAllTab !== false : true}
+          disableAutoTabs={isManualHomepage}
         />
 
-        {(formattedCollections as Array<any>)
-          .map((col: any, idx: number) => ({
-            col,
-            override: liveDesignConfig?.collectionOverrides?.[col.id] || null,
-            idx,
-          }))
-          .filter((entry: { col: any; override: any }) => entry.col.products && entry.col.products.length > 0 && entry.override?.showOnHomepage !== false)
-          .sort((a: { override: any; idx: number }, b: { override: any; idx: number }) => (a.override?.homepageOrder ?? a.idx) - (b.override?.homepageOrder ?? b.idx))
-          .map((entry: { col: any; override: any }) => (
-            <CollectionSlider
-              key={entry.col.id}
-              collectionId={entry.col.id}
-              overrideConfig={entry.override}
-              title={c(entry.col.nameEn, entry.col.nameAr || entry.col.nameEn)}
-              subtitle={c(entry.col.descriptionEn || "", entry.col.descriptionAr || "")}
-              viewAllHref={entry.override?.viewAllHref || `/shop?collection=${encodeURIComponent(entry.col.slug || entry.col.id)}`}
-              viewAllText={c("View All", "عرض الكل")}
-              products={entry.col.products}
-              locale={locale}
-              enableTabs={false}
-            />
-          ))}
+        {sectionEntries.map((entry: { col: any; override: any }) => (
+          <CollectionSlider
+            key={entry.col.id}
+            collectionId={entry.col.id}
+            overrideConfig={entry.override}
+            title={c(entry.col.nameEn, entry.col.nameAr || entry.col.nameEn)}
+            subtitle={c(entry.col.descriptionEn || "", entry.col.descriptionAr || "")}
+            viewAllHref={entry.override?.viewAllHref || `/shop?collection=${encodeURIComponent(entry.col.slug || entry.col.id)}`}
+            viewAllText={c("View All", "عرض الكل")}
+            products={entry.col.products}
+            locale={locale}
+            enableTabs={false}
+          />
+        ))}
       </section>
     );
   };

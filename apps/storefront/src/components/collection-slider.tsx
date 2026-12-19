@@ -34,6 +34,8 @@ export interface CollectionSliderProps {
   }>;
   locale: "en" | "ar";
   enableTabs?: boolean;
+  showAllTab?: boolean;
+  disableAutoTabs?: boolean;
   className?: string;
   overrideConfig?: Partial<CollectionOverrideEntry> | null;
 }
@@ -49,6 +51,8 @@ export function CollectionSlider({
   collections,
   locale,
   enableTabs = true,
+  showAllTab = true,
+  disableAutoTabs = false,
   className = "",
   overrideConfig,
 }: CollectionSliderProps) {
@@ -72,9 +76,13 @@ export function CollectionSlider({
   );
 
   const tabs = useMemo(() => {
+    const baseTabs = showAllTab
+      ? [{ id: "all", labelEn: "All Fragrances", labelAr: "جميع العطور" }]
+      : [];
+
     if (validCollections.length > 0) {
       return [
-        { id: "all", labelEn: "All Fragrances", labelAr: "جميع العطور" },
+        ...baseTabs,
         ...validCollections.map((col) => ({
           id: col.id,
           labelEn: col.nameEn,
@@ -83,7 +91,11 @@ export function CollectionSlider({
       ];
     }
 
-    const availableTabs = [{ id: "all", labelEn: "All Fragrances", labelAr: "جميع العطور" }];
+    if (disableAutoTabs) {
+      return baseTabs;
+    }
+
+    const availableTabs = [...baseTabs];
 
     const hasExtraits = products.some((p) => {
       const conc = (p.concentration || "").toLowerCase();
@@ -119,7 +131,14 @@ export function CollectionSlider({
     }
 
     return availableTabs;
-  }, [validCollections, products]);
+  }, [validCollections, products, showAllTab, disableAutoTabs]);
+
+  useEffect(() => {
+    if (!enableTabs || tabs.length === 0) return;
+    if (!tabs.some((tab) => tab.id === activeTab)) {
+      setActiveTab(tabs[0]!.id);
+    }
+  }, [enableTabs, tabs, activeTab]);
 
   const displayProducts = useMemo(() => {
     let baseList = products;
@@ -387,7 +406,7 @@ export function CollectionSlider({
       </div>
 
       {/* Optional Filter Pills */}
-      {template.showFilters && enableTabs && tabs.length > 1 && (
+      {template.showFilters && enableTabs && (tabs.length > 1 || (disableAutoTabs && !showAllTab && tabs.length === 1)) && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;

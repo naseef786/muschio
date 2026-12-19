@@ -608,11 +608,13 @@ export const muschioApi = {
     });
   },
 
-  async initiatePaymentSession(request: any): Promise<any | null> {
-    return apiRequest<any>("/payments/session", {
+  async initiatePaymentSession(request: any, orderNumber?: string): Promise<any | null> {
+    const extraToken = orderNumber ? getStoredOrderAccessToken(orderNumber) : null;
+    return strictApiRequest<any>("/payments/session", {
       method: "POST",
       body: JSON.stringify(request),
       timeoutMs: 45000,
+      headers: extraToken ? { "x-order-access": extraToken } : undefined,
     });
   },
 

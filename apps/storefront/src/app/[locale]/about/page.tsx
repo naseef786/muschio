@@ -20,12 +20,25 @@ export async function generateMetadata(
 
   const ar = locale === "ar";
   const title = ar
-    ? "عن موسكيو | اكتشف عالم العطور"
-    : "About Muschio | A More Personal Fragrance Discovery";
+    ? "تعرّف على موسكيو"
+    : "Meet Muschio";
   const description = ar
-    ? "تعرف على فلسفة موسكيو في اختيار العطور، واستكشف دور العطور والنوتات ومجموعات الاكتشاف."
-    : "Meet Muschio. Explore our approach to fragrance, discover the houses behind the scents, and find a collection that feels personal.";
-  return buildLocalizedMetadata({ locale, path: "/about", title, description });
+    ? "اكتشف عطور النيش وعطور المصممين واعثر على العطر الذي يشبهك."
+    : "Explore niche and designer fragrances and find a scent that feels like you.";
+  return buildLocalizedMetadata({
+    locale,
+    path: "/about",
+    title,
+    description,
+    image: {
+      url: "/brand/muschio-about-social.jpg",
+      width: 1200,
+      height: 630,
+      alt: ar
+        ? "شعار موسكيو بجانب زجاجتي عطر على حجر فاتح"
+        : "Muschio wordmark beside two perfume bottles on light stone",
+    },
+  });
 }
 
 export default async function AboutPage(
@@ -66,33 +79,30 @@ export default async function AboutPage(
   const paths = [
     {
       icon: Compass,
-      title: c("Follow a house", "ابدأ من الدار"),
+      title: c("Browse brands", "تصفّح العلامات"),
       text: c(
-        "Discover the distinctive perspective behind the fragrance. Find a familiar favourite or meet a new maison.",
-        "اكتشف الرؤية التي تمنح العطر شخصيته. عُد إلى دار تحبها أو تعرّف على اسم جديد.",
+        "Find a brand you already love or discover one you haven’t tried yet.",
+        "اعثر على علامة تحبها أو اكتشف علامة لم تجرّبها من قبل.",
       ),
       href: "/brands",
-      action: c("Explore the houses", "استكشف دور العطور"),
     },
     {
       icon: Droplets,
-      title: c("Start with a note", "اتبع نوتة تحبها"),
+      title: c("Explore scent notes", "استكشف نوتات العطور"),
       text: c(
         "Drawn to woods, florals, or something brighter? Let the ingredients you love guide your next discovery.",
         "هل تميل إلى الأخشاب أم الأزهار أم الروائح المنعشة؟ دع المكونات التي تحبها تقود اكتشافك القادم.",
       ),
       href: "/notes",
-      action: c("Browse scent notes", "تصفح النوتات"),
     },
     {
       icon: BookOpen,
-      title: c("Make time to discover", "امنح الاكتشاف وقته"),
+      title: c("Try sample sets", "جرّب مجموعات العينات"),
       text: c(
-        "Explore discovery sets and get to know a fragrance on your own terms, before choosing a full bottle.",
+        "Wear a few samples at your own pace before choosing a full bottle.",
         "استكشف مجموعات العينات وتعرّف على العطر بطريقتك قبل اختيار الزجاجة الكاملة.",
       ),
       href: "/discover/sets",
-      action: c("Discover the sets", "اكتشف مجموعات العينات"),
     },
   ];
   return (
@@ -120,22 +130,22 @@ export default async function AboutPage(
               </h1>
               <p className={styles.intro}>
                 {c(
-                  "Fragrance is one of the most personal things we wear. Muschio brings together distinctive houses and considered guidance to help you find what feels like you.",
-                  "العطر من أكثر ما نرتديه تعبيراً عن شخصيتنا. تجمع موسكيو دوراً مميزة وإرشادات مدروسة لتساعدك في العثور على ما يشبهك.",
+                  "Muschio brings niche and designer fragrances together in one shop. Explore by brand, start with a note you love, or try samples before choosing a full bottle.",
+                  "تجمع موسكيو عطور النيش وعطور المصممين في متجر واحد. تصفّح حسب العلامة، أو ابدأ بنوتة تحبها، أو جرّب العينات قبل اختيار زجاجة كاملة.",
                 )}
               </p>
               <div className={styles.actions}>
                 <Link href="/shop" className={styles.button}>
-                  {c("Explore the collection", "استكشف المجموعة")}
+                  {c("Shop fragrances", "تسوّق العطور")}
                   <ArrowRight
                     size={17}
                     className={styles.arrow}
                     aria-hidden="true"
                   />
                 </Link>
-                <a href="#our-approach" className={styles.textLink}>
-                  {c("Our approach", "فلسفتنا")}
-                </a>
+                <Link href="/discover/ai" className={styles.textLink}>
+                  {c("Bespoke Discovery", "اعثر على عطرك")}
+                </Link>
               </div>
             </div>
             <div className={styles.visual}>
@@ -190,8 +200,8 @@ export default async function AboutPage(
                 </p>
                 <p className={styles.body}>
                   {c(
-                    "We approach our collection with that same sense of curiosity. Muschio brings niche perfumery and designer creations into one place, with different ways to explore and space to find your own preference.",
-                    "نتعامل مع مجموعتنا بروح الفضول ذاتها. تجمع موسكيو عطور النيش وإبداعات المصممين في مكان واحد، مع طرق متنوعة للاستكشاف ومساحة لتجد ما تفضله.",
+                    "We bring that curiosity to the way you can explore Muschio. If you love the smell of Taif rose or frankincense, you can look up that note and see which fragrances in our collection use it.",
+                    "تنعكس هذه الروح في طريقة استكشافك لمجموعة موسكيو. إذا كنت تحب رائحة الورد الطائفي أو اللبان، يمكنك البحث عن تلك النوتة ومعرفة العطور التي تحتوي عليها في مجموعتنا.",
                   )}
                 </p>
               </div>
@@ -246,7 +256,6 @@ export default async function AboutPage(
                   <h3>{path.title}</h3>
                   <p>{path.text}</p>
                   <span className={styles.cardAction}>
-                    {path.action}
                     <ArrowRight
                       size={17}
                       className={styles.arrow}
