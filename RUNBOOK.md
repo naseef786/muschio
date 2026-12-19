@@ -116,7 +116,8 @@ developer `DATABASE_URL` cannot be polluted with test reviews. Run them only
 against an isolated test database with `RUN_DATABASE_INTEGRATION_TESTS=true`.
 
 The storefront production build keeps PDFKit external so Node can resolve the
-package's runtime data files. When changing billing PDF dependencies or assets,
+package's runtime data files. The billing renderer imports the ESM entry point
+when generating a PDF. When changing billing PDF dependencies or assets,
 run `pnpm exec turbo run build --filter=@muschio/storefront --force` and confirm
 that page-data collection completes. Check
 `apps/storefront/.next/server/app/api/v1/[...route]/route.js.nft.json`

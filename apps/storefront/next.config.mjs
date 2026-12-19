@@ -30,7 +30,7 @@ const nextConfig = {
     "/api/v1/\\[\\.\\.\\.route\\]": [
       "../api/assets/brand/muschio-wordmark.png",
       "../api/assets/fonts/*.ttf",
-      `${pdfkitDir}/standard-fonts/**/*.cjs`,
+      `${pdfkitDir}/standard-fonts/**/*.mjs`,
     ],
   },
   webpack: (config, { isServer }) => {

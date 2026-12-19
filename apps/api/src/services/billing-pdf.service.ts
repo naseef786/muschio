@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import PDFDocument from "pdfkit";
 import ArabicReshaper from "arabic-reshaper";
 import type { BillingDocumentSnapshot } from "@muschio/types";
 
@@ -157,6 +156,7 @@ export async function renderBillingDocumentPdf(
   const isAr = snapshot.locale === "ar";
   const cur = snapshot.currency || "AED";
 
+  const { default: PDFDocument } = await import("pdfkit");
   const doc = new PDFDocument({
     size: "A4",
     margin: 0,
