@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, use } from "react";
+import { useCallback, useEffect, useRef, useState, use } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { StorefrontOrder, StorefrontPolicyConfig } from "@muschio/types";
@@ -63,6 +63,7 @@ export default function OrderStatusPage(
   const [processingCard, setProcessingCard] = useState(false);
   const [paymentVerificationPending, setPaymentVerificationPending] = useState(Boolean(sessionId));
   const [paymentStillSettling, setPaymentStillSettling] = useState(false);
+  const verifiedSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
     void muschioApi.getPolicies().then((p) => {
@@ -106,7 +107,7 @@ export default function OrderStatusPage(
 
   // Automatic Stripe Checkout Session Verification (handles instant capture and webhook-delayed settlement)
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || verifiedSessionRef.current === sessionId) return;
     let isCancelled = false;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
@@ -120,6 +121,7 @@ export default function OrderStatusPage(
           setAccessFailureCode(null);
         }
         if (res?.paid && res?.order) {
+          verifiedSessionRef.current = sessionId;
           setPaymentStillSettling(false);
           setPaymentError("");
           try {
@@ -137,6 +139,7 @@ export default function OrderStatusPage(
         }
 
         if (res?.paymentState === "EXPIRED" || res?.paymentState === "FAILED") {
+          verifiedSessionRef.current = sessionId;
           setPaymentStillSettling(false);
           setPaymentError(
             c(

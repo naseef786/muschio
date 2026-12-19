@@ -680,6 +680,20 @@ export class PaymentService {
     );
 
     if (!sessionRes.ok) {
+      let stripeError: { type?: string; code?: string; message?: string } | null = null;
+      try {
+        const errBody = await sessionRes.json();
+        stripeError = errBody?.error ?? null;
+      } catch {
+        // Ignore non-JSON error bodies
+      }
+      console.error("Stripe session lookup failed:", {
+        status: sessionRes.status,
+        type: stripeError?.type,
+        code: stripeError?.code,
+        message: stripeError?.message,
+        sessionPrefix: sessionId.slice(0, 8),
+      });
       throw new ApiError(502, "PAYMENT_LOOKUP_FAILED", "Failed to retrieve session from Stripe");
     }
 
