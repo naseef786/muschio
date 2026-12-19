@@ -138,6 +138,11 @@ Before deploying the current changes to production:
 
 ### Order Cancellation & Progress Tracking
 
+If order requests fail, Admin Orders displays a load error with a retry button.
+Track Order asks the customer to retry after a server or network error. If
+both screens fail after a release with Prisma error `P2022`, check migration
+status and follow the production migration sequence above.
+
 - **Self-service cancellation eligibility (`OrderLifecycleService.getCustomerCancellationEligibility`)**:
   - Customers can cancel orders while in `PENDING`, `PAYMENT_PENDING`, `AUTHORIZED`, `PAYMENT_FAILED`, or `PAID` (subject to the guest cancellation policy for paid guest orders).
   - Self-service cancellation closes once the order enters `FULFILLING`. Concurrent cancellation and fulfillment transitions are serialized with PostgreSQL `SELECT ... FOR UPDATE` row locking so exactly one wins; if fulfillment wins, the API returns `409 PREPARATION_STARTED` and the UI refreshes the order state.

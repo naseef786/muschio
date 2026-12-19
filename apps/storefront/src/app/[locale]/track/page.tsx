@@ -280,8 +280,18 @@ export default function OrderTrackingPage(
         }
       } catch (err: any) {
         if (!isSilent) {
-          const code = err?.code || "ORDER_NOT_FOUND";
           setOrderData(null);
+          if (!err?.code || err.status >= 500) {
+            setNeedsVerification(false);
+            setSearchError(
+              c(
+                "We couldn't load your order right now. Please try again.",
+                "تعذّر تحميل طلبك الآن. يُرجى المحاولة مرة أخرى.",
+              ),
+            );
+            return;
+          }
+          const code = err.code;
           setNeedsVerification(true);
           setVerificationReason(code);
           if (code === "ORDER_LINK_EXPIRED" || code === "ORDER_LINK_REVOKED") {
@@ -600,7 +610,7 @@ export default function OrderTrackingPage(
         )}
 
         {/* Independent Guest Email Verification Recovery Box */}
-        {(needsVerification || (!orderData && !loading)) && (
+        {(needsVerification || (!orderData && !loading && !searchError)) && (
           <div
             data-testid="guest-recovery-panel"
             className="p-5 bg-[#FAFAFA] dark:bg-neutral-900/70 border border-neutral-200 dark:border-neutral-800 rounded-sm space-y-4"

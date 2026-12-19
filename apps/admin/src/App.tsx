@@ -976,6 +976,11 @@ export function App() {
   // 3. ORDERS
   const [orders, setOrders] = useState<any[]>([]);
   const [ordersLoadState, setOrdersLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const ordersEmptyMessage = ordersLoadState === "loading"
+    ? "Loading recent orders…"
+    : ordersLoadState === "error"
+      ? "Recent orders could not be loaded."
+      : "No orders match the current filters.";
 
   const [orderSearch, setOrderSearch] = useState("");
   const [orderMarketFilter, setOrderMarketFilter] = useState("ALL");
@@ -1514,16 +1519,17 @@ export function App() {
 
   const refreshOrdersList = useCallback(async () => {
     if (!authSession?.token) return;
+    setOrdersLoadState("loading");
     const res = await fetch("/api/v1/admin/orders", {
       cache: "no-store",
       headers: { Authorization: `Bearer ${authSession.token}` },
     }).catch(() => null);
-    if (res && res.ok) {
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        setOrders(json.data.map(mapAdminOrderRow));
-        setOrdersLoadState("ready");
-      }
+    const json = res?.ok ? await res.json().catch(() => null) : null;
+    if (json?.success && Array.isArray(json.data)) {
+      setOrders(json.data.map(mapAdminOrderRow));
+      setOrdersLoadState("ready");
+    } else {
+      setOrdersLoadState("error");
     }
   }, [authSession?.token, mapAdminOrderRow, setOrders]);
 
@@ -7286,7 +7292,18 @@ export function App() {
         {/* 7. ORDERS */}
         {activeTab === "orders" && (
           <div className="space-y-6">
-            <p className="text-sm text-neutral-600 dark:text-neutral-300">{ordersLoadState === "loading" ? "Loading recent orders…" : ordersLoadState === "error" ? "Recent orders could not be loaded. Refresh to retry." : `Showing ${orders.length} most recent orders${dashboardMetrics?.totalOrders !== undefined ? ` of ${dashboardMetrics.totalOrders} total` : ""}.`} Status totals include all orders.</p>
+            <div className="flex flex-wrap items-center gap-3 text-sm text-neutral-600 dark:text-neutral-300">
+              <p role="status">
+                {ordersLoadState === "ready"
+                  ? `Showing ${orders.length} most recent orders${dashboardMetrics?.totalOrders !== undefined ? ` of ${dashboardMetrics.totalOrders} total` : ""}. Status totals include all orders.`
+                  : ordersEmptyMessage}
+              </p>
+              {ordersLoadState === "error" && (
+                <button type="button" className="min-h-11 px-2 font-medium underline" onClick={() => void refreshOrdersList()}>
+                  Retry loading orders
+                </button>
+              )}
+            </div>
             {/* Status & Market Filters + Real-Time Live Status */}
             <div className="flex flex-col md:flex-row md:items-start justify-between gap-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
               <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible min-w-0">
@@ -7341,7 +7358,7 @@ export function App() {
             <div className="space-y-3 md:hidden">
               {filteredOrders.length === 0 ? (
                 <div className="p-8 text-center text-neutral-500 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-lg">
-                  No orders matching the current filter.
+                  {ordersEmptyMessage}
                 </div>
               ) : (
                 filteredOrders.map((o) => (
@@ -7485,7 +7502,7 @@ export function App() {
                   {filteredOrders.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="py-12 text-center text-neutral-500 font-sans">
-                        No orders currently placed in this view. Completed storefront orders will stream here live.
+                        {ordersEmptyMessage}
                       </td>
                     </tr>
                   ) : (
