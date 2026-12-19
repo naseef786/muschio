@@ -115,6 +115,14 @@ Database-backed review integration tests are disabled by default so a normal
 developer `DATABASE_URL` cannot be polluted with test reviews. Run them only
 against an isolated test database with `RUN_DATABASE_INTEGRATION_TESTS=true`.
 
+The storefront production build keeps PDFKit external so Node can resolve the
+package's runtime data files. When changing billing PDF dependencies or assets,
+run `pnpm exec turbo run build --filter=@muschio/storefront --force` and confirm
+that page-data collection completes. Check
+`apps/storefront/.next/server/app/api/v1/[...route]/route.js.nft.json`
+for the billing fonts and wordmark from `apps/api/assets` and PDFKit's
+`standard-fonts` files, including the shared glyph data under `chunks`.
+
 ### Release & Production Migration Sequence
 
 Before deploying the current changes to production:

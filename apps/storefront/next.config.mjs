@@ -1,7 +1,15 @@
+import { createRequire } from "node:module";
+import { dirname, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import createNextIntlPlugin from "next-intl/plugin";
 import { PrismaPlugin } from "@prisma/nextjs-monorepo-workaround-plugin";
 
 const withNextIntl = createNextIntlPlugin("./src/i18n.ts");
+const storefrontRoot = fileURLToPath(new URL(".", import.meta.url));
+const pdfkitDir = relative(
+  storefrontRoot,
+  dirname(createRequire(import.meta.url).resolve("pdfkit")),
+).replaceAll("\\", "/");
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -15,7 +23,16 @@ const nextConfig = {
     ],
   },
   transpilePackages: ["@muschio/ui", "@muschio/types", "@muschio/api", "@muschio/admin"],
-  serverExternalPackages: ["@prisma/client", "prisma"],
+  // PDFKit and its dependencies load package-relative files at runtime.
+  serverExternalPackages: ["@prisma/client", "prisma", "pdfkit"],
+  outputFileTracingRoot: fileURLToPath(new URL("../../", import.meta.url)),
+  outputFileTracingIncludes: {
+    "/api/v1/\\[\\.\\.\\.route\\]": [
+      "../api/assets/brand/muschio-wordmark.png",
+      "../api/assets/fonts/*.ttf",
+      `${pdfkitDir}/standard-fonts/**/*.cjs`,
+    ],
+  },
   webpack: (config, { isServer }) => {
     if (isServer) {
       config.plugins = [...config.plugins, new PrismaPlugin()];
