@@ -1552,10 +1552,44 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           })()}
 
           {/* 5. Update Status & Dispatch Form */}
+          {(() => {
+            const currentStatus = String(activeOrder.status || "PENDING").toUpperCase();
+            const allowedTransitions: Record<string, string[]> = {
+              PENDING: ["PAYMENT_PENDING", "AUTHORIZED", "PAID", "FULFILLING", "PAYMENT_FAILED", "CANCELLED"],
+              PAYMENT_PENDING: ["AUTHORIZED", "PAID", "PAYMENT_FAILED", "CANCELLED"],
+              AUTHORIZED: ["PAID", "CANCELLED", "PAYMENT_FAILED"],
+              PAID: ["FULFILLING", "SHIPPED", "CANCELLED", "REFUNDED"],
+              FULFILLING: ["SHIPPED", "CANCELLED", "REFUNDED"],
+              PARTIALLY_SHIPPED: ["SHIPPED", "DELIVERED", "REFUNDED"],
+              SHIPPED: ["DELIVERED", "REFUNDED"],
+              DELIVERED: ["REFUNDED"],
+              PAYMENT_FAILED: ["PENDING", "PAYMENT_PENDING", "CANCELLED"],
+              CANCELLED: [],
+              REFUNDED: [],
+            };
+            const statusOptions = [
+              { value: "PENDING", label: "PENDING (Awaiting clearance)" },
+              { value: "PAID", label: "PAID (Payment settled)" },
+              { value: "FULFILLING", label: "FULFILLING (Packaging in cleanroom)" },
+              { value: "SHIPPED", label: "SHIPPED (Handed to courier)" },
+              { value: "DELIVERED", label: "DELIVERED (Client received)" },
+              { value: "REFUNDED", label: "REFUNDED (Order refunded & closed)" },
+              { value: "CANCELLED", label: "CANCELLED (Void & restock)" },
+            ];
+            const validTargets = allowedTransitions[currentStatus] || [];
+            const isTerminal = validTargets.length === 0;
+
+            return (
           <form onSubmit={handleStatusSubmit} className="p-4 border border-neutral-200 dark:border-neutral-800 bg-neutral-100/50 dark:bg-neutral-900/70 space-y-3">
             <span className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-white block">
               Administrative Status Transition & Dispatch Controls
             </span>
+
+            {isTerminal && (
+              <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-3 py-2 rounded">
+                This order is <strong>{currentStatus}</strong> (terminal state) and cannot transition to another fulfillment status.
+              </p>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1564,16 +1598,18 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                 </label>
                 <select
                   value={selectedStatus}
+                  disabled={isTerminal}
                   onChange={(e) => setSelectedStatus(e.target.value)}
-                  className="w-full bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none font-medium"
+                  className="w-full bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs px-3 py-2 rounded focus:outline-none font-medium disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <option value="PENDING">PENDING (Awaiting clearance)</option>
-                  <option value="PAID">PAID (Payment settled)</option>
-                  <option value="FULFILLING">FULFILLING (Packaging in cleanroom)</option>
-                  <option value="SHIPPED">SHIPPED (Handed to courier)</option>
-                  <option value="DELIVERED">DELIVERED (Client received)</option>
-                  <option value="REFUNDED">REFUNDED (Order refunded & closed)</option>
-                  <option value="CANCELLED">CANCELLED (Void & restock)</option>
+                  {statusOptions.map((opt) => {
+                    const isAllowed = opt.value === currentStatus || validTargets.includes(opt.value);
+                    return (
+                      <option key={opt.value} value={opt.value} disabled={!isAllowed}>
+                        {opt.label}{!isAllowed ? " — unavailable" : ""}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -1613,13 +1649,15 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
 
               <button
                 type="submit"
-                disabled={isUpdating}
-                className="px-5 py-2 bg-black hover:bg-neutral-800 text-white dark:bg-white dark:hover:bg-neutral-200 dark:text-black font-semibold text-xs tracking-wider uppercase transition-colors disabled:opacity-50"
+                disabled={isUpdating || isTerminal || selectedStatus === currentStatus}
+                className="px-5 py-2 bg-black hover:bg-neutral-800 text-white dark:bg-white dark:hover:bg-neutral-200 dark:text-black font-semibold text-xs tracking-wider uppercase transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isUpdating ? "Saving Transition…" : "Apply Status Update"}
               </button>
             </div>
           </form>
+            );
+          })()}
 
           {/* 5b. Out for Delivery — Delivery Agent Details & Customer Notification */}
           {(activeOrder.status === "SHIPPED" || activeOrder.status === "PARTIALLY_SHIPPED") && (
