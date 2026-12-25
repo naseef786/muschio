@@ -27,7 +27,7 @@ stack:
   monorepo: "Turborepo + pnpm 9+"
   storefront: "Next.js 14+ App Router + React + strict TypeScript + Tailwind CSS + Radix UI + next-intl + next-themes"
   api: "Node.js + Express + strict TypeScript + Zod"
-  database: "PostgreSQL on Neon + Prisma + pg_trgm"
+  database: "PostgreSQL on Supabase + Prisma + pg_trgm"
   cache_jobs: "Upstash Redis + BullMQ; Redis is acceleration/coordination, never inventory source of truth"
   storage: "Cloudflare R2"
   admin: "Vite + React + TanStack Query + TipTap"

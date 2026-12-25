@@ -42,6 +42,7 @@ import { NewsletterService } from "../services/newsletter.service";
 import { OrderLifecycleService } from "../services/order-lifecycle.service";
 import { SupportService } from "../services/support.service";
 import { SettingsService } from "../services/settings.service";
+import { MaintenanceService } from "../services/maintenance.service";
 import { verifyStorefrontToken } from "../middleware/storefront-auth";
 import {
   GuestOrderAccessService,
@@ -64,10 +65,47 @@ import {
   GuestRecoveryRequestSchema,
   GuestRecoveryVerifySchema,
   GuestOrderLinkExchangeSchema,
+  MaintenanceModeInputSchema,
 } from "@muschio/types";
 import { AdminRole, BannerSlot, HomepageSectionType } from "@prisma/client";
 
 const router: Router = Router();
+
+router.get("/maintenance-status", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ success: true, data: await MaintenanceService.getStatus() });
+});
+
+router.get("/admin/maintenance", requireAdminAuth, requireRoles([AdminRole.SUPER_ADMIN]), async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ success: true, data: await MaintenanceService.getStatus() });
+});
+
+router.post("/admin/maintenance", requireAdminAuth, requireRoles([AdminRole.SUPER_ADMIN]), async (req, res, next) => {
+  try {
+    const parsed = MaintenanceModeInputSchema.safeParse(req.body);
+    if (!parsed.success) throw new ApiError(400, "INVALID_INPUT", "enabled must be a boolean");
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, data: await MaintenanceService.setManualEnabled(parsed.data.enabled, req.admin!.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.use(async (req, _res, next) => {
+  if (
+    req.path.startsWith("/admin/") ||
+    req.path.startsWith("/webhooks/") ||
+    req.path === "/payments/webhook" ||
+    req.path === "/payments/stripe-webhook" ||
+    req.path.startsWith("/internal/")
+  ) return next();
+
+  const status = await MaintenanceService.getStatus();
+  if (status.enabled) return next(new ApiError(503, "MAINTENANCE_MODE", "The shop is temporarily unavailable"));
+  return next();
+});
+
 const sessionLimiter = rateLimit({
   windowMs: 60000,
   limit: 20,
@@ -1524,6 +1562,15 @@ router.post("/ai/scent-discovery", async (req, res, next) => {
   }
 });
 
+router.get("/discovery-sets/offer", async (req, res, next) => {
+  try {
+    const offer = await DiscoverySetService.getDiscoverySetOffer();
+    res.json({ success: true, data: offer, meta: { requestId: req.id } });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get("/discovery-sets/samples", async (req, res, next) => {
   try {
     const samples = await DiscoverySetService.getAvailableSampleVials();
@@ -2276,6 +2323,22 @@ router.post(
     try {
       const sectionType = req.params.sectionType as HomepageSectionType;
       const section = await BannerService.toggleSection(sectionType);
+      res.json({ success: true, data: section, meta: { requestId: req.id } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Admin: remove a homepage section
+router.delete(
+  "/admin/sections/:sectionType",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.EDITOR]),
+  async (req, res, next) => {
+    try {
+      const sectionType = req.params.sectionType as HomepageSectionType;
+      const section = await BannerService.deleteSection(sectionType);
       res.json({ success: true, data: section, meta: { requestId: req.id } });
     } catch (err) {
       next(err);

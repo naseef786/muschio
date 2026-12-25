@@ -12,8 +12,8 @@ All secrets must be stored strictly in host secret managers (never committed to 
 
 | Variable | Value / Format | Required By | Notes |
 | :--- | :--- | :--- | :--- |
-| `DATABASE_URL` | PostgreSQL pooled connection URI | `api`, `storefront` | Neon pooled string (`?sslmode=require`) |
-| `DIRECT_URL` | PostgreSQL direct URI | `api` (migrations) | Used by `prisma migrate deploy` |
+| `DATABASE_URL` | PostgreSQL pooled connection URI | `api`, `storefront` | Supabase transaction pooler with `pgbouncer=true` and SSL |
+| `DIRECT_URL` | PostgreSQL session or direct URI | `api` (migrations) | Used by `prisma migrate deploy` |
 | `PAYMENTS_ENABLED` | `true` (set last, after keys exist) | `api`, `storefront` | Keep `false` until keys are verified |
 | `PAYMENT_PROVIDER` | `stripe` | `api`, `storefront` | Server gateway selector |
 | `STRIPE_SECRET_KEY` | `sk_live_...` (or `sk_test_...` for staging) | `api`, `storefront` | Must remain server-only |

@@ -34,8 +34,26 @@ for (const app of apps) {
       if (!effective(key)) errors.push(`${app}: ${key} is missing.`);
     }
     try {
-      if (!/^postgres(ql)?:$/.test(new URL(effective("DATABASE_URL")).protocol)) throw new Error();
+      const dbParsed = new URL(effective("DATABASE_URL"));
+      if (!/^postgres(ql)?:$/.test(dbParsed.protocol)) throw new Error();
+      if (/neon\.tech$/i.test(dbParsed.hostname)) {
+        console.warn(`${app}: warning — DATABASE_URL still points to legacy Neon host; switch to Supabase.`);
+      }
+      if (/(^|\.)supabase\.(co|com)$/i.test(dbParsed.hostname) && dbParsed.port === "6543" && dbParsed.searchParams.get("pgbouncer") !== "true") {
+        console.warn(`${app}: warning — Supabase transaction pooler URL (port 6543) should include pgbouncer=true.`);
+      }
     } catch { errors.push(`${app}: DATABASE_URL must be a PostgreSQL URL.`); }
+    if (effective("DIRECT_URL")) {
+      try {
+        const directParsed = new URL(effective("DIRECT_URL"));
+        if (!/^postgres(ql)?:$/.test(directParsed.protocol)) throw new Error();
+        if (/neon\.tech$/i.test(directParsed.hostname)) {
+          console.warn(`${app}: warning — DIRECT_URL still points to legacy Neon host; switch to Supabase.`);
+        }
+      } catch { errors.push(`${app}: DIRECT_URL must be a PostgreSQL URL.`); }
+    } else {
+      console.warn(`${app}: warning — DIRECT_URL is not set (required for Prisma migrations against Supabase).`);
+    }
     for (const key of ["JWT_SECRET", "ADMIN_JWT_SECRET"]) {
       if (effective(key) && effective(key).length < 32) errors.push(`${app}: ${key} must be at least 32 characters.`);
     }

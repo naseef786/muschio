@@ -311,12 +311,12 @@ export default function FragranceGuidePage(
             <div className="p-8 border border-gold/40 bg-luxury-canvas flex flex-col md:flex-row items-center justify-between gap-6">
               <div className="space-y-2">
                 <h3 className="font-serif text-2xl text-zinc-900 dark:text-zinc-100">
-                  {isAr ? "صمم صندوق عيناتك الخاص (5 × 2 مل)" : "Curate Your Bespoke 5x2ml Box"}
+                  {isAr ? "استكشف مجموعات العينات المتاحة" : "Explore Available Discovery Sets"}
                 </h3>
                 <p className="text-xs text-zinc-500 font-sans max-w-lg">
                   {isAr
-                    ? "اختر 5 عينات نيش نادرة بقيمة 280 درهم واحصل على قسيمة خصم 100% مستردة عند شراء أي زجاجة كاملة."
-                    : "Choose 5 rare vials for 280 AED with a 100% redeemable voucher credited toward your next full-bottle purchase."}
+                    ? "اطلع على مجموعات العينات المنشورة حالياً وأسعارها وشروطها في صفحة مجموعات العينات."
+                    : "View currently published discovery sets, pricing, and any active promotion terms on the Discovery Sets page."}
                 </p>
               </div>
 

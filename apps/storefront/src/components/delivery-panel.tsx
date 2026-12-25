@@ -70,8 +70,8 @@ export function DeliveryPanel({
 
       <p className="text-xs text-luxury-muted">
         {c(
-          "All orders are dispatched in climate-controlled luxury packaging sealed with tamper-evident Maison tape.",
-          "تُشحن كافة الطلبات داخل صناديق فاخرة مبردة ومحكمة الإغلاق بشريط الدار الأمني.",
+          "Available delivery services, fees, and estimates reflect the active delivery configuration.",
+          "تعكس خدمات التوصيل المتاحة والرسوم والمدد التقديرية إعدادات التوصيل الفعّالة.",
         )}
       </p>
 

@@ -2,7 +2,7 @@ import React from "react";
 import Image from "next/image";
 import { Link } from "../navigation";
 import { ThemeToggle } from "./theme-toggle";
-import { ShieldCheck, Phone, Mail } from "lucide-react";
+import { Phone, Mail } from "lucide-react";
 import { customerCopy } from "../lib/customer-copy";
 
 export function Footer({
@@ -52,14 +52,14 @@ export function Footer({
   };
   const displayBrands = initialBrands && initialBrands.length > 0 ? initialBrands.slice(0, 5) : [];
 
-  const instagramUrl = settings?.instagramUrl || "https://www.instagram.com/muschio_ae";
-  const instagramHandle = settings?.instagramHandle || "@muschio_ae";
-  const tiktokUrl = settings?.tiktokUrl || "https://www.tiktok.com/@muschio.ae";
-  const tiktokHandle = settings?.tiktokHandle || "@muschio.ae";
-  const conciergePhone = settings?.conciergePhone || "+971 54 373 1674";
-  const conciergeEmail = settings?.conciergeEmail || "farzeen@muschio.ae";
-  const whatsappNumber = settings?.whatsappNumber || "971543731674";
-  const whatsappMsg = encodeURIComponent(settings?.whatsappDefaultMsg || "Hello Muschio Concierge, I would like assistance with a fragrance recommendation.");
+  const instagramUrl = settings?.instagramUrl || "";
+  const instagramHandle = settings?.instagramHandle || "";
+  const tiktokUrl = settings?.tiktokUrl || "";
+  const tiktokHandle = settings?.tiktokHandle || "";
+  const conciergePhone = settings?.conciergePhone || "";
+  const conciergeEmail = settings?.conciergeEmail || "";
+  const whatsappNumber = settings?.whatsappNumber || "";
+  const whatsappMsg = encodeURIComponent(settings?.whatsappDefaultMsg || "");
   const normalizeUaeEn = (value: string) =>
     value
       .replace(/of the Arabian Gulf/gi, "across the United Arab Emirates")
@@ -73,16 +73,10 @@ export function Footer({
       .replace(/في الخليج العربي/g, "في دولة الإمارات العربية المتحدة")
       .replace(/دول الخليج/g, "الإمارات");
 
-  const footerTaglineEn = normalizeUaeEn(
-    settings?.footerTaglineEn ||
-      "Haute Parfumerie & Niche Fragrance Platform dedicated to connoisseurs across the United Arab Emirates. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.",
-  );
-  const footerTaglineAr = normalizeUaeAr(
-    settings?.footerTaglineAr ||
-      "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في دولة الإمارات العربية المتحدة. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.",
-  );
-  const footerRegionsEn = settings?.footerRegionsEn || "Dubai · Abu Dhabi · Sharjah · All UAE Emirates";
-  const footerRegionsAr = settings?.footerRegionsAr || "دبي · أبوظبي · الشارقة · كافة إمارات الدولة";
+  const footerTaglineEn = normalizeUaeEn(settings?.footerTaglineEn || "");
+  const footerTaglineAr = normalizeUaeAr(settings?.footerTaglineAr || "");
+  const footerRegionsEn = settings?.footerRegionsEn || "";
+  const footerRegionsAr = settings?.footerRegionsAr || "";
   const footerSocialTitleEn = settings?.footerSocialTitleEn || "Social Media";
   const footerSocialTitleAr = settings?.footerSocialTitleAr || "الحسابات الرسمية";
   const footerCollectionTitleEn = settings?.footerCollectionTitleEn || "Shop";
@@ -95,26 +89,34 @@ export function Footer({
   const footerCopyrightAr = settings?.footerCopyrightAr || "جميع الحقوق محفوظة.";
 
   const socialLinks = [
-    {
-      name: "Instagram",
-      handle: instagramHandle,
-      href: instagramUrl,
-      icon: (
-        <svg className="w-4 h-4 fill-current block m-auto" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
-        </svg>
-      ),
-    },
-    {
-      name: "TikTok",
-      handle: tiktokHandle,
-      href: tiktokUrl,
-      icon: (
-        <svg className="w-4 h-4 fill-current block m-auto" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.97v7.05c-.01 2.21-.86 4.33-2.39 5.89-1.54 1.57-3.73 2.45-5.94 2.43-2.21-.01-4.38-.91-5.9-2.5-1.52-1.58-2.34-3.73-2.29-5.94.05-2.21.94-4.34 2.51-5.87 1.57-1.52 3.73-2.34 5.94-2.29.34.01.68.04 1.01.1v4.07c-.33-.09-.68-.13-1.02-.13-1.14-.02-2.25.43-3.05 1.25-.8.81-1.23 1.94-1.18 3.08.05 1.13.56 2.21 1.41 2.96.84.75 1.99 1.13 3.12 1.05 1.13-.07 2.19-.64 2.9-1.52.42-.51.68-1.13.73-1.78.02-1.74.01-3.48.01-5.23V.02h-.37z" />
-        </svg>
-      ),
-    },
+    ...(instagramUrl
+      ? [
+          {
+            name: "Instagram",
+            handle: instagramHandle || "Instagram",
+            href: instagramUrl,
+            icon: (
+              <svg className="w-4 h-4 fill-current block m-auto" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
+              </svg>
+            ),
+          },
+        ]
+      : []),
+    ...(tiktokUrl
+      ? [
+          {
+            name: "TikTok",
+            handle: tiktokHandle || "TikTok",
+            href: tiktokUrl,
+            icon: (
+              <svg className="w-4 h-4 fill-current block m-auto" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.97v7.05c-.01 2.21-.86 4.33-2.39 5.89-1.54 1.57-3.73 2.45-5.94 2.43-2.21-.01-4.38-.91-5.9-2.5-1.52-1.58-2.34-3.73-2.29-5.94.05-2.21.94-4.34 2.51-5.87 1.57-1.52 3.73-2.34 5.94-2.29.34.01.68.04 1.01.1v4.07c-.33-.09-.68-.13-1.02-.13-1.14-.02-2.25.43-3.05 1.25-.8.81-1.23 1.94-1.18 3.08.05 1.13.56 2.21 1.41 2.96.84.75 1.99 1.13 3.12 1.05 1.13-.07 2.19-.64 2.9-1.52.42-.51.68-1.13.73-1.78.02-1.74.01-3.48.01-5.23V.02h-.37z" />
+              </svg>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -138,18 +140,20 @@ export function Footer({
             </Link>
           </div>
 
-          <p className="text-xs sm:text-[13px] leading-relaxed text-[#D4D1C8] mt-3">
-            {c(
-              footerTaglineEn,
-              footerTaglineAr,
-            )}
-          </p>
+          {(footerTaglineEn || footerTaglineAr) && (
+            <p className="text-xs sm:text-[13px] leading-relaxed text-[#D4D1C8] mt-3">
+              {c(footerTaglineEn, footerTaglineAr)}
+            </p>
+          )}
 
-          <div className="text-xs font-medium text-[#E5E3DC] tracking-wide pt-2.5">
-            <span>{c(footerRegionsEn, footerRegionsAr)}</span>
-          </div>
+          {(footerRegionsEn || footerRegionsAr) && (
+            <div className="text-xs font-medium text-[#E5E3DC] tracking-wide pt-2.5">
+              <span>{c(footerRegionsEn, footerRegionsAr)}</span>
+            </div>
+          )}
 
           {/* Social Media Channels Row */}
+          {socialLinks.length > 0 && (
           <div className="pt-4">
             <span className="text-[10px] uppercase tracking-[0.18em] text-[#B8B6AF] block mb-2 font-sans font-semibold">
               {c("Official Maisons", "الحسابات الرسمية")}
@@ -172,6 +176,7 @@ export function Footer({
               ))}
             </div>
           </div>
+          )}
         </div>
 
         {/* Col 2: The Collection */}
@@ -305,8 +310,10 @@ export function Footer({
             </li>
           </ul>
 
-          {/* Integrated Direct Contact Block */}
+          {/* Integrated Direct Contact Block (only published channels) */}
+          {(conciergePhone || conciergeEmail || whatsappNumber) && (
           <div className="mt-4 pt-4 border-t border-white/15 flex flex-col space-y-3 text-xs text-[#E5E3DC]">
+            {conciergePhone && (
             <div className="flex items-center">
               <a
                 href={`tel:${conciergePhone.replace(/[^0-9+]/g, "")}`}
@@ -318,6 +325,8 @@ export function Footer({
                 <span className="font-mono text-[#E5E3DC] inline-block">{conciergePhone}</span>
               </a>
             </div>
+            )}
+            {conciergeEmail && (
             <div className="flex items-center">
               <a
                 href={`mailto:${conciergeEmail}`}
@@ -329,9 +338,11 @@ export function Footer({
                 <span className="text-[#E5E3DC] inline-block">{conciergeEmail}</span>
               </a>
             </div>
+            )}
+            {whatsappNumber && (
             <div className="flex items-center pt-0.5">
               <a
-                href={`https://wa.me/${whatsappNumber}?text=${whatsappMsg}`}
+                href={`https://wa.me/${whatsappNumber}${whatsappMsg ? `?text=${whatsappMsg}` : ""}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="footer-contact-link inline-flex items-center gap-2.5 text-emerald-400 hover:text-emerald-300 font-medium transition-colors group"
@@ -345,7 +356,9 @@ export function Footer({
                 <span className="inline-block">{c("WhatsApp VIP Concierge", "مستشار واتساب المباشر")}</span>
               </a>
             </div>
+            )}
           </div>
+          )}
         </div>
       </div>
 
@@ -358,11 +371,6 @@ export function Footer({
           <ThemeToggle locale={locale} showLabel={false} className="!p-1.5 text-[#D4D1C8] hover:text-white self-center relative z-10" />
           <span className="text-white/20 select-none self-center">|</span>
           <span className="self-center">{c("United Arab Emirates (AED)", "الإمارات العربية المتحدة (AED)")}</span>
-          <span className="text-white/20 select-none self-center">|</span>
-          <span className="inline-flex items-center gap-1.5 text-white/90 self-center">
-            <ShieldCheck size={14} className="text-emerald-400 flex-shrink-0" />
-            <span>{c("100% Authentic Fragrances", "عطور معتمدة وأصلية ١٠٠٪")}</span>
-          </span>
         </div>
       </div>
     </footer>

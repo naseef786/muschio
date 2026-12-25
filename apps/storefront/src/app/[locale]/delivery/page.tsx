@@ -27,15 +27,15 @@ export default function DeliveryPage(
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
 
   const countries = [
-    { code: "AE", nameEn: "United Arab Emirates", nameAr: "الإمارات العربية المتحدة", transitEn: "Same-day / Next-day", transitAr: "نفس اليوم / اليوم التالي" },
+    { code: "AE", nameEn: "United Arab Emirates", nameAr: "الإمارات العربية المتحدة", transitEn: "See available options below", transitAr: "راجع الخيارات المتاحة أدناه" },
   ];
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-12 space-y-10 sm:space-y-14">
-      {/* 1. Header (Level Shoes Architectural Style) */}
+      {/* 1. Header */}
       <div className="max-w-3xl space-y-3 pb-6 border-b border-luxury-border">
         <span className="eyebrow text-accent">
-          {c("WHITE-GLOVE COURIER · UAE LOGISTICS", "خدمة التوصيل الفاخرة · الشحن داخل الإمارات")}
+          {c("DELIVERY INFORMATION", "معلومات التوصيل")}
         </span>
         <h1 className="font-serif text-3xl sm:text-5xl text-luxury-text font-normal leading-tight">
           {c(
@@ -112,12 +112,12 @@ export default function DeliveryPage(
                 </div>
                 <div className="space-y-1">
                   <h4 className="font-serif text-base text-luxury-text font-normal">
-                    {c("Climate-Controlled Transit", "شحن مبرد ومحمي حرارياً")}
+                    {c("Order Care", "العناية بالطلبات")}
                   </h4>
                   <p className="text-xs text-luxury-muted leading-relaxed">
                     {c(
-                      "Delicate natural extraits, Taif roses, and aged agarwood attars are insulated against warm UAE temperatures during transit.",
-                      "تُحفظ خلاصات الإكستري وورد الطائف ودهن العود المعتق داخل عوازل حرارية لحمايتها من حرارة الصيف.",
+                      "Available courier services, rates, and estimated timelines are shown from the current delivery configuration.",
+                      "تُعرض خدمات التوصيل المتاحة والأسعار والمدد التقديرية وفق إعدادات التوصيل الحالية.",
                     )}
                   </p>
                 </div>
@@ -146,12 +146,12 @@ export default function DeliveryPage(
                 </div>
                 <div className="space-y-1">
                   <h4 className="font-serif text-base text-luxury-text font-normal">
-                    {c("Complimentary on Orders >500 AED", "شحن مجاني للطلبات فوق ٥٠٠ د.إ")}
+                    {c("Delivery Rates & Eligibility", "رسوم وأهلية التوصيل")}
                   </h4>
                   <p className="text-xs text-luxury-muted leading-relaxed">
                     {c(
-                      "Enjoy complimentary priority courier delivery across the United Arab Emirates when your order exceeds 500 AED.",
-                      "استمتع بخدمة التوصيل السريع المجاني في كافة إمارات الدولة عند وصول قيمة الطلب إلى ٥٠٠ درهم.",
+                      "Shipping fees and any free-shipping thresholds are confirmed at checkout based on active store settings.",
+                      "يتم تأكيد رسوم الشحن وأي حدود للشحن المجاني عند إتمام الطلب وفق الإعدادات الفعّالة.",
                     )}
                   </p>
                 </div>
@@ -162,10 +162,10 @@ export default function DeliveryPage(
           <div className="p-6 border border-luxury-border bg-luxury-surface2 flex items-center justify-between">
             <div>
               <span className="font-serif text-base text-luxury-text font-normal block">
-                {c("Looking for bespoke sampling?", "هل ترغب في تجربة العينات أولاً؟")}
+                {c("Interested in sample sets?", "هل ترغب في تصفح مجموعات العينات؟")}
               </span>
               <span className="text-xs text-luxury-muted">
-                {c("Curate 5 x 2ml vials with 100% credit", "صمم صندوق ٥ عينات بقيمة مستردة ١٠٠٪")}
+                {c("Check current availability and terms", "اطلع على التوفر والشروط الحالية")}
               </span>
             </div>
             <Link

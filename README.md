@@ -34,6 +34,8 @@ In **Banners → Homepage Visual Section Reordering → Manage**, control whethe
 
 Choose **Content layout → Float content on image** to place the text, badge, and visible buttons together over the full-width artwork. Set the horizontal and vertical positions and choose light or dark text in the admin preview. The same controls apply to hero slides and mid-page campaign banners on mobile and desktop. The separate image and text layout retains the original button positions when selected again.
 
+Homepage hero carousels with multiple slides match the tallest visible card for each device layout, so the cards line up even when their banner sizes or text lengths differ.
+
 1. **Dedicated Notes Discovery (`/notes` & `/notes/[slug]`)**:
    - Olfactory library featuring raw extracts: Royal Taif Rose, Silver Frankincense, Cambodian Oud, Florentine Iris, and Golden Ambergris.
    - Authoritative joins through `ProductNote` (`TOP | HEART | BASE`). Only published perfumes appear; zero fabricated relationships.
@@ -78,8 +80,9 @@ Muschio runs natively on Windows 10/11 via PowerShell without mandatory WSL2 or 
 # 1. Install dependencies across monorepo
 pnpm install
 
-# 2. Prepare ignored local environment files from existing approved configuration
+# 2. Prepare ignored local files and set their private database URLs to Supabase
 pnpm env:prepare
+# Update DATABASE_URL and DIRECT_URL in ignored API and storefront files.
 pnpm env:check
 
 # 3. Generate Prisma client (do not seed the approved shared database)
@@ -92,3 +95,11 @@ pnpm dev
 ```
 
 See [environment management](./docs/ENVIRONMENT_MANAGEMENT.md) before changing payment, email, media, or database settings. The main seed deletes commerce data and is restricted to an explicitly approved local database.
+
+## Supabase PostgreSQL setup
+
+Muschio uses Supabase as a PostgreSQL host through Prisma. The API and server-side storefront remain responsible for authentication, prices, inventory, payments, and orders. Browser code does not connect to the database or use the Supabase Data API. Disable the Supabase Data API before creating application tables, or configure grants and row-level security for every exposed table.
+
+Set private `DATABASE_URL` and `DIRECT_URL` values for both the API and storefront as described in [environment management](./docs/ENVIRONMENT_MANAGEMENT.md). The transaction pooler is for application requests; the session pooler or direct connection is for Prisma migrations. Keep these URLs out of `NEXT_PUBLIC_` and `VITE_` variables.
+
+The new Supabase project starts empty. This repository change does not create tables, copy catalog or customer data, change hosting settings, or deploy the site. Review migration history and populate an approved database before directing live traffic to it.

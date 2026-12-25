@@ -82,6 +82,7 @@ import { OrderDetailModal } from "./components/OrderDetailModal";
 import { MarketingPromotionsTab } from "./components/MarketingPromotionsTab";
 import { BannerModal, BannerFormState } from "./components/BannerModal";
 import { HomepageCarouselSettings, type EditableCarouselSection } from "./components/HomepageCarouselSettings";
+import { HomepageSectionContentEditor, type EditableSectionContent } from "./components/HomepageSectionContentEditor";
 import { HomepageCollectionsManager } from "./components/HomepageCollectionsManager";
 import { SupportInboxTab } from "./components/SupportInboxTab";
 import { NotificationsOutboxTab } from "./components/NotificationsOutboxTab";
@@ -89,6 +90,7 @@ import { ReturnsWorkflowTab, AdminReturnRow } from "./components/ReturnsWorkflow
 import { StorefrontDesignStudio } from "./components/StorefrontDesignStudio";
 import { AdminPaymentSettings } from "./components/AdminPaymentSettings";
 import { AdminDeliverySettings } from "./components/AdminDeliverySettings";
+import { AdminMaintenanceSettings } from "./components/AdminMaintenanceSettings";
 import { AdminPolicySettings } from "./components/AdminPolicySettings";
 import {
   DEFAULT_STOREFRONT_DESIGN_CONFIG,
@@ -243,9 +245,11 @@ interface HomepageSectionItem {
   sectionType: string;
   titleEn: string;
   titleAr: string;
+  subtitleEn?: string | null;
+  subtitleAr?: string | null;
   sortOrder: number;
   isVisible: boolean;
-  config?: HeroSectionConfig | HousesSectionConfig | null;
+  config?: HeroSectionConfig | HousesSectionConfig | Record<string, any> | null;
 }
 
 interface AuditLogItem {
@@ -306,24 +310,12 @@ const SECTION_LABELS: Record<string, string> = {
   DISCOVERY_STRIP: "Quick Discovery Strip",
   FEATURED_PRODUCTS: "Signature Selection Grid",
   HOUSES_GRID: "Prestige Houses",
-  NOTES_GRID: "Scent Notes Explorer",
+  NOTES_GRID: "Discover Your Scent / Scent Profiles",
   CUSTOM_BANNER: "Promotional Offer & Deal Banner",
   DISCOVERY_SETS: "Discovery Sets Feature",
   JOURNAL_FEATURE: "Muschio Journal",
   TRUST_INDICATORS: "Service Guarantees",
 };
-
-const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionItem[] = [
-  { id: "sec-1", sectionType: "HERO_BANNER", titleEn: "Campaign Hero", titleAr: "الواجهة الرئيسية", sortOrder: 0, isVisible: true },
-  { id: "sec-2", sectionType: "DISCOVERY_STRIP", titleEn: "Quick Category Jump", titleAr: "الاستكشاف السريع", sortOrder: 1, isVisible: true },
-  { id: "sec-3", sectionType: "FEATURED_PRODUCTS", titleEn: "Curated Masterpieces", titleAr: "المختارات المميزة", sortOrder: 2, isVisible: true },
-  { id: "sec-4", sectionType: "HOUSES_GRID", titleEn: "Shop by Fragrance House", titleAr: "تسوق حسب الدار", sortOrder: 3, isVisible: true },
-  { id: "sec-5", sectionType: "NOTES_GRID", titleEn: "Explore by Key Notes", titleAr: "المكتبة العطرية", sortOrder: 4, isVisible: true },
-  { id: "sec-6", sectionType: "CUSTOM_BANNER", titleEn: "Promotional Offer & Deal Banner", titleAr: "عروض وحملات خاصة", sortOrder: 5, isVisible: true },
-  { id: "sec-7", sectionType: "DISCOVERY_SETS", titleEn: "Bespoke Discovery Sets", titleAr: "مجموعات العينات", sortOrder: 6, isVisible: true },
-  { id: "sec-8", sectionType: "JOURNAL_FEATURE", titleEn: "The Muschio Journal", titleAr: "مجلة موسكيو", sortOrder: 7, isVisible: true },
-  { id: "sec-9", sectionType: "TRUST_INDICATORS", titleEn: "Service Guarantees & Trust Bar", titleAr: "ضمانات الخدمة والفخامة", sortOrder: 8, isVisible: true },
-];
 
 function isMockItem(item: any): boolean {
   if (!item || typeof item !== "object") return false;
@@ -777,7 +769,7 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [authSession?.token, refreshDashboardMetrics]);
 
-  // Sync live products, brands, notes, and collections from Neon PostgreSQL database
+  // Sync live products, brands, notes, and collections from PostgreSQL
   useEffect(() => {
     if (!authSession?.token) return;
     let active = true;
@@ -1553,32 +1545,33 @@ export function App() {
   // 6. BANNERS
   const [banners, setBanners] = usePersistentState<BannerItem[]>("banners", []);
 
-  // 7. HOMEPAGE SECTIONS
-  const [sections, setSections] = usePersistentState<HomepageSectionItem[]>("sections", DEFAULT_HOMEPAGE_SECTIONS);
+  // 7. HOMEPAGE SECTIONS (strictly loaded from backend API; never pre-seeded from code)
+  const [sections, setSections] = usePersistentState<HomepageSectionItem[]>("sections", []);
   const [editingCarouselSection, setEditingCarouselSection] = useState<string | null>(null);
+  const [editingContentSection, setEditingContentSection] = useState<string | null>(null);
   const [savingCarouselSection, setSavingCarouselSection] = useState(false);
 
   // 8. SOCIAL & STOREFRONT SETTINGS
   const [storeSettings, setStoreSettings] = usePersistentState<StoreSettings>("settings", {
-    instagramUrl: "https://www.instagram.com/muschio_ae",
-    instagramHandle: "@muschio_ae",
-    whatsappPhone: "+971 54 373 1674",
-    whatsappNumber: "971543731674",
-    whatsappDefaultMsg: "Hello Muschio Concierge, I would like assistance with a fragrance recommendation.",
-    tiktokUrl: "https://www.tiktok.com/@muschio.ae",
-    tiktokHandle: "@muschio.ae",
+    instagramUrl: "",
+    instagramHandle: "",
+    whatsappPhone: "",
+    whatsappNumber: "",
+    whatsappDefaultMsg: "",
+    tiktokUrl: "",
+    tiktokHandle: "",
     twitterUrl: "",
     twitterHandle: "",
     youtubeUrl: "",
-    conciergeEmail: "farzeen@muschio.ae",
-    conciergePhone: "+971 54 373 1674",
-    announcementBarEn: "COMPLIMENTARY WHITE-GLOVE UAE DELIVERY ON ORDERS OVER 500 AED · 100% AUTHENTIC LUXURY FRAGRANCES",
-    announcementBarAr: "توصيل فاخر مجاني داخل الإمارات للطلبات فوق 500 درهم · عطور أصلية ومضمونة 100%",
-    freeShippingThreshold: 500,
-    footerTaglineEn: "Haute Parfumerie & Niche Fragrance Platform dedicated to connoisseurs across the United Arab Emirates. Curating rare extraits de parfum, aged attars, and crystalline olfactory creations.",
-    footerTaglineAr: "دار العطور الفاخرة المكرسة لعشاق العطور الراقية في دولة الإمارات العربية المتحدة. ننتقي خلاصات العطور النادرة والزيوت المعتقة من أرقى الدور العالمية.",
-    footerRegionsEn: "Dubai · Abu Dhabi · Sharjah · All UAE Emirates",
-    footerRegionsAr: "دبي · أبوظبي · الشارقة · كافة إمارات الدولة",
+    conciergeEmail: "",
+    conciergePhone: "",
+    announcementBarEn: "",
+    announcementBarAr: "",
+    freeShippingThreshold: 0,
+    footerTaglineEn: "",
+    footerTaglineAr: "",
+    footerRegionsEn: "",
+    footerRegionsAr: "",
     footerSocialTitleEn: "Social Media",
     footerSocialTitleAr: "الحسابات الرسمية",
     footerCollectionTitleEn: "Shop",
@@ -1982,6 +1975,30 @@ export function App() {
     }
   };
 
+  const saveSectionContent = async (draft: EditableSectionContent) => {
+    setSavingCarouselSection(true);
+    try {
+      const res = await fetch(`/api/v1/admin/sections/${draft.sectionType}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authSession?.token ? { Authorization: `Bearer ${authSession.token}` } : {}),
+        },
+        body: JSON.stringify(draft),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json.data) throw new Error(json?.error?.message || "Could not save section content.");
+      setSections((current) => current.map((section) => section.sectionType === draft.sectionType ? json.data : section));
+      setEditingContentSection(null);
+      addToast("system", "Section Updated", `${SECTION_LABELS[draft.sectionType] || draft.sectionType} saved.`);
+      addAuditLog("HOMEPAGE_SECTION_UPDATED", draft.sectionType);
+    } catch (error: any) {
+      addToast("cancel", "Save Error", error?.message || "Could not save section content.");
+    } finally {
+      setSavingCarouselSection(false);
+    }
+  };
+
   const saveCarouselSection = async (draft: EditableCarouselSection) => {
     setSavingCarouselSection(true);
     try {
@@ -2077,6 +2094,51 @@ export function App() {
       addAuditLog("HOMEPAGE_SECTION_VISIBILITY", `Section ${sectionType} set to ${newVisible ? "visible" : "hidden"}`);
     } catch (e: any) {
       addToast("cancel", "Update Failed", e?.message || "Could not change section visibility.");
+    }
+  };
+
+  const deleteSection = async (sectionType: string) => {
+    try {
+      const res = await fetch(`/api/v1/admin/sections/${sectionType}`, {
+        method: "DELETE",
+        headers: {
+          ...(authSession?.token ? { Authorization: `Bearer ${authSession.token}` } : {}),
+        },
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) throw new Error(json?.error?.message || "Could not remove section.");
+      setSections((prev) => prev.filter((section) => section.sectionType !== sectionType));
+      addToast("order", "Section Removed", `${SECTION_LABELS[sectionType] || sectionType} removed from homepage.`);
+      addAuditLog("HOMEPAGE_SECTION_DELETED", sectionType);
+    } catch (e: any) {
+      addToast("cancel", "Delete Failed", e?.message || "Could not remove section.");
+    }
+  };
+
+  const createSection = async (sectionType: string) => {
+    try {
+      const res = await fetch("/api/v1/admin/sections", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authSession?.token ? { Authorization: `Bearer ${authSession.token}` } : {}),
+        },
+        body: JSON.stringify({
+          sectionType,
+          titleEn: SECTION_LABELS[sectionType] || sectionType,
+          titleAr: SECTION_LABELS[sectionType] || sectionType,
+          sortOrder: sections.length,
+          isVisible: false,
+          config: {},
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json.data) throw new Error(json?.error?.message || "Could not create section.");
+      setSections((prev) => [...prev.filter((s) => s.sectionType !== sectionType), json.data]);
+      addToast("system", "Section Added", `${SECTION_LABELS[sectionType] || sectionType} added as hidden. Publish when ready.`);
+      addAuditLog("HOMEPAGE_SECTION_CREATED", sectionType);
+    } catch (e: any) {
+      addToast("cancel", "Create Failed", e?.message || "Could not create section.");
     }
   };
 
@@ -2461,7 +2523,7 @@ export function App() {
       scentProfileIds: productForm.scentProfileIds || [],
       variants: activeVariants,
     };
-    // Persist directly to Neon PostgreSQL database via API
+    // Persist to PostgreSQL through the API
     setIsSavingProduct(true);
     let savedDbProduct: any = null;
     let saveErrorMessage = "";
@@ -2563,7 +2625,7 @@ export function App() {
     } else {
       setProducts((prev) => [newP, ...prev]);
       addAuditLog("PRODUCT_CREATED", `${newP.sku} (${newP.name}) [SEO: /product/${newP.slug}]`);
-      addToast("system", "Product Created", `"${newP.name}" created and synced to Neon PostgreSQL.`);
+      addToast("system", "Product Created", `"${newP.name}" created and saved to the database.`);
     }
 
     // The storefront feed contains only published products; keep all admin
@@ -3617,7 +3679,7 @@ export function App() {
       itemType: "Review",
       itemId: review.id,
       itemName: `Review by ${review.customer || "Client"} ("${review.title || review.product || "Review"}")`,
-      warning: "This client review will be permanently deleted from the Neon database.",
+      warning: "This client review will be permanently deleted from the database.",
       isDeleting: false,
       onConfirm: async () => {
         try {
@@ -3671,7 +3733,7 @@ export function App() {
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSavingSettings(true);
-    setSettingsFeedback("Persisting configuration to Neon PostgreSQL...");
+    setSettingsFeedback("Saving configuration to the database...");
     try {
       const token = authSession?.token;
       const res = await fetch("/api/v1/admin/settings", {
@@ -8034,7 +8096,33 @@ export function App() {
 
             {/* Homepage Section Order */}
             <div className="border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 rounded space-y-4">
-              <h3 className="font-serif text-base text-neutral-900 dark:text-white font-medium">Homepage Visual Section Reordering</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-serif text-base text-neutral-900 dark:text-white font-medium">Homepage Visual Section Reordering</h3>
+                {Object.keys(SECTION_LABELS).some((type) => !sections.some((s) => s.sectionType === type)) && (
+                  <select
+                    aria-label="Add homepage section"
+                    defaultValue=""
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val) {
+                        void createSection(val);
+                        e.target.value = "";
+                      }
+                    }}
+                    className="h-9 rounded-lg border border-neutral-300 bg-white px-3 text-xs text-neutral-800 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
+                  >
+                    <option value="">+ Add section…</option>
+                    {Object.entries(SECTION_LABELS)
+                      .filter(([type]) => !sections.some((s) => s.sectionType === type))
+                      .map(([type, label]) => (
+                        <option key={type} value={type}>{label}</option>
+                      ))}
+                  </select>
+                )}
+              </div>
+              {sections.length === 0 ? (
+                <p className="text-xs text-neutral-500">No homepage sections are configured yet. Add a section above to begin.</p>
+              ) : (
               <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
                 {sections.map((section, idx) => (
                   <div key={section.id}>
@@ -8045,6 +8133,7 @@ export function App() {
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${section.isVisible ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" : "bg-neutral-100 text-neutral-500 dark:bg-neutral-800"}`}>{section.isVisible ? "Shown" : "Hidden"}</span>
                     </div>
                     <div className="flex items-center gap-1">
+                      <button type="button" onClick={() => setEditingContentSection(editingContentSection === section.sectionType ? null : section.sectionType)} className="min-h-9 rounded-lg border border-neutral-300 px-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800">Edit</button>
                       {(section.sectionType === "HERO_BANNER" || section.sectionType === "HOUSES_GRID") && <button type="button" onClick={() => setEditingCarouselSection(editingCarouselSection === section.sectionType ? null : section.sectionType)} className="min-h-9 rounded-lg border border-neutral-300 px-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800">Manage</button>}
                       <button
                         onClick={() => moveSectionUp(idx)}
@@ -8069,8 +8158,23 @@ export function App() {
                       >
                         {section.isVisible ? <Eye size={14} /> : <EyeOff size={14} />}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteSection(section.sectionType)}
+                        aria-label={`Remove ${SECTION_LABELS[section.sectionType] || section.sectionType}`}
+                        className="grid size-9 place-items-center text-neutral-400 hover:text-red-600"
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
                   </div>
+                  {editingContentSection === section.sectionType && <HomepageSectionContentEditor
+                    key={`content-${section.id}`}
+                    section={section}
+                    saving={savingCarouselSection}
+                    onSave={saveSectionContent}
+                    onCancel={() => setEditingContentSection(null)}
+                  />}
                   {editingCarouselSection === section.sectionType && <HomepageCarouselSettings
                     key={section.id}
                     section={section}
@@ -8082,6 +8186,7 @@ export function App() {
                   </div>
                 ))}
               </div>
+              )}
             </div>
 
             {/* Active Catalog Deals & Special Offers Showcase */}
@@ -8165,6 +8270,9 @@ export function App() {
         {/* 11. SOCIAL MEDIA & STOREFRONT SETTINGS TAB */}
         {activeTab === "settings" && (
           <div className="space-y-10 max-w-6xl">
+            {authSession?.user.role === "SUPER_ADMIN" && (
+              <AdminMaintenanceSettings token={authSession.token} />
+            )}
             <StorefrontDesignStudio
               authHeaders={{
                 ...(authSession?.token ? { Authorization: `Bearer ${authSession.token}` } : {}),

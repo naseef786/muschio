@@ -4,7 +4,7 @@ This file is the quick-start context for any agent working in the Muschio reposi
 
 ## Project
 
-Muschio is a luxury niche and designer fragrance e-commerce platform for the GCC. It is a pnpm/Turborepo monorepo using TypeScript, Next.js, Express, React/Vite, Prisma, PostgreSQL/Neon, and Cloudinary media storage.
+Muschio is a luxury niche and designer fragrance e-commerce platform for the GCC. It is a pnpm/Turborepo monorepo using TypeScript, Next.js, Express, React/Vite, Prisma, PostgreSQL on Supabase, and Cloudinary media storage.
 
 The authoritative project documents are:
 
@@ -52,7 +52,7 @@ The authoritative project documents are:
 
 Important integrations include:
 
-- Neon/PostgreSQL through `DATABASE_URL`
+- Supabase PostgreSQL through `DATABASE_URL` (pooled application connection) and `DIRECT_URL` (Prisma migration connection)
 - Cloudinary for image media
 - Stripe, Tabby, and Tamara for payments/installments
 - DeepSeek for the server-side AI scent discovery proxy

@@ -1471,7 +1471,7 @@ const PRODUCTS_TO_ADD = [
 ];
 
 async function main() {
-  console.log("💎 Seeding 25 Luxury Fragrances into Neon Database...");
+  console.log("💎 Seeding 25 Luxury Fragrances into PostgreSQL...");
 
   // 1. Ensure Brands
   console.log("Step 1: Checking and creating brands...");

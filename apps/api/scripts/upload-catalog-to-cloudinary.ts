@@ -106,7 +106,7 @@ async function syncCatalogToCloudinary() {
     const cloudinaryImages = [primaryUpload.secureUrl, secondaryUpload.secureUrl];
     console.log("  ✅ Cloudinary URLs generated:", cloudinaryImages);
 
-    // Update Product record in Neon database
+    // Update the Product record in PostgreSQL
     const updated = await prisma.product.updateMany({
       where: { slug: item.slug },
       data: {

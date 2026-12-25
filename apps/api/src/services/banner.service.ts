@@ -174,99 +174,14 @@ export class BannerService {
   ];
 
   static async ensureDefaultSections() {
-    try {
-      const count = await prisma.homepageSection.count();
-      if (count === 0) {
-        await prisma.$transaction(
-          BannerService.DEFAULT_SECTIONS.map((s) =>
-            prisma.homepageSection.upsert({
-              where: { sectionType: s.sectionType },
-              create: s,
-              update: {},
-            }),
-          ),
-        );
-      }
-    } catch (e) {
-      console.warn("Could not ensure default homepage sections:", e);
-    }
+    // Disabled intentionally: homepage sections are owned explicitly by Admin in PostgreSQL.
+    // Reading an empty or deliberately hidden table must never recreate default sections.
+    return;
   }
 
   static async ensureDefaultBanners() {
-    try {
-      const count = await prisma.banner.count();
-      if (count > 0) return;
-      const alreadyInitialized = await prisma.businessEvent.findFirst({
-        where: { aggregateType: "BANNER_SEED", aggregateId: "DEFAULT_BANNERS" },
-      });
-      if (alreadyInitialized) return;
-      await prisma.businessEvent.create({
-        data: {
-          eventName: "DEFAULT_BANNERS_INITIALIZED",
-          aggregateType: "BANNER_SEED",
-          aggregateId: "DEFAULT_BANNERS",
-          payload: { seededAt: new Date().toISOString() },
-        },
-      });
-      if (count === 0) {
-        await prisma.banner.createMany({
-          data: [
-            {
-              slot: "HERO_SLIDER",
-              eyebrowEn: "HAUTE PARFUMERIE · DUBAI, UAE",
-              eyebrowAr: "دار العطور الراقية · دبي، الإمارات",
-              titleEn: "The Art of | Noble Sillage",
-              titleAr: "فن | الحضور المهيب",
-              subtitleEn: "Curating the world's most formidable extraits de parfum, aged attars, and raw olfactory essences for the connoisseurs of the UAE.",
-              subtitleAr: "ننتقي أرقى خلاصات العطور العالمية المعتقة والزيوت النادرة لعشاق العطور الراقية في الإمارات.",
-              ctaTextEn: "Shop the Collection",
-              ctaTextAr: "تسوق المجموعة",
-              ctaUrl: "/shop",
-              secondaryCtaTextEn: "AI Sommelier",
-              secondaryCtaTextAr: "مستشار العطور",
-              secondaryCtaUrl: "/discover/ai",
-              imageUrl: "https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=1400&q=85",
-              overlayLabelEn: "MUSCHIO SELECTION / 2026",
-              overlayLabelAr: "مختارات موسكيو / ٢٠٢٦",
-              sortOrder: 0,
-              isActive: true,
-            },
-            {
-              slot: "CAMPAIGN_MID",
-              eyebrowEn: "LIMITED PROMOTIONAL OFFER · EXCLUSIVE DEALS",
-              eyebrowAr: "عرض ترويجي حصري · صفقات خاصة",
-              titleEn: "Private Client Reserve | Up to 20% Off",
-              titleAr: "مختارات كبار الشخصيات | خصم حتى ٢٠٪",
-              subtitleEn: "Acquire rare artisanal extraits and pure parfums with complimentary white-glove courier delivery across the UAE.",
-              subtitleAr: "اقتنِ أنقى خلاصات العطور النيش النادرة مع توصيل مبرد مجاني لكافة إمارات الدولة.",
-              ctaTextEn: "Explore Privé Deals",
-              ctaTextAr: "استكشف العروض الحصرية",
-              ctaUrl: "/shop?deal=true",
-              imageUrl: "https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=1400&q=85",
-              overlayLabelEn: "VIP DEAL CODE: MUSCHIO20",
-              overlayLabelAr: "رمز العرض: MUSCHIO20",
-              sortOrder: 1,
-              isActive: true,
-            },
-            {
-              slot: "PROMO_STRIP",
-              eyebrowEn: "SPECIAL OFFER",
-              eyebrowAr: "عرض خاص",
-              titleEn: "Complimentary 5-Piece Maison Discovery Box on Orders Over 850 AED",
-              titleAr: "صندوق عينات فاخر مجاني (٥ عينات) عند الطلب بقيمة أكثر من ٨٥٠ د.إ",
-              ctaTextEn: "Claim Offer",
-              ctaTextAr: "استفد من العرض",
-              ctaUrl: "/shop",
-              imageUrl: "https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=1000&q=85",
-              sortOrder: 2,
-              isActive: true,
-            },
-          ],
-        });
-      }
-    } catch (e) {
-      console.warn("Could not ensure default banners:", e);
-    }
+    // Disabled intentionally: promotional banners and offers must never be auto-published.
+    return;
   }
 
   // ─── PUBLIC STOREFRONT QUERIES ───────────────────────────
@@ -364,7 +279,6 @@ export class BannerService {
    * Get active banners for a given slot, filtered by scheduling window
    */
   static async getActiveBanners(slot?: BannerSlot) {
-    await BannerService.ensureDefaultBanners();
     const now = new Date();
     const rows = await prisma.banner.findMany({
       where: {
@@ -386,7 +300,6 @@ export class BannerService {
    * Get visible homepage sections with sort order
    */
   static async getVisibleSections() {
-    await BannerService.ensureDefaultSections();
     return prisma.homepageSection.findMany({
       where: { isVisible: true },
       orderBy: { sortOrder: "asc" },
@@ -399,7 +312,6 @@ export class BannerService {
    * List all banners (including inactive) for admin
    */
   static async getAllBanners() {
-    await BannerService.ensureDefaultBanners();
     const rows = await prisma.banner.findMany({
       orderBy: [{ slot: "asc" }, { sortOrder: "asc" }, { createdAt: "desc" }],
     });
@@ -554,7 +466,6 @@ export class BannerService {
    * Get all homepage sections (admin view, including hidden)
    */
   static async getAllSections() {
-    await BannerService.ensureDefaultSections();
     return prisma.homepageSection.findMany({
       orderBy: { sortOrder: "asc" },
     });
@@ -639,10 +550,23 @@ export class BannerService {
     const section = await prisma.homepageSection.findUnique({
       where: { sectionType },
     });
-    if (!section) throw new Error("Section not found");
+    if (!section) throw new ApiError(404, "SECTION_NOT_FOUND", "Homepage section not found");
     return prisma.homepageSection.update({
       where: { sectionType },
       data: { isVisible: !section.isVisible },
+    });
+  }
+
+  /**
+   * Remove a homepage section record completely
+   */
+  static async deleteSection(sectionType: HomepageSectionType) {
+    const existing = await prisma.homepageSection.findUnique({
+      where: { sectionType },
+    });
+    if (!existing) throw new ApiError(404, "SECTION_NOT_FOUND", "Homepage section not found");
+    return prisma.homepageSection.delete({
+      where: { sectionType },
     });
   }
 }

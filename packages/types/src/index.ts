@@ -15,3 +15,4 @@ export * from "./design";
 export * from "./payment-settings";
 export * from "./order-access";
 export * from "./billing";
+export * from "./maintenance";

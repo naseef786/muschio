@@ -10,7 +10,7 @@
 |---|---|---|---|---:|---|---|
 | SEC-001 | P0 | Platform | Upgrade Next.js past all cited advisories; upgrade/replace SheetJS and vulnerable transitive packages. | 3-8d | Regression suite | No critical/high reachable production advisory; build/test/E2E pass. |
 | SEC-002 | P0 | Backend | Add explicit RBAC matrix to Next proxy or remove duplicated proxy operations in favor of Express API. | 3-5d | Role fixtures | Every admin method has positive/negative role tests and returns 403 correctly. |
-| DB-001 | P0 | DBA/Backend | Reconcile Prisma migration history on isolated Neon branch; validate clean bootstrap/deploy/restore. | 1-3d | Backup/branch | `migrate status` clean; deploy and rollback rehearsed. |
+| DB-001 | P0 | DBA/Backend | Reconcile Prisma migration history on an isolated Supabase staging database; validate clean bootstrap/deploy/restore. | 1-3d | Backup/staging database | `migrate status` clean; deploy and rollback rehearsed. |
 | SEO-001 | P0 | SEO/Frontend | Add unique metadata, self-canonical, OG, and hreflang to every commercial/content route. | 4-7d | Metadata fields | Automated crawl asserts unique metadata on every sitemap URL. |
 | SEO-002 | P0 | SEO/Backend | Remove invented schema defaults; emit only verified database/settings facts. | 2-4d | Business evidence | Rich Results Test passes and rendered values match visible/database content. |
 | TRUST-001 | P0 | Legal/Product | Publish privacy, terms, cookies, returns/refunds, shipping, and business identity pages. | 5-10d | UAE counsel | Counsel-approved, linked globally, versioned, bilingual, and operationally accurate. |

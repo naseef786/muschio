@@ -1,4 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("@prisma/client", () => ({
+  PrismaClient: class {
+    market = { findUnique: vi.fn().mockResolvedValue(null) };
+  },
+}));
 import { MarketService } from "../src/services/market.service";
 
 describe("Market Economics & Commercial Precision", () => {

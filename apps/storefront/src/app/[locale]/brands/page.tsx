@@ -1,7 +1,6 @@
 import React from "react";
 import { CatalogService } from "@muschio/api";
 import { BrandDirectory, DirectoryBrandItem } from "../../../components/BrandDirectory";
-import { muschioApi } from "../../../lib/api";
 import { generateBreadcrumbJsonLd, safeJsonLd } from "../../../lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -11,11 +10,27 @@ export default async function BrandsDirectoryPage(props: {
 }) {
   const { locale } = await props.params;
   let rawBrands: any[] = [];
+  let unavailable = false;
   try {
     rawBrands = await CatalogService.getBrands();
-  } catch {
-    const apiBrands = await muschioApi.getBrands().catch(() => []);
-    rawBrands = Array.isArray(apiBrands) ? apiBrands : [];
+  } catch (err) {
+    console.error("Brands directory query failed:", err);
+    unavailable = true;
+  }
+
+  if (unavailable) {
+    return (
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-20 text-center space-y-4">
+        <h1 className="font-serif text-3xl text-luxury-text font-normal">
+          {locale === "ar" ? "دليل الدور غير متاح مؤقتاً" : "Brands Temporarily Unavailable"}
+        </h1>
+        <p className="text-sm text-luxury-muted max-w-md mx-auto">
+          {locale === "ar"
+            ? "تعذر تحميل قائمة الدور حالياً. يرجى المحاولة مرة أخرى بعد قليل."
+            : "We could not load the brands directory right now. Please try again shortly."}
+        </p>
+      </div>
+    );
   }
 
   const brands: DirectoryBrandItem[] = (Array.isArray(rawBrands) ? rawBrands : [])

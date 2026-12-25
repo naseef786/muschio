@@ -4,7 +4,6 @@ import React, { useRef, useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import { Link } from "../navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { DEFAULT_SCENT_PROFILES } from "@muschio/types";
 import { customerCopy } from "../lib/customer-copy";
 
 export interface DiscoverScentSectionProps {
@@ -17,9 +16,6 @@ export interface DiscoverScentSectionProps {
   subtitleEn?: string;
   subtitleAr?: string;
 }
-
-const FALLBACK_IMAGE =
-  "https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=400&q=80";
 
 export function DiscoverScentSection({
   locale,
@@ -38,51 +34,12 @@ export function DiscoverScentSection({
   const [initialScrollLeft, setInitialScrollLeft] = useState(0);
   const [hasMoved, setHasMoved] = useState(false);
 
-  // Merge live admin-managed profiles with defaults, filter hidden, and sort by admin display order
+  // Render strictly admin-published profiles from the backend; never merge static defaults
   const displayProfiles = React.useMemo(() => {
-    let merged: any[];
-
-    if (profiles && profiles.length > 0) {
-      const liveMap = new Map<string, any>();
-      profiles.forEach((p) => liveMap.set(p.slug, p));
-
-      merged = DEFAULT_SCENT_PROFILES.map((def, idx) => {
-        const live = liveMap.get(def.slug);
-        return {
-          ...def,
-          ...(live || {}),
-          sortOrder: live?.sortOrder ?? def.sortOrder ?? idx,
-          isFeatured: live?.isFeatured !== undefined ? Boolean(live.isFeatured) : true,
-          _fallbackIndex: idx,
-        };
-      });
-
-      profiles.forEach((p, idx) => {
-        if (!DEFAULT_SCENT_PROFILES.some((d) => d.slug === p.slug)) {
-          merged.push({
-            ...p,
-            sortOrder: p.sortOrder ?? DEFAULT_SCENT_PROFILES.length + idx,
-            isFeatured: p.isFeatured !== undefined ? Boolean(p.isFeatured) : true,
-            _fallbackIndex: DEFAULT_SCENT_PROFILES.length + idx,
-          });
-        }
-      });
-    } else {
-      merged = DEFAULT_SCENT_PROFILES.map((def, idx) => ({
-        ...def,
-        sortOrder: def.sortOrder ?? idx,
-        isFeatured: true,
-        _fallbackIndex: idx,
-      }));
-    }
-
-    return merged
-      .filter((profile) => profile.isFeatured !== false)
-      .sort((a, b) => {
-        const orderDiff = (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
-        if (orderDiff !== 0) return orderDiff;
-        return (a._fallbackIndex ?? 0) - (b._fallbackIndex ?? 0);
-      });
+    if (!Array.isArray(profiles) || profiles.length === 0) return [];
+    return [...profiles]
+      .filter((profile) => profile && profile.slug && profile.isFeatured === true)
+      .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
   }, [profiles]);
 
   const updateScrollState = useCallback(() => {
@@ -221,15 +178,23 @@ export function DiscoverScentSection({
               draggable={false}
               className="group flex flex-col items-center shrink-0 snap-start w-[80px] sm:w-[96px] md:w-[104px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-luxury-canvas rounded-xl"
             >
-              <div className="relative w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] md:w-[96px] md:h-[96px] rounded-full overflow-hidden bg-luxury-surface2 ring-1 ring-luxury-border/80 group-hover:ring-accent/70 group-hover:ring-2 shadow-sm transition-all duration-300">
-                <Image
-                  src={profile.imageUrl || FALLBACK_IMAGE}
-                  alt={name}
-                  fill
-                  sizes="(max-width: 640px) 72px, (max-width: 768px) 88px, 96px"
-                  className="object-cover object-center transition-transform duration-500 ease-out group-hover:scale-105"
-                  draggable={false}
-                />
+              <div className="relative w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] md:w-[96px] md:h-[96px] rounded-full overflow-hidden bg-luxury-surface2 ring-1 ring-luxury-border/80 group-hover:ring-accent/70 group-hover:ring-2 shadow-sm transition-all duration-300 flex items-center justify-center">
+                {profile.imageUrl ? (
+                  <Image
+                    src={profile.imageUrl}
+                    alt={name}
+                    fill
+                    sizes="(max-width: 640px) 72px, (max-width: 768px) 88px, 96px"
+                    className="object-cover object-center transition-transform duration-500 ease-out group-hover:scale-105"
+                    draggable={false}
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="w-8 h-8 rounded-full opacity-70"
+                    style={{ backgroundColor: profile.colorHex || "#737373" }}
+                  />
+                )}
               </div>
 
               <span className="mt-2.5 w-full text-center text-[11px] sm:text-xs font-medium text-luxury-text group-hover:text-accent transition-colors leading-tight line-clamp-2">

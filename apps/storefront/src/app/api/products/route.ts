@@ -48,7 +48,9 @@ function serializeVariant(v: any) {
   const volLabel = typeof v.volume === "string" && v.volume ? v.volume : `${volNum}ml`;
   const price = Number(v.price) || 0;
   const compareAtPrice = v.compareAtPrice !== null && v.compareAtPrice !== undefined ? Number(v.compareAtPrice) : null;
-  const stock = v.inventory?.sealedQuantity !== undefined ? Number(v.inventory.sealedQuantity) : (v.stockQuantity ?? 20);
+  const stock = v.inventory
+    ? Math.max(0, Number(v.inventory.sealedQuantity ?? 0) - Number(v.inventory.reservedQuantity ?? 0))
+    : (v.stockQuantity !== undefined && v.stockQuantity !== null ? Math.max(0, Number(v.stockQuantity)) : 0);
 
   return {
     id: String(v.id),
@@ -331,14 +333,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: "Failed to fetch products from Neon PostgreSQL database",
-        message: err?.message || String(err),
+        code: "CATALOG_UNAVAILABLE",
+        error: "The live catalog is temporarily unavailable",
         products: [],
         currentPage: 1,
         totalPages: 0,
         totalProducts: 0,
       },
-      { status: 500 }
+      { status: 503 }
     );
   }
 }
@@ -380,7 +382,7 @@ function normalizeGender(val: any): "UNISEX" | "MEN" | "WOMEN" {
 
 /**
  * POST /api/products
- * Bulletproof Create or Update product in Neon DB with brand, scentFamily, variants, and inventory.
+ * Create or update a product in PostgreSQL with brand, scentFamily, variants, and inventory.
  */
 export async function POST(req: NextRequest) {
   const authError = await authorizeProductWrite(req);
@@ -414,7 +416,7 @@ export async function POST(req: NextRequest) {
     const validConcentration = normalizeConcentration(body.concentration);
     const validGender = normalizeGender(body.gender);
 
-    // 1. Resolve or create Brand in Neon DB
+    // 1. Resolve or create Brand in PostgreSQL
     let brand = null;
     const rawBrandId = body.brandId || (typeof body.brand === "object" ? body.brand?.id : undefined);
     if (rawBrandId) {
@@ -442,7 +444,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 2. Resolve or create ScentFamily in Neon DB
+    // 2. Resolve or create ScentFamily in PostgreSQL
     let scentFamily = null;
     const rawFamilyId = body.scentFamilyId || (typeof body.scentFamily === "object" ? body.scentFamily?.id : undefined);
     if (rawFamilyId) {
@@ -533,7 +535,7 @@ export async function POST(req: NextRequest) {
     // 5. Build variants
     const numPrice = Math.max(0, Number(String(body.price || body.basePrice || 0).replace(/[^0-9.]/g, "")) || 0);
     const numBasePrice = Math.max(0, Number(String(body.basePrice || body.price || 0).replace(/[^0-9.]/g, "")) || numPrice);
-    const numStock = Math.max(0, Number(body.stock) >= 0 ? Number(body.stock) : 20);
+    const numStock = Number.isFinite(Number(body.stock)) && Number(body.stock) >= 0 ? Math.trunc(Number(body.stock)) : 0;
     const primarySku = String(body.sku || `${baseSlug}-${body.volumeMl || 100}`).trim();
 
     const variantsData = (rawVariants.length > 0)
@@ -654,13 +656,13 @@ export async function POST(req: NextRequest) {
           success: true,
           product: serialized,
           data: serialized,
-          message: "Product updated successfully in Neon PostgreSQL database.",
+          message: "Product updated successfully in the database.",
         },
         { status: 200 }
       );
     }
 
-    // 6. Insert new Product into Neon PostgreSQL
+    // 6. Insert new Product into PostgreSQL
     let slug = baseSlug;
     const existingSlug = await prisma.product.findUnique({ where: { slug } });
     if (existingSlug) {
@@ -731,7 +733,7 @@ export async function POST(req: NextRequest) {
         success: true,
         product: serialized,
         data: serialized,
-        message: "Product created successfully in Neon PostgreSQL database.",
+        message: "Product created successfully in the database.",
       },
       { status: 201 }
     );
@@ -740,7 +742,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: "Failed to persist product into Neon PostgreSQL database",
+        error: "Failed to save product to the database",
         message: err?.message || String(err),
       },
       { status: err?.statusCode || 500 }

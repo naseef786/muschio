@@ -89,6 +89,7 @@ export function ShopClient({
   const [profiles, setProfiles] = useState<any[]>(initialProfiles || []);
   const [tags, setTags] = useState<any[]>(initialTags || []);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   // Mobile Filter & Sort Drawer states
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
@@ -97,27 +98,24 @@ export function ShopClient({
   useEffect(() => {
     let active = true;
 
-    const loadLiveProducts = async (allowFallback = true) => {
+    const loadLiveProducts = async () => {
       try {
         const res = await fetch("/api/products?limit=100", { cache: "no-store" });
-        if (res.ok) {
-          const json = await res.json();
-          const items = Array.isArray(json)
-            ? json
-            : (json.products || json.data?.products || json.data || []);
-          if (active && Array.isArray(items)) {
-            setLive(items);
-            return;
-          }
+        if (!res.ok) {
+          if (active) setLoadError(true);
+          return;
+        }
+        const json = await res.json();
+        const items = Array.isArray(json)
+          ? json
+          : (json.products || json.data?.products || json.data || []);
+        if (active && Array.isArray(items)) {
+          setLoadError(false);
+          setLive(items);
         }
       } catch (e) {
-        console.warn("Direct /api/products fetch failed, attempting client fallback:", e);
-      }
-
-      if (!allowFallback) return;
-      const products = await muschioApi.getProducts({ limit: 100 });
-      if (active && products) {
-        setLive(products);
+        console.error("Authoritative /api/products fetch failed:", e);
+        if (active) setLoadError(true);
       }
     };
 
@@ -146,7 +144,7 @@ export function ShopClient({
       if (active) setLoading(false);
     });
 
-    const unsubscribe = subscribeCatalogUpdates(() => loadLiveProducts(false));
+    const unsubscribe = subscribeCatalogUpdates(() => loadLiveProducts());
     return () => {
       active = false;
       unsubscribe();
@@ -740,6 +738,18 @@ export function ShopClient({
         {loading ? (
           <div className="pt-2 pb-12">
             <ProductGridSkeleton count={8} />
+          </div>
+        ) : loadError && filtered.length === 0 ? (
+          <div className="py-24 text-center space-y-4">
+            <p className="font-serif text-2xl text-luxury-text">
+              {c("Shop Temporarily Unavailable", "المتجر غير متاح مؤقتاً")}
+            </p>
+            <p className="text-xs text-luxury-muted max-w-sm mx-auto">
+              {c(
+                "We could not load the catalog right now. Please try again shortly.",
+                "تعذر تحميل الكتالوج حالياً. يرجى المحاولة مرة أخرى بعد قليل.",
+              )}
+            </p>
           </div>
         ) : filtered.length === 0 ? (
           <div className="py-20 text-center space-y-4">

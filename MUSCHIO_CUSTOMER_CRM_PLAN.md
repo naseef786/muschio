@@ -150,7 +150,7 @@ Before each release:
 
 ## 9. Migration and rollout
 
-Following the Neon/Postgres skill, preserve Prisma and rehearse additive migrations in an isolated environment. [Neon database branches](https://neon.com/docs/introduction/branching) support isolated testing. Start with synthetic customer fixtures; production-like data requires an approved environment and appropriate masking.
+Preserve Prisma and rehearse additive migrations in an isolated Supabase staging project or local PostgreSQL database. Start with synthetic customer fixtures; production-like data requires an approved environment and appropriate masking.
 
 - Verify migration history before adding schema. Use a direct database connection for migration tooling; keep application pooling unchanged.
 - No production schema or data mutation during planning/local development. Localhost alone does not mean the configured database is isolated.

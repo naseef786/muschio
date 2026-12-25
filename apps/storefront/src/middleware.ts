@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import createIntlMiddleware from "next-intl/middleware";
 import { getLegacyRedirect } from "./lib/seo-redirects";
 import { routing } from "./routing";
+import { bypassMaintenance, failClosedInProduction } from "./lib/maintenance-gate";
 
 const intlMiddleware = createIntlMiddleware(routing);
+let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
 
 interface RateLimitRecord {
   timestamps: number[];
@@ -65,6 +67,35 @@ function isMaliciousBot(userAgent: string | null): boolean {
   return BLOCKED_BOT_USER_AGENTS.some((bot) => ua.includes(bot));
 }
 
+async function maintenanceEnabled(req: NextRequest): Promise<boolean> {
+  if (maintenanceCache && Date.now() < maintenanceCache.expiresAt) return maintenanceCache.enabled;
+  try {
+    const response = await fetch(new URL("/api/maintenance-status", req.url), {
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) throw new Error("Maintenance status unavailable");
+    const status = await response.json();
+    if (typeof status?.enabled !== "boolean") throw new Error("Invalid maintenance status");
+    maintenanceCache = { enabled: status.enabled, expiresAt: Date.now() + 5000 };
+    return status.enabled;
+  } catch {
+    const enabled = failClosedInProduction({ app: process.env.APP_ENV, vercel: process.env.VERCEL_ENV });
+    maintenanceCache = { enabled, expiresAt: Date.now() + 5000 };
+    return enabled;
+  }
+}
+
+function maintenancePage(pathname: string): string {
+  const arabic = /^\/ar(?:\/|$)/.test(pathname);
+  const title = arabic ? "نعمل على تحديث المتجر" : "We're updating the shop";
+  const message = arabic
+    ? "المتجر غير متاح مؤقتًا. يُرجى العودة قريبًا."
+    : "The shop is temporarily unavailable. Please check back soon.";
+  const contact = arabic ? "تواصل معنا" : "Contact us";
+  return `<!doctype html><html lang="${arabic ? "ar" : "en"}" dir="${arabic ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${title} | Muschio</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f8f5ef;color:#29251f;font-family:Arial,sans-serif;text-align:center;padding:24px;box-sizing:border-box}main{max-width:540px}.brand{font-family:Georgia,serif;font-size:2rem;letter-spacing:.24em;margin-bottom:3rem}h1{font-family:Georgia,serif;font-size:clamp(2rem,6vw,3.2rem);line-height:1.15;margin:0 0 1rem}p{font-size:1.1rem;line-height:1.6;margin:0 0 2rem}a{color:inherit;text-underline-offset:4px;display:inline-block;padding:12px}</style></head><body><main><div class="brand">MUSCHIO</div><h1>${title}</h1><p>${message}</p><a href="mailto:farzeen@muschio.ae">${contact}</a></main></body></html>`;
+}
+
 export default async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const userAgent = req.headers.get("user-agent") || "";
@@ -81,6 +112,24 @@ export default async function middleware(req: NextRequest) {
       }),
       { status: 403, headers: { "Content-Type": "application/json" } }
     );
+  }
+
+  if (req.method !== "OPTIONS" && !bypassMaintenance(pathname) && await maintenanceEnabled(req)) {
+    const headers = {
+      "Cache-Control": "no-store, max-age=0",
+      "Retry-After": "300",
+      "X-Robots-Tag": "noindex, nofollow",
+    };
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json(
+        { success: false, error: { code: "MAINTENANCE_MODE", message: "The shop is temporarily unavailable" } },
+        { status: 503, headers },
+      );
+    }
+    return new NextResponse(maintenancePage(pathname), {
+      status: 503,
+      headers: { ...headers, "Content-Type": "text/html; charset=utf-8" },
+    });
   }
 
   // Reject empty User-Agent on mutating POST/PUT/DELETE API endpoints (hallmark of raw bots)

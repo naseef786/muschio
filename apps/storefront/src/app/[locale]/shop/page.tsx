@@ -1,6 +1,5 @@
 import React from "react";
 import { prisma, CatalogService } from "@muschio/api";
-import { DEFAULT_SCENT_PROFILES } from "@muschio/types";
 import { ShopClient } from "./ShopClient";
 import { buildShopMetadata, type StorefrontLocale } from "../../../lib/page-metadata";
 import { notFound } from "next/navigation";
@@ -43,6 +42,7 @@ export default async function ShopCatalogPage(
   let initialFamilies: any[] = [];
   let initialTags: any[] = [];
   let initialProfiles: any[] = [];
+  let catalogUnavailable = false;
 
   try {
     const [rawProducts, rawFamilies, rawTags, rawProfiles] = await Promise.all([
@@ -65,10 +65,10 @@ export default async function ShopCatalogPage(
       }),
       prisma.scentFamily.findMany({ orderBy: { nameEn: "asc" } }),
       prisma.tag.findMany({ orderBy: { nameEn: "asc" } }),
-      CatalogService.getScentProfiles().catch(() => DEFAULT_SCENT_PROFILES),
+      CatalogService.getScentProfiles().catch(() => []),
     ]);
 
-    initialProfiles = rawProfiles && rawProfiles.length > 0 ? rawProfiles : DEFAULT_SCENT_PROFILES;
+    initialProfiles = Array.isArray(rawProfiles) ? rawProfiles.filter((p: any) => p?.isFeatured !== false) : [];
 
     initialProducts = rawProducts.map((p: any) => {
       const variants = (p.variants || []).map((v: any) => ({
@@ -142,6 +142,22 @@ export default async function ShopCatalogPage(
     }));
   } catch (err) {
     console.error("Shop SSR query failed:", err);
+    catalogUnavailable = true;
+  }
+
+  if (catalogUnavailable) {
+    return (
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-20 text-center space-y-4">
+        <h1 className="font-serif text-3xl text-luxury-text font-normal">
+          {locale === "ar" ? "المتجر غير متاح مؤقتاً" : "Shop Temporarily Unavailable"}
+        </h1>
+        <p className="text-sm text-luxury-muted max-w-md mx-auto">
+          {locale === "ar"
+            ? "تعذر تحميل الكتالوج حالياً. يرجى المحاولة مرة أخرى بعد قليل."
+            : "We could not load the catalog right now. Please try again shortly."}
+        </p>
+      </div>
+    );
   }
 
   const requestedPage = Number(searchParams.page || 1);

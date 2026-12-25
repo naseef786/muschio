@@ -732,24 +732,24 @@ export function ProductExperience({
               </div>
             </div>
 
-            {/* Service badges */}
+            {/* Service links / info */}
             <div className="grid grid-cols-3 gap-1.5 sm:gap-3 pt-6 border-t border-neutral-100 dark:border-neutral-800 text-center font-sans">
               <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2">
                 <ShieldCheck size={18} className="text-neutral-900 dark:text-neutral-100" />
                 <span className="text-[10px] sm:text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight">
-                  {c("100% Authentic", "أصلي ١٠٠٪")}
+                  {c("Store Policies", "سياسات المتجر")}
                 </span>
                 <span className="text-[9px] sm:text-[10px] text-neutral-400 leading-tight">
-                  {c("Direct from Houses", "مباشرة من الدور")}
+                  {c("See Terms", "راجع الشروط")}
                 </span>
               </div>
               <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2 border-x border-neutral-100 dark:border-neutral-800">
                 <Truck size={18} className="text-neutral-900 dark:text-neutral-100" />
                 <span className="text-[10px] sm:text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight">
-                  {c("UAE Express", "توصيل سريع داخل الإمارات")}
+                  {c("UAE Delivery", "التوصيل داخل الإمارات")}
                 </span>
                 <span className="text-[9px] sm:text-[10px] text-neutral-400 leading-tight">
-                  {c("Complimentary >500 AED", "مجاني فوق ٥٠٠ د.إ")}
+                  {c("Shown at Checkout", "يظهر عند الدفع")}
                 </span>
               </div>
               <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2">

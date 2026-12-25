@@ -164,8 +164,8 @@ export default function WishlistPage(
           </h2>
           <p className="text-xs sm:text-sm text-luxury-muted font-sans max-w-xl">
             {isAr
-              ? "اختر ٥ عينات رسمية سعة ٢ مل مع قسيمة استرداد بقيمة ١٠٠٪ تخصم مباشرة من طلبك التالي."
-              : "Curate 5 official 2ml atomizers with a 100% redeemable voucher toward any full bottle acquisition."}
+              ? "اطلع على مجموعات العينات المتاحة حالياً لتجربة العطور قبل اختيار الزجاجة الكاملة."
+              : "Check currently available discovery sets to sample fragrances before choosing a full bottle."}
           </p>
         </div>
 

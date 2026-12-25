@@ -53,6 +53,24 @@ describe("environment boundaries", () => {
     expect(() => assertRuntimeEnvironment()).toThrow("CORS_ORIGIN");
   });
 
+  it("requires the configured Supabase host for production database traffic", () => {
+    validLocal();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("CORS_ORIGIN", "https://shop.example.test");
+    vi.stubEnv("SENDGRID_API_KEY", "SG.fixture");
+    expect(() => assertRuntimeEnvironment()).toThrow("Production DATABASE_URL must target Supabase PostgreSQL");
+
+    vi.stubEnv("DATABASE_URL", "postgresql://fixture:fixture@aws-0-eu-west-1.pooler.supabase.com:6543/postgres");
+    expect(() => assertRuntimeEnvironment()).toThrow("pgbouncer=true");
+
+    vi.stubEnv("DATABASE_URL", "postgresql://fixture:fixture@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=disable");
+    expect(() => assertRuntimeEnvironment()).toThrow("sslmode=disable");
+
+    vi.stubEnv("DATABASE_URL", "postgresql://fixture:fixture@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=require");
+    expect(assertRuntimeEnvironment()).toBe("production");
+  });
+
   it("requires live payment and mail credentials when production payments are enabled", () => {
     validLocal();
     vi.stubEnv("NODE_ENV", "production");
@@ -83,6 +101,7 @@ describe("environment boundaries", () => {
 
     vi.stubEnv("VERCEL_ENV", "production");
     vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("DATABASE_URL", "postgresql://fixture:fixture@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?pgbouncer=true");
     vi.stubEnv("CORS_ORIGIN", "https://shop.example.test");
     vi.stubEnv("STOREFRONT_URL", "https://shop.example.test");
     vi.stubEnv("SENDGRID_API_KEY", "SG.fixture");

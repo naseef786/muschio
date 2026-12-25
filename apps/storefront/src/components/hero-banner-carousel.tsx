@@ -11,6 +11,7 @@ function BannerSlideTrack({
   variant,
   locale,
   usePrimaryHeading,
+  matchSlideHeights,
   className,
   autoplay,
   intervalMs,
@@ -25,6 +26,7 @@ function BannerSlideTrack({
   variant: "desktop" | "mobile";
   locale: "en" | "ar";
   usePrimaryHeading: boolean;
+  matchSlideHeights: boolean;
   className: string;
   autoplay: boolean;
   intervalMs: number;
@@ -200,6 +202,7 @@ function BannerSlideTrack({
   if (total === 0) return null;
 
   const activeSlide = slides[safeIndex]!;
+  const stretchSlides = matchSlideHeights && total > 1;
 
   const slideWidthClass = usePeekCards
     ? "w-[88%] sm:w-[70%] lg:w-[calc(50%-8px)] shrink-0 snap-start"
@@ -289,12 +292,13 @@ function BannerSlideTrack({
         }`}
       >
         {slides.map((slide, idx) => (
-          <div key={slide.id || idx} className={slideWidthClass}>
+          <div key={slide.id || idx} className={`${slideWidthClass}${stretchSlides ? " grid" : ""}`}>
             <CampaignBannerView
               banner={slide}
               variant={variant}
               locale={locale}
               usePrimaryHeading={usePrimaryHeading && idx === 0}
+              fillSlide={stretchSlides}
               defaultCtaEn={defaultCtaEn}
               defaultCtaAr={defaultCtaAr}
               defaultCtaUrl={defaultCtaUrl}
@@ -407,6 +411,7 @@ export function HeroBannerCarousel({
         variant="desktop"
         locale={locale}
         usePrimaryHeading={isPrimaryHero && desktopSlides.length > 0}
+        matchSlideHeights={isPrimaryHero}
         autoplay={autoplay}
         intervalMs={intervalMs}
         carouselMode={carouselMode}
@@ -422,6 +427,7 @@ export function HeroBannerCarousel({
         variant="mobile"
         locale={locale}
         usePrimaryHeading={isPrimaryHero && desktopSlides.length === 0}
+        matchSlideHeights={isPrimaryHero}
         autoplay={autoplay}
         intervalMs={intervalMs}
         carouselMode={carouselMode}

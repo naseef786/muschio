@@ -27,6 +27,7 @@ describe("storefront admin proxy RBAC policy", () => {
       "SUPER_ADMIN",
     ]);
     expect(getRequiredAdminRoles("GET", ["admin", "audit-logs"])).toEqual(["SUPER_ADMIN"]);
+    expect(getRequiredAdminRoles("POST", ["admin", "maintenance"])).toEqual(["SUPER_ADMIN"]);
     expect(getRequiredAdminRoles("POST", ["admin", "future-sensitive-route"])).toEqual([
       "SUPER_ADMIN",
     ]);

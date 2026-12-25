@@ -583,8 +583,8 @@ export default function AIScentDiscoveryPage(
           </h4>
           <p className="text-xs text-luxury-muted max-w-lg">
             {c(
-              "Curate a 5 x 2ml discovery box for 280 AED with a 100% redeemable voucher credited towards your full bottle.",
-              "صمم صندوق عيناتك المكون من ٥ عينات بـ ٢٨٠ درهم مع قسيمة شرائية مستردة بالكامل بنفس القيمة.",
+              "View currently available discovery sets, pricing, and any active promotion terms before choosing a full bottle.",
+              "اطلع على مجموعات العينات المتاحة حالياً والأسعار وشروط العروض الفعّالة قبل اختيار زجاجة كاملة.",
             )}
           </p>
         </div>

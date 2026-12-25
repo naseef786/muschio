@@ -26,6 +26,7 @@ import {
   AdminService,
   SearchService,
   SettingsService,
+  MaintenanceService,
   ReviewsService,
   ReturnsService,
   AuditService,
@@ -52,6 +53,7 @@ import {
   GuestRecoveryRequestSchema,
   GuestRecoveryVerifySchema,
   StorefrontPolicyConfigSchema,
+  MaintenanceModeInputSchema,
 } from "@muschio/types";
 import { EmailService } from "@/lib/email-service";
 import { WhatsAppService } from "@/lib/whatsapp-service";
@@ -341,6 +343,10 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     const adminAuthError = await authorizeAdminRequest(req, route);
     if (adminAuthError) return adminAuthError;
 
+    if (path === "admin/maintenance") {
+      return success(await MaintenanceService.getStatus());
+    }
+
     if (path === "admin/customers/search") {
       const email = (url.searchParams.get("email") || "").trim().toLowerCase().slice(0, 254);
       if (!email) return error("INVALID_INPUT", "Customer email is required", 400);
@@ -579,6 +585,10 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     }
 
     // 5. Discovery Sets
+    if (path === "discovery-sets/offer") {
+      const offer = await DiscoverySetService.getDiscoverySetOffer();
+      return success(offer);
+    }
     if (path === "discovery-sets/samples") {
       const samples = await DiscoverySetService.getAvailableSampleVials();
       return success(samples);
@@ -1711,9 +1721,23 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     return error("NOT_FOUND", `Endpoint /api/v1/${path} not found`, 404);
   } catch (err: any) {
     console.error("Storefront API Route GET Error:", err);
+    const msg = String(err?.message || "");
+    const isDbOutage =
+      err?.code === "P1001" ||
+      err?.code === "P1002" ||
+      err?.code === "P1008" ||
+      err?.code === "P1017" ||
+      err?.code === "P2021" ||
+      err?.code === "P2022" ||
+      msg.includes("Can't reach database server") ||
+      msg.includes("ECONNREFUSED") ||
+      msg.includes("Connection terminated");
+    if (isDbOutage) {
+      return error("SERVICE_UNAVAILABLE", "The storefront service is temporarily unavailable.", 503);
+    }
     const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
     const code = err?.code || (status === 500 ? "INTERNAL_ERROR" : "REQUEST_FAILED");
-    return error(code, err?.message || "Internal server error", status);
+    return error(code, status >= 500 && !err?.statusCode ? "Internal server error" : (msg || "Internal server error"), status);
   }
 }
 
@@ -1733,6 +1757,13 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
 
     const adminAuthError = await authorizeAdminRequest(req, route);
     if (adminAuthError) return adminAuthError;
+
+    if (path === "admin/maintenance") {
+      const parsed = MaintenanceModeInputSchema.safeParse(body);
+      if (!parsed.success) return error("INVALID_INPUT", "enabled must be a boolean", 400);
+      const admin = await verifyAdminAuth(req);
+      return success(await MaintenanceService.setManualEnabled(parsed.data.enabled, admin!.id));
+    }
 
     // 1. Guest Session
     if (path === "search/record") {
@@ -4018,6 +4049,12 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       revalidateCatalogPaths();
       return success(reordered);
     }
+    if (path === "admin/sections") {
+      if (!body?.sectionType) return error("VALIDATION_ERROR", "sectionType is required", 400);
+      const upserted = await BannerService.upsertSection(body);
+      revalidateCatalogPaths();
+      return success(upserted);
+    }
     if (route[0] === "admin" && route[1] === "sections" && route[2]) {
       const sectionType = route[2] as any;
       if (route[3] === "toggle") {
@@ -4893,16 +4930,26 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ route: 
       return success(updated);
     }
 
-    // 5. Admin Toggle / Update Section
+    // 5. Admin Toggle / Update / Create Section
+    if (route[0] === "admin" && route[1] === "sections" && !route[2]) {
+      const admin = await verifyAdminAuth(req);
+      if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
+      if (!body?.sectionType) return error("VALIDATION_ERROR", "sectionType is required", 400);
+      const upserted = await BannerService.upsertSection(body);
+      revalidateCatalogPaths();
+      return success(upserted);
+    }
     if (route[0] === "admin" && route[1] === "sections" && route[2]) {
       const admin = await verifyAdminAuth(req);
       if (!admin) return error("UNAUTHORIZED", "Valid administrator authentication token is required", 401);
       const sectionType = route[2] as any;
       if (route[3] === "toggle") {
         const toggled = await BannerService.toggleSection(sectionType);
+        revalidateCatalogPaths();
         return success(toggled);
       }
       const upserted = await BannerService.upsertSection({ sectionType, ...body });
+      revalidateCatalogPaths();
       return success(upserted);
     }
 
@@ -5659,6 +5706,12 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ route:
       await prisma.voucherRedemption.deleteMany({ where: { voucherId: route[2] } }).catch(() => null);
       await prisma.voucher.delete({ where: { id: route[2] } });
       return success({ success: true, deleted: route[2] });
+    }
+
+    // 15. Admin Delete Homepage Section
+    if (route[0] === "admin" && route[1] === "sections" && route[2]) {
+      const deleted = await BannerService.deleteSection(route[2] as any);
+      return success(deleted);
     }
 
     return error("NOT_FOUND", `Endpoint /api/v1/${route.join("/")} not found`, 404);

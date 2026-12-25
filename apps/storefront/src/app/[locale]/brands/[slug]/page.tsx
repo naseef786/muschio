@@ -5,7 +5,6 @@ import { notFound, permanentRedirect } from "next/navigation";
 import { Link } from "../../../../navigation";
 import { ProductCard } from "../../../../components/product-card";
 import { Globe, ShieldCheck } from "lucide-react";
-import { muschioApi } from "../../../../lib/api";
 import { CatalogService } from "@muschio/api";
 import { buildLocalizedMetadata } from "../../../../lib/page-metadata";
 import { resolveBrandSlug } from "../../../../lib/seo-redirects";
@@ -68,18 +67,16 @@ export default async function BrandDetailPage(
   const cleanSlug = slug.trim();
 
   let brand: any = null;
+  let dbUnavailable = false;
   try {
     brand = await getBrandBySlug(cleanSlug);
   } catch (err) {
-    console.warn("Direct CatalogService.getBrandBySlug error, falling back to API:", err);
+    console.error("Direct CatalogService.getBrandBySlug error:", err);
+    dbUnavailable = true;
   }
 
-  if (!brand) {
-    try {
-      brand = await muschioApi.getBrandBySlug(cleanSlug);
-    } catch (err) {
-      console.warn("muschioApi.getBrandBySlug error:", err);
-    }
+  if (dbUnavailable) {
+    throw new Error("Brand directory is temporarily unavailable.");
   }
 
   if (!brand) {
@@ -178,8 +175,8 @@ export default async function BrandDetailPage(
           <div className="py-16 text-center border border-luxury-border bg-luxury-surface">
             <p className="text-sm text-luxury-muted font-sans">
               {c(
-                "New creations from this house are currently in climate-controlled transit.",
-                "إصدارات جديدة من هذه الدار قيد الشحن والتبريد حالياً.",
+                "No published fragrances from this brand are currently available.",
+                "لا توجد عطور منشورة لهذه الدار حالياً.",
               )}
             </p>
           </div>

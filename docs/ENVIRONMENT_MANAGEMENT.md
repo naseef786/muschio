@@ -2,7 +2,7 @@
 
 ## Outcome and scope
 
-The three runtimes now have separate ignored local configuration. The approved existing PostgreSQL database remains shared; no database migration or data cleanup was performed. The Next storefront also hosts a large `/api/v1` route that imports `@muschio/api`, so it legitimately needs server-only database, authentication, payment, and mail variables. The standalone Vite admin uses same-origin `/api/v1` and the local Vite proxy points to the storefront on port 3000. The Express API on port 4000 is a second API entry point, not the target of the local admin proxy.
+The three runtimes have separate ignored local configuration. The repository targets Supabase PostgreSQL; ignored local files and hosting variables must be updated separately. No database migration or data cleanup was performed. The Next storefront also hosts a large `/api/v1` route that imports `@muschio/api`, so it legitimately needs server-only database, authentication, payment, and mail variables. The standalone Vite admin uses same-origin `/api/v1` and the local Vite proxy points to the storefront on port 3000. The Express API on port 4000 is a second API entry point, not the target of the local admin proxy.
 
 Before: the API runtime read `apps/api/.env` by working directory, its `.env.local` was ignored by the loader, both frontends lacked `.env.local`, the admin production file contained a localhost API URL that the code did not use, and `next build` could load private values from `apps/storefront/.env.production`. The API `.env.local`, API `.env.production`, and storefront `.env.production` held the same 18 core values; API `.env` added Stripe test settings. The env files are Git-ignored. The local storefront therefore had no deterministic configuration while its production-mode build had production-looking configuration.
 
@@ -40,8 +40,8 @@ The table covers variables consumed by source or Prisma schema. `L` means local 
 | Variable(s) | Owner / purpose | Private? | Required and validation / default | Source / phase |
 | --- | --- | --- | --- | --- |
 | `APP_ENV`, `VERCEL_ENV`, `NODE_ENV` | API/server deployment identity | no | `APP_ENV` local/preview/production; Vercel production identifies deployment; Node uses standard values | L/H, R |
-| `DATABASE_URL` | API + Next embedded API, pooled PostgreSQL | yes | required at runtime, valid PostgreSQL URL; no fallback except Vitest/build placeholder | L/H, R |
-| `DIRECT_URL` | Prisma CLI direct connection | yes | required for schema/migration commands; never run destructive commands on shared DB | API `.env`/H, CLI |
+| `DATABASE_URL` | API + Next embedded API, Supabase transaction pooler | yes | required at runtime; production host must be Supabase; use port 6543 with `pgbouncer=true` and `sslmode=require` | L/H, R |
+| `DIRECT_URL` | Prisma CLI, Supabase session pooler or direct connection | yes | required for schema/migration commands; use port 5432 and never run destructive commands on a shared DB | API `.env`/H, CLI |
 | `PORT` | Express listen port; Next SSR fallback | no | optional, 1–65535; defaults 4000 for Express, 3000 for Next fallback | L/H, R |
 | `API_URL` | Next server-side API destination | no | optional; local same-origin explicit, otherwise Next resolver fallback | L/H, R |
 | `NEXT_PUBLIC_API_URL` | Next browser/server API base | no | local `/api/v1`; browser same-origin by default | L/H, B/R |
@@ -71,7 +71,7 @@ Legacy root `.env.example` also names `REDIS_URL`, `DEEPSEEK_*`, `TABBY_*`, `TAM
 
 ## Shared database, tests, and external services
 
-The database provider, URL target, Prisma client, and schema were not changed. Ordinary Vitest runs route any accidental Prisma use to a localhost placeholder and database-backed specs skip unless `RUN_DATABASE_INTEGRATION_TESTS=true`. The destructive main seed rejects shared/remote database hosts and requires a separate explicit flag. Do not run `prisma db push`, `migrate dev`, `migrate deploy`, reset, or either seed against the shared database without a separately reviewed change plan. Do not change global admin payment/delivery settings during local tests.
+The Prisma client and schema remain in place, and the repository now targets Supabase PostgreSQL. Ordinary Vitest runs route any accidental Prisma use to a localhost placeholder and database-backed specs skip unless `RUN_DATABASE_INTEGRATION_TESTS=true`. The destructive main seed rejects shared/remote database hosts and requires a separate explicit flag. Do not run `prisma db push`, `migrate dev`, `migrate deploy`, reset, or either seed against a shared database without a separately reviewed change plan. Do not change global admin payment/delivery settings during local tests.
 
 Stripe test keys prevent live charges, but they do **not** isolate database orders, inventory, reports, or fulfillment. Admin payment settings use a separate local/preview BusinessEvent aggregate; production continues to read `payment_settings`, so a local admin toggle cannot change production payment availability. Other settings remain shared. There is no persisted test/live provenance on orders and no guaranteed exclusion of test transactions from reports. Accordingly, payment lifecycle E2E, refunds, inventory, returns, and production fulfillment were not exercised against the shared database. A schema and workflow design is needed before claiming full end-to-end isolation. Webhooks already verify signatures and event livemode against the configured key, but shared-db provenance remains a blocker.
 

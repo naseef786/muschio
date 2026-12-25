@@ -21,7 +21,6 @@ import { AuthModal } from "../../components/auth-modal";
 import { generateOrganizationJsonLd, generateWebSiteJsonLd, safeJsonLd } from "../../lib/seo";
 import { CatalogService, NotesService, SettingsService } from "@muschio/api";
 import { SITE_URL } from "../../lib/site-url";
-import { muschioApi } from "../../lib/api";
 import { Figtree, Cairo } from "next/font/google";
 import "../globals.css";
 
@@ -166,17 +165,20 @@ export default async function RootLayout(
 
   let liveBrands: any[] = [];
   let liveNotes: any[] = [];
+  let liveScentProfiles: any[] = [];
   let liveSettings: any = null;
   let liveDesignConfig: any = null;
   try {
-    const [b, n, s, d] = await Promise.all([
-      CatalogService.getBrands().catch(() => muschioApi.getBrands()),
-      NotesService.getNotes({ limit: 6 }).then((res: any) => res?.items || res || []).catch(() => muschioApi.getNotes({ limit: 6 })),
+    const [b, n, sp, s, d] = await Promise.all([
+      CatalogService.getBrands().catch(() => null),
+      NotesService.getNotes({ limit: 6 }).then((res: any) => res?.items || res || []).catch(() => null),
+      CatalogService.getScentProfiles().catch(() => null),
       SettingsService.getSettings().catch(() => null),
       SettingsService.getPublishedDesignConfig().catch(() => null),
     ]);
     liveBrands = Array.isArray(b) ? b : [];
     liveNotes = Array.isArray(n) ? n : [];
+    liveScentProfiles = Array.isArray(sp) ? sp : [];
     liveSettings = s;
     liveDesignConfig = d;
   } catch (err) {
@@ -202,12 +204,12 @@ export default async function RootLayout(
             <StorefrontDesignProvider initialConfig={liveDesignConfig}>
               <AuthProvider>
                 <CurrencyProvider>
-                  <CartProvider freeShippingThreshold={liveSettings?.freeShippingThreshold || 500}>
+                  <CartProvider freeShippingThreshold={liveSettings?.freeShippingThreshold || 0}>
                     <WishlistProvider>
                       <CompareProvider>
                         <SupportProvider>
                           <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:bg-luxury-surface focus:p-4">{locale === "ar" ? "انتقل إلى المحتوى" : "Skip to content"}</a>
-                          <Header locale={locale as Locale} initialBrands={liveBrands} initialNotes={liveNotes} initialSettings={liveSettings} />
+                          <Header locale={locale as Locale} initialBrands={liveBrands} initialNotes={liveNotes} initialScentProfiles={liveScentProfiles} initialSettings={liveSettings} />
                           <main id="main-content" className="flex-1 w-full max-w-full overflow-x-hidden">{children}</main>
                           <NewsletterSection locale={locale as Locale} footerDesign={liveDesignConfig?.footer} />
                           <Footer locale={locale as Locale} brands={liveBrands} settings={liveSettings} footerDesign={liveDesignConfig?.footer} />

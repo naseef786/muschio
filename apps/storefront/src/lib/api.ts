@@ -155,9 +155,10 @@ function buildApiInit(
     },
     ...(secured ||
     options?.cache === "no-store" ||
+    options?.next === undefined ||
     (options?.method && options.method !== "GET")
       ? { cache: "no-store" as const }
-      : { next: { revalidate: 60 } }),
+      : {}),
     signal: options?.signal ?? AbortSignal.timeout(timeoutMs),
   };
 }
@@ -285,7 +286,10 @@ function normalizeRawStorefrontProduct(raw: any): StorefrontProduct {
       : (v.salePrice ? Number(v.salePrice) : (v.compareAtPrice && v.compareAtPrice > v.price ? Number(v.price) : null));
     const hasDisc = rawDisc !== null && rawDisc > 0 && rawDisc < regPrice;
     const sellingPrice = hasDisc ? rawDisc! : (Number(v.price) || regPrice);
-    const stock = Number(v.stock ?? v.stockQuantity ?? v.availableQuantity ?? 25);
+    const stockRaw = v.stock ?? v.stockQuantity ?? v.availableQuantity;
+    const stock = stockRaw !== undefined && stockRaw !== null && Number.isFinite(Number(stockRaw))
+      ? Math.max(0, Number(stockRaw))
+      : 0;
 
     return {
       id: String(v.id || `v-${idx}`),
@@ -491,33 +495,57 @@ export const muschioApi = {
 
   // Scent Profiles
   async getScentProfiles(): Promise<any[] | null> {
-    try {
-      const result = await apiRequest<any[]>("/scent-profiles");
-      if (Array.isArray(result) && result.length > 0) return result;
-    } catch {
-      // Fallback
-    }
-    return [];
+    const result = await apiRequest<any[]>("/scent-profiles", { cache: "no-store" });
+    return Array.isArray(result) ? result : null;
   },
 
   async getScentProfileBySlug(slug: string): Promise<any | null> {
-    return apiRequest<any>(`/scent-profiles/${slug}`);
+    return apiRequest<any>(`/scent-profiles/${slug}`, { cache: "no-store" });
   },
 
   async getProductsByScentProfile(slug: string): Promise<any | null> {
-    return apiRequest<any>(`/scent-profiles/${slug}/products`);
+    return apiRequest<any>(`/scent-profiles/${slug}/products`, { cache: "no-store" });
+  },
+
+  // Discovery Set Authoritative Offer
+  async getDiscoverySetOffer(): Promise<{
+    available: boolean;
+    requiredCount: number;
+    product: {
+      id: string;
+      slug: string;
+      nameEn: string;
+      nameAr: string;
+      descriptionEn: string;
+      descriptionAr: string;
+      brandName: string;
+      images: string[];
+    } | null;
+    variant: {
+      id: string;
+      sku: string;
+      price: number;
+      compareAtPrice: number | null;
+      currency: "AED";
+      stock: number;
+    } | null;
+    voucher: {
+      active: boolean;
+      value: number;
+      currency: "AED";
+      descriptionEn: string | null;
+      descriptionAr: string | null;
+    } | null;
+    sampleCount: number;
+  } | null> {
+    return apiRequest<any>("/discovery-sets/offer", { cache: "no-store" });
   },
 
   // Notes
   async getNotes(params?: Record<string, any>): Promise<Note[] | null> {
-    try {
-      const query = params ? new URLSearchParams(params).toString() : "";
-      const result = await apiRequest<Note[]>(`/notes${query ? `?${query}` : ""}`);
-      if (Array.isArray(result) && result.length > 0) return result;
-    } catch {
-      // Fallback
-    }
-    return [];
+    const query = params ? new URLSearchParams(params).toString() : "";
+    const result = await apiRequest<Note[]>(`/notes${query ? `?${query}` : ""}`, { cache: "no-store" });
+    return Array.isArray(result) ? result : null;
   },
 
   async getNoteBySlug(slug: string): Promise<Note | null> {
@@ -531,13 +559,8 @@ export const muschioApi = {
 
   // Brands
   async getBrands(): Promise<any[] | null> {
-    try {
-      const result = await apiRequest<any[]>("/brands");
-      if (Array.isArray(result) && result.length > 0) return result;
-    } catch {
-      // Fallback
-    }
-    return [];
+    const result = await apiRequest<any[]>("/brands", { cache: "no-store" });
+    return Array.isArray(result) ? result : null;
   },
 
   async getBrandBySlug(slug: string): Promise<any | null> {

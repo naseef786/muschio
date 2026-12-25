@@ -13,7 +13,19 @@ export function assertRuntimeEnvironment(options: { requireCors?: boolean } = {}
   if (!process.env.DATABASE_URL) errors.push("DATABASE_URL is required");
   else {
     try {
-      if (!/^postgres(ql)?:$/.test(new URL(process.env.DATABASE_URL).protocol)) throw new Error();
+      const databaseUrl = new URL(process.env.DATABASE_URL);
+      if (!/^postgres(ql)?:$/.test(databaseUrl.protocol)) throw new Error();
+      if (mode === "production" && !/(^|\.)supabase\.(co|com)$/i.test(databaseUrl.hostname)) {
+        errors.push("Production DATABASE_URL must target Supabase PostgreSQL");
+      }
+      if (mode === "production" && /(^|\.)supabase\.(co|com)$/i.test(databaseUrl.hostname)) {
+        if (databaseUrl.port === "6543" && databaseUrl.searchParams.get("pgbouncer") !== "true") {
+          errors.push("Production Supabase transaction pooler URL (port 6543) must include pgbouncer=true");
+        }
+        if (databaseUrl.searchParams.get("sslmode") === "disable") {
+          errors.push("Production Supabase DATABASE_URL cannot set sslmode=disable");
+        }
+      }
     } catch { errors.push("DATABASE_URL must be a PostgreSQL URL"); }
   }
   if (process.env.APP_ENV && !["local", "preview", "production"].includes(process.env.APP_ENV)) errors.push("APP_ENV must be local, preview, or production");

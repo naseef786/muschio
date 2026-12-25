@@ -27,6 +27,7 @@ export { CloudinaryService } from "./services/cloudinary.service";
 export { AdminService } from "./services/admin.service";
 export { SearchService } from "./services/search.service";
 export { SettingsService } from "./services/settings.service";
+export { MaintenanceService } from "./services/maintenance.service";
 export { ReviewsService } from "./services/reviews.service";
 export { ReturnsService } from "./services/returns.service";
 export { AuditService } from "./services/audit.service";

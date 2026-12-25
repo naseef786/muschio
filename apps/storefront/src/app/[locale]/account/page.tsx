@@ -290,12 +290,12 @@ export default function AccountPage(
               <p className="text-xs text-luxury-text leading-relaxed">
                 {user.tier === "GOLD_SILLAGE"
                   ? c(
-                      "Complimentary climate-controlled UAE courier on all orders, private batch reserve priority, and dedicated advisor support.",
-                      "شحن مبرد مجاني داخل الإمارات لكافة الطلبات، وأولوية حجز الدفعات الخاصة، ودعم مخصص.",
+                      "Priority advisor support and access to published member benefits.",
+                      "دعم مخصص والوصول إلى مزايا العضوية المنشورة.",
                     )
                   : c(
-                      "Earn 5% Olfactory Loyalty credits on every order, request return support, and receive priority dispatch.",
-                      "اكسب ٥٪ رصيد ولاء عطري على كل طلب، واطلب دعم الإرجاع، واحصل على أولوية في التجهيز.",
+                      "Earn Olfactory Loyalty credits under active program terms and submit return requests.",
+                      "اكسب رصيد الولاء العطري وفق شروط البرنامج الفعّال وقدّم طلبات الإرجاع.",
                     )}
               </p>
             </div>
@@ -814,7 +814,7 @@ export default function AccountPage(
               {c("Discovery Sets", "صناديق العينات")}
             </span>
             <span className="text-[11px] text-accent font-medium">
-              {c("5 x 2ml Boxes", "٥ عينات بـ ٢٨٠ د.إ")} →
+              {c("Check Availability", "اطلع على التوفر")} →
             </span>
           </div>
         </Link>

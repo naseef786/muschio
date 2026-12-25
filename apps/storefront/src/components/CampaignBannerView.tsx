@@ -118,6 +118,7 @@ export function CampaignBannerView({
   variant,
   locale,
   usePrimaryHeading = false,
+  fillSlide = false,
   defaultCtaEn = "Explore Now",
   defaultCtaAr = "استكشف الآن",
   defaultCtaUrl = "/shop",
@@ -131,6 +132,7 @@ export function CampaignBannerView({
   variant: "desktop" | "mobile";
   locale: "en" | "ar";
   usePrimaryHeading?: boolean;
+  fillSlide?: boolean;
   defaultCtaEn?: string;
   defaultCtaAr?: string;
   defaultCtaUrl?: string;
@@ -351,7 +353,7 @@ export function CampaignBannerView({
           } ${desktopImgPos === "LEFT" ? "lg:order-1" : "lg:order-2"}`;
 
   const gridClass = stacked
-    ? "relative"
+    ? fillSlide ? "relative grid" : "relative"
     : textAbove || textBelow
       ? "flex flex-col"
       : "grid grid-cols-1 lg:grid-cols-12";
@@ -383,7 +385,7 @@ export function CampaignBannerView({
         />
       )}
 
-      <div className={gridClass}>
+      <div className={fillSlide ? `${gridClass} grow` : gridClass}>
         {!showHeadline && usePrimaryHeading && (
           <h1 className="sr-only">{rawTitle.replace("|", " ")}</h1>
         )}
@@ -433,7 +435,7 @@ export function CampaignBannerView({
           </div>
         )}
 
-        <div className={`flex flex-col ${mediaColumnClass}`}>
+        <div className={`flex flex-col ${fillSlide && (textAbove || textBelow) ? "grow" : ""} ${mediaColumnClass}`}>
           {renderButtons("ABOVE_IMAGE")}
           <div className={`relative flex-1 bg-luxury-surface2/30 ${sizeClass}`} style={frameStyle}>
             <Image
@@ -461,7 +463,7 @@ export function CampaignBannerView({
     </>
   );
 
-  const containerClass = `relative block overflow-hidden group ${SURFACE_CLASSES[surfaceTone]} ${RADIUS_CLASSES[borderRadius]} ${
+  const containerClass = `relative ${fillSlide ? "flex flex-col" : "block"} overflow-hidden group ${SURFACE_CLASSES[surfaceTone]} ${RADIUS_CLASSES[borderRadius]} ${
     showBorder ? "border border-luxury-border" : ""
   } ${outerClassName}`;
 

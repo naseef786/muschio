@@ -3,7 +3,6 @@
 import React, { useEffect, useRef, useState, useMemo } from "react";
 import Image from "next/image";
 import { Link, usePathname, useRouter } from "../navigation";
-import { DEFAULT_SCENT_PROFILES } from "@muschio/types";
 import {
   Search,
   ShoppingBag,
@@ -89,11 +88,13 @@ export function Header({
   locale,
   initialBrands = [],
   initialNotes = [],
+  initialScentProfiles = [],
   initialSettings,
 }: {
   locale: "en" | "ar";
   initialBrands?: any[];
   initialNotes?: any[];
+  initialScentProfiles?: any[];
   initialSettings?: any;
 }) {
   const ar = locale === "ar";
@@ -273,14 +274,18 @@ export function Header({
       categoryAr: n.categoryAr || undefined,
     }))
   );
+  const [navProfiles, setNavProfiles] = useState<Array<{ slug: string; nameEn: string; nameAr: string; colorHex?: string | null }>>(() =>
+    initialScentProfiles.filter((sp: any) => sp?.slug && sp?.isFeatured !== false)
+  );
 
   useEffect(() => {
-    if (navBrands.length > 0 && navNotes.length > 0) return;
+    if (navBrands.length > 0 && navNotes.length > 0 && navProfiles.length > 0) return;
     let active = true;
     Promise.all([
-      muschioApi.getBrands(),
-      muschioApi.getNotes({ limit: 4 }),
-    ]).then(([brands, notes]) => {
+      navBrands.length === 0 ? muschioApi.getBrands() : Promise.resolve(null),
+      navNotes.length === 0 ? muschioApi.getNotes({ limit: 4 }) : Promise.resolve(null),
+      navProfiles.length === 0 ? muschioApi.getScentProfiles() : Promise.resolve(null),
+    ]).then(([brands, notes, profiles]) => {
       if (!active) return;
       if (Array.isArray(brands) && brands.length > 0) {
         setNavBrands(
@@ -302,11 +307,14 @@ export function Header({
           })),
         );
       }
+      if (Array.isArray(profiles) && profiles.length > 0) {
+        setNavProfiles(profiles.filter((sp: any) => sp?.slug && sp?.isFeatured !== false));
+      }
     });
     return () => {
       active = false;
     };
-  }, [navBrands.length, navNotes.length]);
+  }, [navBrands.length, navNotes.length, navProfiles.length]);
 
   const popularSearches = useMemo(() => {
     return navBrands.slice(0, 5).map((b) => ({
@@ -317,25 +325,28 @@ export function Header({
   }, [navBrands]);
 
   const announcement = {
-    en: (initialSettings?.announcementBarEn || "COMPLIMENTARY UAE DELIVERY ON ORDERS OVER 500 AED · 100% AUTHENTIC LUXURY FRAGRANCES")
+    en: (initialSettings?.announcementBarEn || "")
       .replace(/\bGCC DELIVERY\b/gi, "UAE DELIVERY")
       .replace(/\bGCC\b/g, "UAE")
       .replace(/\bMAISON FLACONS\b/gi, "LUXURY FRAGRANCES")
       .replace(/\bFLACONS\b/gi, "FRAGRANCES"),
-    ar: (initialSettings?.announcementBarAr || "توصيل سريع مجاني داخل الإمارات للطلبات فوق ٥٠٠ د.إ · عطور أصلية ومضمونة ١٠٠٪")
+    ar: (initialSettings?.announcementBarAr || "")
       .replace(/لكافة دول الخليج/g, "داخل الإمارات")
       .replace(/في الخليج/g, "في الإمارات")
       .replace(/دول الخليج/g, "الإمارات"),
   };
-  const freeShippingThreshold = Number(
-    initialSettings?.freeShippingThreshold || 500
+  const freeShippingThreshold = Number(initialSettings?.freeShippingThreshold || 0);
+  const hasAnnouncement = Boolean(
+    (ar ? announcement.ar : announcement.en).trim() ||
+    (cart.itemCount > 0 && freeShippingThreshold > 0),
   );
 
   return (
     <>
-      {/* 1. Restrained Announcement Bar (Adapts when cart has items or shows promo) */}
+      {/* 1. Restrained Announcement Bar (only rendered when published copy or threshold exists) */}
+      {hasAnnouncement && (
       <div className="announcement-bar">
-        {cart.itemCount > 0 ? (
+        {cart.itemCount > 0 && freeShippingThreshold > 0 ? (
           cart.subtotal >= freeShippingThreshold ? (
             <button
               type="button"
@@ -368,6 +379,7 @@ export function Header({
           c(announcement.en, announcement.ar)
         )}
       </div>
+      )}
 
       {/* 2. Compact Sticky Luxury Header */}
       <header className="site-header">
@@ -622,7 +634,8 @@ export function Header({
             </div>
           </div>
 
-          {/* Item 3: Scent Profiles (Mega Dropdown) */}
+          {/* Item 3: Scent Profiles (Mega Dropdown — strictly published backend profiles) */}
+          {navProfiles.length > 0 && (
           <div className="relative group py-1">
             <Link
               href="/#discover-scent"
@@ -635,7 +648,7 @@ export function Header({
             <div className="mega-menu-panel opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-all duration-200 w-[440px] space-y-3 text-start normal-case">
               <span className="eyebrow">{c("Discover Your Scent", "اكتشف عالمك العطري")}</span>
               <div className="grid grid-cols-2 gap-1.5 text-xs">
-                {DEFAULT_SCENT_PROFILES.map((sp) => (
+                {navProfiles.map((sp) => (
                   <Link
                     key={sp.slug}
                     href={`/scent-profile/${sp.slug}`}
@@ -656,6 +669,7 @@ export function Header({
               </Link>
             </div>
           </div>
+          )}
 
           {/* Flat Links with Identical Sizing and Alignment */}
           <div className="relative group py-1">
@@ -981,8 +995,8 @@ export function Header({
 
               <p className="text-[11px] text-center text-luxury-muted">
                 {c(
-                  "100% Authentic Fragrances · United Arab Emirates",
-                  "عطور نيش أصلية ومضمونة ١٠٠٪ · الإمارات العربية المتحدة",
+                  "Muschio · United Arab Emirates",
+                  "موسكيو · الإمارات العربية المتحدة",
                 )}
               </p>
             </div>

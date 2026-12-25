@@ -5,7 +5,7 @@
 ### Prerequisites
 - Node.js v20+ or v22+
 - pnpm v9+ or v10+ (`npm install -g pnpm`)
-- PostgreSQL instance (Neon, Supabase, or local PostgreSQL)
+- Supabase PostgreSQL project or an isolated local PostgreSQL instance
 
 ### Step 1: Install Monorepo Dependencies
 ```powershell
@@ -18,7 +18,19 @@ pnpm env:prepare
 pnpm env:check
 pnpm --filter @muschio/api prisma:generate
 ```
-The approved database is shared. **Do not run `prisma:seed`, `prisma:push`, a reset, or a migration against it.** The main seed now refuses any non-local database and requires an explicit destructive-seed flag. Review [environment management](./docs/ENVIRONMENT_MANAGEMENT.md) before testing commerce workflows.
+Existing ignored local files may still point to a shared database. **Do not run `prisma:seed`, `prisma:push`, a reset, or a migration against it.** The main seed now refuses any non-local database and requires an explicit destructive-seed flag. Review [environment management](./docs/ENVIRONMENT_MANAGEMENT.md) before testing commerce workflows.
+
+### Supabase connection setup
+
+The API and server-side storefront use Prisma against the same Supabase PostgreSQL database. Configure `DATABASE_URL` with the Supabase transaction pooler (port 6543, `pgbouncer=true`, `sslmode=require`) for runtime traffic. Configure `DIRECT_URL` with the session pooler (port 5432) for Prisma migration tooling; a direct URL also works where IPv6 is available. Copy the exact hosts and usernames from the Supabase project Connect dialog. Keep both values private and set them separately in each deployed service. Replace any stale database URLs in ignored local files before using `pnpm env:prepare`, which preserves existing secret values.
+
+The browser does not use the Supabase Data API. Disable it before creating application tables, or configure grants and row-level security for every exposed table. Keep authentication and commerce authorization in the existing API.
+
+A fresh Supabase project has no Muschio tables or catalog data until an approved schema setup and import occur. Do not switch live traffic to an empty database. Before any production schema change, reconcile Prisma migration history, rehearse against an isolated database, back up the target, and use `prisma migrate status` to verify the planned state. Production migration, data import, hosting changes, and deployment require separate approval.
+
+### Maintenance mode
+
+In production, customer pages and shopping API requests show a 503 maintenance response if the database is unreachable, no products are published, or a super admin enables manual maintenance in **Admin → Settings**. Admin pages and routes remain available, as do signed provider webhooks and internal notification processing. The manual switch is stored in the `BusinessEvent` ledger with an admin audit entry; it requires a working database and admin sign-in. Turning manual maintenance off does not override an unavailable database or empty catalog. New requests check `/api/maintenance-status` with a five-second per-instance cache to limit database use and allow changes to propagate quickly.
 
 ### Step 3: Run Development Servers
 ```powershell
@@ -128,7 +140,7 @@ for the billing fonts and wordmark from `apps/api/assets` and PDFKit's
 
 Before deploying the current changes to production:
 
-1. **Pre-migration backup / Neon branch**: Create a point-in-time snapshot or Neon branch backup before applying schema changes.
+1. **Pre-migration backup / isolated database**: Back up the target and rehearse changes against a separate staging database before applying schema changes.
 2. **Apply pending migrations first**:
    - `20261210000000_add_product_seo_metadata`
    - `20261210010000_add_brand_seo_metadata`

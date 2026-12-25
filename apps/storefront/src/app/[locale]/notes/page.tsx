@@ -37,6 +37,7 @@ export default function NotesIndexPage(
 
   const [notes, setNotes] = useState<LiveNote[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
 
@@ -44,9 +45,15 @@ export default function NotesIndexPage(
     let active = true;
     muschioApi.getNotes({ limit: 100 }).then((data) => {
       if (!active) return;
-      if (Array.isArray(data)) {
+      if (data === null) {
+        setLoadError(true);
+      } else {
         setNotes(data as any);
       }
+      setLoading(false);
+    }).catch(() => {
+      if (!active) return;
+      setLoadError(true);
       setLoading(false);
     });
     return () => {
@@ -144,11 +151,20 @@ export default function NotesIndexPage(
         </div>
       </div>
 
-      {/* 3. Notes Grid (Level Shoes Clean Card Hierarchy) */}
+      {/* 3. Notes Grid */}
       {loading ? (
         <div className="py-24 flex flex-col items-center justify-center text-xs text-luxury-muted space-y-3">
           <Loader2 size={24} className="animate-spin text-accent" />
-          <span>{c("Loading olfactory library from backend database…", "جاري تحميل المكتبة العطرية من قاعدة البيانات…")}</span>
+          <span>{c("Loading olfactory library…", "جاري تحميل المكتبة العطرية…")}</span>
+        </div>
+      ) : loadError ? (
+        <div className="py-16 text-center space-y-2 border border-luxury-border bg-luxury-surface p-8">
+          <h2 className="font-serif text-xl text-luxury-text font-normal">
+            {c("Notes Library Temporarily Unavailable", "مكتبة النوتات غير متاحة مؤقتاً")}
+          </h2>
+          <p className="text-xs text-luxury-muted">
+            {c("Please try again shortly.", "يرجى المحاولة مرة أخرى بعد قليل.")}
+          </p>
         </div>
       ) : filteredNotes.length === 0 ? (
         <div className="py-16 text-center text-xs text-luxury-muted">
@@ -157,10 +173,8 @@ export default function NotesIndexPage(
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
           {filteredNotes.map((note) => {
-            const image =
-              note.heroImageUrl ||
-              "https://images.unsplash.com/photo-1547887537-6158d64c35b3?auto=format&fit=crop&w=800&q=80";
-            const perfumesCount = note.featuredProductCount ?? 1;
+            const image = note.heroImageUrl || null;
+            const perfumesCount = typeof note.featuredProductCount === "number" ? note.featuredProductCount : null;
             const slug = note.slugEn;
 
             return (
@@ -169,6 +183,7 @@ export default function NotesIndexPage(
                 href={`/notes/${encodeURIComponent(slug)}`}
                 className="group border border-luxury-border bg-luxury-surface flex flex-col justify-between hover:border-luxury-borderBold transition-all"
               >
+                {image && (
                 <div className="relative aspect-[4/3] w-full bg-luxury-surface2 border-b border-luxury-border overflow-hidden">
                   <Image
                     src={image}
@@ -183,11 +198,12 @@ export default function NotesIndexPage(
                     </span>
                   )}
                 </div>
+                )}
 
                 <div className="p-3.5 sm:p-5 flex-1 flex flex-col justify-between space-y-3 sm:space-y-4">
                   <div>
                     <span className="text-[9px] sm:text-[10px] font-sans uppercase tracking-[0.12em] text-luxury-muted block truncate">
-                      {isAr ? (note.categoryAr || "خلاصة طبيعية") : (note.categoryEn || "Natural Extract")}
+                      {isAr ? (note.categoryAr || "") : (note.categoryEn || "")}
                     </span>
                     <h3 className="font-serif text-sm sm:text-lg text-luxury-text font-normal group-hover:underline mt-1 line-clamp-1">
                       {c(note.nameEn, note.nameAr)}
@@ -198,9 +214,13 @@ export default function NotesIndexPage(
                   </div>
 
                   <div className="pt-3 border-t border-luxury-border flex items-center justify-between text-xs">
-                    <span className="text-accent font-medium">
-                      {perfumesCount} {c("Creations", "عطور")}
-                    </span>
+                    {perfumesCount !== null ? (
+                      <span className="text-accent font-medium">
+                        {perfumesCount} {c("Creations", "عطور")}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
                     <span className="text-luxury-text group-hover:underline flex items-center gap-1">
                       <span>{c("Explore", "استكشف")}</span>
                       <ArrowUpRight size={13} />

@@ -1,5 +1,5 @@
 // Muschio Database Schema — Prisma ORM
-// Configured for PostgreSQL (Neon or local)
+// Configured for PostgreSQL (Supabase or local)
 
 generator client {
   provider      = "prisma-client-js"
