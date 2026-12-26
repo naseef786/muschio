@@ -3,6 +3,7 @@ import createIntlMiddleware from "next-intl/middleware";
 import { getLegacyRedirect } from "./lib/seo-redirects";
 import { routing } from "./routing";
 import { bypassMaintenance, failClosedInProduction } from "./lib/maintenance-gate";
+import { maintenancePage } from "./lib/maintenance-page";
 
 const intlMiddleware = createIntlMiddleware(routing);
 let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
@@ -84,16 +85,6 @@ async function maintenanceEnabled(req: NextRequest): Promise<boolean> {
     maintenanceCache = { enabled, expiresAt: Date.now() + 5000 };
     return enabled;
   }
-}
-
-function maintenancePage(pathname: string): string {
-  const arabic = /^\/ar(?:\/|$)/.test(pathname);
-  const title = arabic ? "نعمل على تحديث المتجر" : "We're updating the shop";
-  const message = arabic
-    ? "المتجر غير متاح مؤقتًا. يُرجى العودة قريبًا."
-    : "The shop is temporarily unavailable. Please check back soon.";
-  const contact = arabic ? "تواصل معنا" : "Contact us";
-  return `<!doctype html><html lang="${arabic ? "ar" : "en"}" dir="${arabic ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${title} | Muschio</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f8f5ef;color:#29251f;font-family:Arial,sans-serif;text-align:center;padding:24px;box-sizing:border-box}main{max-width:540px}.brand{font-family:Georgia,serif;font-size:2rem;letter-spacing:.24em;margin-bottom:3rem}h1{font-family:Georgia,serif;font-size:clamp(2rem,6vw,3.2rem);line-height:1.15;margin:0 0 1rem}p{font-size:1.1rem;line-height:1.6;margin:0 0 2rem}a{color:inherit;text-underline-offset:4px;display:inline-block;padding:12px}</style></head><body><main><div class="brand">MUSCHIO</div><h1>${title}</h1><p>${message}</p><a href="mailto:farzeen@muschio.ae">${contact}</a></main></body></html>`;
 }
 
 export default async function middleware(req: NextRequest) {

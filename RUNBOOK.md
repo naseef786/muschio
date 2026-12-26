@@ -32,6 +32,8 @@ A fresh Supabase project has no Muschio tables or catalog data until an approved
 
 In production, customer pages and shopping API requests show a 503 maintenance response if the database is unreachable, no products are published, or a super admin enables manual maintenance in **Admin → Settings**. Admin pages and routes remain available, as do signed provider webhooks and internal notification processing. The manual switch is stored in the `BusinessEvent` ledger with an admin audit entry; it requires a working database and admin sign-in. Turning manual maintenance off does not override an unavailable database or empty catalog. New requests check `/api/maintenance-status` with a five-second per-instance cache to limit database use and allow changes to propagate quickly.
 
+The maintenance page uses the local Muschio wordmark and branded image from `apps/storefront/public/brand`, so those static assets remain available even if the API or database is down. Check `/en` and `/ar` at desktop and mobile widths when changing this page; the response must remain a non-cacheable 503 with a working email contact link.
+
 ### Step 3: Run Development Servers
 ```powershell
 pnpm dev
