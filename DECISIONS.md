@@ -17,5 +17,5 @@
 
 ## ADR 4: Public Vercel routing during API consolidation
 - **Context**: The Next.js storefront implements API and admin routes that are absent from the Express router. The storefront also embeds the admin application.
-- **Decision**: The root Vercel Services configuration exposes only the storefront service. It routes all public paths to Next.js and does not bind server-side storefront requests to Express.
-- **Consequences**: `/admin`, localized admin paths, and all current `/api` routes retain one public implementation. An Express service and private binding can be added after route, response, authorization, and webhook parity is verified.
+- **Decision**: Deploy `apps/storefront` as a standard Next.js Vercel project. Do not use Vercel Services for this app while its middleware builds as an Edge function; the first Services deployment was rejected at the output stage for that reason. Keep the current API and admin routes in Next.js until Express reaches parity.
+- **Consequences**: `/admin`, localized admin paths, and all current `/api` routes retain one public implementation. Set the Vercel project Root Directory to `apps/storefront` so its `vercel.json` applies. A separate Express deployment requires route, response, authorization, and webhook parity first.

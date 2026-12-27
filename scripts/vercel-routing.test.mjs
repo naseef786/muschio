@@ -5,16 +5,15 @@ import { resolve } from "node:path";
 import test from "node:test";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const config = JSON.parse(readFileSync(resolve(root, "vercel.json"), "utf8"));
+const config = JSON.parse(readFileSync(resolve(root, "apps/storefront/vercel.json"), "utf8"));
 
 test("the public Vercel deployment keeps all current routes on the storefront", () => {
-  assert.deepEqual(Object.keys(config.services), ["storefront"]);
-  assert.equal(config.services.storefront.root, "apps/storefront");
-  assert.equal(config.services.storefront.framework, "nextjs");
-  assert.equal(config.services.storefront.bindings, undefined);
-  assert.deepEqual(config.rewrites, [
-    { source: "/(.*)", destination: { service: "storefront" } },
-  ]);
+  assert.equal(existsSync(resolve(root, "vercel.json")), false);
+  assert.equal(config.framework, "nextjs");
+  assert.equal(config.services, undefined);
+  assert.equal(config.rewrites, undefined);
+  assert.match(config.buildCommand, /@muschio\/api build/);
+  assert.match(config.buildCommand, /@muschio\/storefront build/);
 
   for (const routeFile of [
     "apps/storefront/src/app/api/v1/[...route]/route.ts",

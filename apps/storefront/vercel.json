@@ -1,0 +1,5 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "cd ../.. && pnpm --filter @muschio/types build && pnpm --filter @muschio/api build && pnpm --filter @muschio/storefront build"
+}
