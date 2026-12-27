@@ -44,6 +44,12 @@ pnpm dev
 
 The local admin proxies `/api` requests through the storefront on port 3000. If sign-in reports an empty or invalid response, confirm the storefront is running and ready before retrying. Do not put seeded or production administrator credentials in the admin UI or client bundle.
 
+### Vercel routing
+
+The root `vercel.json` describes one public `storefront` service rooted at `apps/storefront`. Its catch-all rewrite sends `/api/v1/*`, `/api/products`, `/api/maintenance-status`, `/admin`, localized admin paths, and customer pages to Next.js. The storefront build compiles `@muschio/api` because its route handlers import API services directly; the Express server is not a separate public service in this configuration. Do not add an `API_INTERNAL_URL` binding or route `/api/(.*)` to Express until the missing routes and authorization behavior have been migrated and verified.
+
+Use the repository root as the Vercel project root for this configuration. The `apps/admin/vercel.json` and `apps/api/vercel.json` files remain for their existing standalone project layouts and do not define routes in the root project. For a root-project deployment, make sure server-side `API_URL` points at that deployment's own origin or is unset; a different API origin would make server-side and browser requests use different implementations. Review each deployment environment separately before changing traffic. Run `pnpm test:deployment`, `pnpm typecheck`, `pnpm test`, and `pnpm build` locally before requesting approval for a deployment.
+
 ### Local environment isolation
 
 - Set `NEXT_PUBLIC_SITE_URL` to the storefront's public origin for the target environment. The sitemap, robots.txt, and storefront canonical metadata use this origin first, followed by `NEXT_PUBLIC_STORE_URL` and `STOREFRONT_URL`. Verify the localized Contact, About, Delivery, Privacy, and Terms URLs in the sitemap and check that each page declares its own canonical URL.

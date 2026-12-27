@@ -14,3 +14,8 @@
 - **Context**: Need to prevent overselling of high-value limited-run extraits during peak GCC drop events.
 - **Decision**: Transactional 15-minute `InventoryReservation` using `SELECT FOR UPDATE` in PostgreSQL, backed by a 60-second background release worker.
 - **Consequences**: Safe stock allocation under high concurrency without relying on Redis as the source of truth.
+
+## ADR 4: Public Vercel routing during API consolidation
+- **Context**: The Next.js storefront implements API and admin routes that are absent from the Express router. The storefront also embeds the admin application.
+- **Decision**: The root Vercel Services configuration exposes only the storefront service. It routes all public paths to Next.js and does not bind server-side storefront requests to Express.
+- **Consequences**: `/admin`, localized admin paths, and all current `/api` routes retain one public implementation. An Express service and private binding can be added after route, response, authorization, and webhook parity is verified.
