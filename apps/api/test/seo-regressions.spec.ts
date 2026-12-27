@@ -39,6 +39,8 @@ describe("SEO metadata and crawl rules", () => {
     expect(getLegacyRedirect("/en/notes/vetiver")).toBeNull();
     expect(getLegacyRedirect("/ar/product/aventus")).toBeNull();
     expect(getLegacyRedirect("/en/brands/mfk")).toBeNull();
+    expect(getLegacyRedirect("/ar/collections/creed.atom")).toBe("/ar/brands/creed");
+    expect(getLegacyRedirect("/collections/creed.atom")).toBe("/en/brands/creed");
     expect(getLegacyRedirect("/policies/terms", "?utm_source=test")).toBe("/en/terms?utm_source=test");
     expect(resolveProductSlug("totally-unknown")).toBe("totally-unknown");
     expect(() => resolveProductSlug("bad%escape")).not.toThrow();

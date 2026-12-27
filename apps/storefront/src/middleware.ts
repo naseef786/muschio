@@ -227,6 +227,7 @@ export default async function middleware(req: NextRequest) {
 export const config = {
   matcher: [
     "/api/:path*",
+    "/((?:en/|ar/)?collections/[^/]+\\.atom)",
     "/((?!admin|_next|_vercel|.*\\..*).*)",
   ],
 };

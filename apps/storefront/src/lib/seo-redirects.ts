@@ -362,6 +362,10 @@ export function getLegacyRedirect(pathname: string, search = "", cookieLocale?: 
     subpath = subpath.slice(0, -1);
   }
 
+  // Old Shopify collection feeds have no current feed equivalent. Resolve
+  // their collection handle through the same legacy collection mapping.
+  subpath = subpath.replace(/^(\/collections\/[^/]+)\.atom$/i, "$1");
+
   let targetSubpath: string | null = null;
 
   // Current catalog routes are resolved against the database by their page.
