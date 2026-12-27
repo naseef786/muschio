@@ -198,6 +198,26 @@ export default async function middleware(req: NextRequest) {
   }
 
   // 2. Google SEO Legacy 301 Permanent Redirect Engine
+  const legacyCollection = pathname.match(/^\/(?:(en|ar)\/)?collections\/([^/]+?)(?:\.atom)?\/?$/i);
+  if (legacyCollection) {
+    const url = new URL("/api/legacy-collection", req.url);
+    url.searchParams.set("locale", legacyCollection[1] || "en");
+    url.searchParams.set("slug", legacyCollection[2] || "");
+    const headers = new Headers(req.headers);
+    headers.set("x-legacy-slug", legacyCollection[2] || "");
+    headers.set("x-legacy-locale", legacyCollection[1] || "en");
+    return NextResponse.rewrite(url, { request: { headers } });
+  }
+  const legacyProduct = pathname.match(/^\/(?:(en|ar)\/)?products\/([^/]+)\/?$/i);
+  if (legacyProduct) {
+    const url = new URL("/api/legacy-product", req.url);
+    url.searchParams.set("locale", legacyProduct[1] || "en");
+    url.searchParams.set("slug", legacyProduct[2] || "");
+    const headers = new Headers(req.headers);
+    headers.set("x-legacy-slug", legacyProduct[2] || "");
+    headers.set("x-legacy-locale", legacyProduct[1] || "en");
+    return NextResponse.rewrite(url, { request: { headers } });
+  }
   // Intercepts historical Google-indexed URLs (Shopify, unlocalized paths, legacy categories, slug aliases)
   const cookieLocale = req.cookies.get("NEXT_LOCALE")?.value;
   const redirectTarget = getLegacyRedirect(pathname, req.nextUrl.search, cookieLocale);
