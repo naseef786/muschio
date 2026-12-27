@@ -34,6 +34,10 @@ async function worker() {
       if (/noindex/i.test(attribute(robots || "", "content") || "")) problems.push("Sitemap page is noindex");
       if (canonicals.length !== 1 || attribute(canonicals[0] || "", "href") !== url) problems.push("Canonical differs or is missing/duplicated");
       if ((html.match(/<h1\b/gi) || []).length !== 1) problems.push("Expected one main heading");
+      if (/\/(?:en|ar)\/discover\/sets$/.test(new URL(url).pathname) &&
+          /Loading available sample sets|جاري تحميل مجموعات العينات/.test(html)) {
+        problems.push("Discovery set content is missing from initial HTML");
+      }
       if (title) { const list = titles.get(title) || []; list.push(url); titles.set(title, list); }
       if (problems.length) issues.push({ url, problems });
     } catch (error) { issues.push({ url, problems: [error.message] }); }

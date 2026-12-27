@@ -242,6 +242,7 @@ export default async function HomePage(
       <HeroBannerCarousel
         banners={heroBanners}
         locale={locale}
+        isPrimaryHero={false}
         autoplay={heroConfig.autoplay !== false}
         intervalMs={heroConfig.intervalMs}
         carouselMode={heroConfig.carouselMode || "PEEK_CARDS"}

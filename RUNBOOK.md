@@ -105,6 +105,8 @@ Shop pagination has crawlable numbered links and its own canonical URLs; filtere
 
 Run `node scripts/audit-seo.mjs https://www.muschio.ae` after rollout to repeat the read-only crawl. Automated tests cover metadata, indexing rules, input validation, URL history, note matching, structured data and sitemap outages. Search Console coverage, search snippets and rankings require a separate check after search engines recrawl the deployment.
 
+The home page keeps one page-level H1 while CMS hero headlines use H2. Discovery sets render the current published offer and sample names in the initial HTML; the client refreshes availability before purchase, and the API validates the set when it is added to the bag. Check both locales for exactly one H1 in the rendered HTML after deployment.
+
 ### Admin count semantics
 
 - The sidebar Orders badge is the server total across all order statuses. The Orders list loads the most recent 100 records by default; its row count is not the database total.
