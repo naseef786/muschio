@@ -273,6 +273,28 @@ export class CatalogService {
     });
   }
 
+  static async getBrandDirectory() {
+    return prisma.brand.findMany({
+      orderBy: [{ name: "asc" }, { slug: "asc" }],
+      select: {
+        id: true, name: true, slug: true, type: true, countryOfOrigin: true,
+        descriptionEn: true, descriptionAr: true, logoUrl: true, heroImageUrl: true,
+        products: {
+          where: { isPublished: true },
+          orderBy: [{ isFeatured: "desc" }, { nameEn: "asc" }, { slug: "asc" }],
+          select: {
+            nameEn: true, nameAr: true, concentration: true,
+            scentProfiles: {
+              select: {
+                scentProfile: { select: { slug: true, nameEn: true, nameAr: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
   static async getBrandBySlug(slug: string) {
     const brand = await prisma.brand.findFirst({
       where: {

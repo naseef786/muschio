@@ -8,6 +8,12 @@ export async function GET(request: NextRequest) {
   const locale = (request.headers.get("x-legacy-locale") || request.nextUrl.searchParams.get("locale")) === "ar" ? "ar" : "en";
   const slug = request.headers.get("x-legacy-slug") || request.nextUrl.searchParams.get("slug") || "";
   if (!/^[a-z0-9-]+$/i.test(slug)) return new NextResponse(null, { status: 404 });
+  const collection = await prisma.collection.findUnique({
+    where: { slug }, select: { slug: true },
+  });
+  if (collection) {
+    return NextResponse.redirect(new URL(`/${locale}/collections/${collection.slug}`, request.url), 301);
+  }
   if (["all", "all-fragrances", "perfumes", "fragrances"].includes(slug.toLowerCase())) {
     return NextResponse.redirect(new URL(`/${locale}/shop`, request.url), 301);
   }

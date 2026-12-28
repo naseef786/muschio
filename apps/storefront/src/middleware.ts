@@ -198,14 +198,19 @@ export default async function middleware(req: NextRequest) {
   }
 
   // 2. Google SEO Legacy 301 Permanent Redirect Engine
-  const legacyCollection = pathname.match(/^\/(?:(en|ar)\/)?collections\/([^/]+?)(?:\.atom)?\/?$/i);
+  // Localized collection pages are canonical. Only intercept old unlocalized
+  // handles and Shopify feeds here.
+  const legacyCollection = pathname.match(/^\/collections\/([^/]+?)(?:\.atom)?\/?$/i)
+    || pathname.match(/^\/(en|ar)\/collections\/([^/]+?)\.atom\/?$/i);
   if (legacyCollection) {
+    const locale = legacyCollection.length === 2 ? "en" : legacyCollection[1] || "en";
+    const slug = legacyCollection.length === 2 ? legacyCollection[1] : legacyCollection[2];
     const url = new URL("/api/legacy-collection", req.url);
-    url.searchParams.set("locale", legacyCollection[1] || "en");
-    url.searchParams.set("slug", legacyCollection[2] || "");
+    url.searchParams.set("locale", locale);
+    url.searchParams.set("slug", slug || "");
     const headers = new Headers(req.headers);
-    headers.set("x-legacy-slug", legacyCollection[2] || "");
-    headers.set("x-legacy-locale", legacyCollection[1] || "en");
+    headers.set("x-legacy-slug", slug || "");
+    headers.set("x-legacy-locale", locale);
     return NextResponse.rewrite(url, { request: { headers } });
   }
   const legacyProduct = pathname.match(/^\/(?:(en|ar)\/)?products\/([^/]+)\/?$/i);

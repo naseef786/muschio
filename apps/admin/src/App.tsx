@@ -72,6 +72,7 @@ import { CollectionModal } from "./components/CollectionModal";
 import { TagModal } from "./components/TagModal";
 import { SearchableTagSelect } from "./components/SearchableTagSelect";
 import { ScentProfileModal } from "./components/ScentProfileModal";
+import { ScentFamilyModal, type AdminScentFamily } from "./components/ScentFamilyModal";
 import { BulkScentProfileModal } from "./components/BulkScentProfileModal";
 import { SearchableScentProfileSelect } from "./components/SearchableScentProfileSelect";
 import { AdminLoginGate, AdminAuthSession } from "./components/AdminLoginGate";
@@ -110,6 +111,7 @@ type AdminTab =
   | "homepage-collections"
   | "tags"
   | "scent-profiles"
+  | "scent-families"
   | "brands"
   | "notes"
   | "inventory"
@@ -135,6 +137,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   "homepage-collections": "Homepage Collections",
   tags: "Tags & Curations",
   "scent-profiles": "Scent Profiles",
+  "scent-families": "Scent Families",
   brands: "Brands",
   notes: "Notes",
   inventory: "Inventory",
@@ -156,12 +159,13 @@ const TAB_TITLES: Record<AdminTab, string> = {
 const TAB_SUBTITLES: Record<AdminTab, string> = {
   dashboard: "Store operations, inventory, and order activity",
   products: "Manage catalog products, pricing, and stock",
-  media: "Bulk upload, organize, and remove Cloudinary product images",
+  media: "Bulk upload, organize, and remove Cloudinary images for products, brands, scent families, and notes",
   collections: "Curate fragrance collections and manage their products",
   "homepage-collections": "Choose, show/hide, and drag-and-drop reorder homepage collection tabs and sections",
   tags: "Curate fragrance tags, olfactory classifications, and storefront filter badges",
-  "scent-profiles": "Manage 12 olfactory profiles, imagery, descriptions, and bulk fragrance mappings",
-  brands: "Manage perfume brands and brand profiles",
+  "scent-profiles": "Manage olfactory profiles, imagery, bilingual descriptions, display order, and bulk fragrance mappings",
+  "scent-families": "Manage scent families, hierarchy, bilingual descriptions, and Cloudinary images",
+  brands: "Manage perfume brands, logos, hero images, and brand profiles",
   notes: "Manage scent notes and fragrance notes pyramid",
   inventory: "Warehouse locations and stock allocation",
   purchasing: "Supplier purchase orders and incoming stock",
@@ -534,10 +538,16 @@ export function App() {
   const [showScentProfileModal, setShowScentProfileModal] = useState(false);
   const [scentProfileToEdit, setScentProfileToEdit] = useState<ScentProfile | null>(null);
 
+  // 1d. SCENT FAMILIES STATE
+  const [scentFamilies, setScentFamilies] = useState<AdminScentFamily[]>([]);
+  const [scentFamilySearch, setScentFamilySearch] = useState("");
+  const [showScentFamilyModal, setShowScentFamilyModal] = useState(false);
+  const [scentFamilyToEdit, setScentFamilyToEdit] = useState<AdminScentFamily | null>(null);
+
   // GLOBAL DELETE CONFIRMATION STATE (SAFETY & FALLBACK)
   const [deleteConfirm, setDeleteConfirm] = useState<{
     isOpen: boolean;
-    itemType: "Product" | "Collection" | "Tag" | "Scent Profile" | "Maison" | "Scent Note" | "Banner" | "Review" | "Enquiry";
+    itemType: "Product" | "Collection" | "Tag" | "Scent Profile" | "Scent Family" | "Maison" | "Scent Note" | "Banner" | "Review" | "Enquiry";
     itemId: string;
     itemName: string;
     warning?: string;
@@ -785,10 +795,14 @@ export function App() {
       fetch("/api/v1/admin/dashboard", { headers: authHeaders }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch("/api/v1/admin/tags", { headers: authHeaders }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch("/api/v1/scent-profiles").then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([prodRes, brandRes, noteRes, colRes, dashRes, tagRes, scentRes]) => {
+      fetch("/api/v1/admin/scent-families", { headers: authHeaders }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([prodRes, brandRes, noteRes, colRes, dashRes, tagRes, scentRes, familyRes]) => {
       if (!active) return;
       if (scentRes?.data && Array.isArray(scentRes.data)) {
         setScentProfiles(scentRes.data);
+      }
+      if (familyRes?.data && Array.isArray(familyRes.data)) {
+        setScentFamilies(familyRes.data);
       }
       if (dashRes?.success && dashRes.data) {
         setDashboardMetrics((previous) => ({
@@ -920,6 +934,8 @@ export function App() {
           storyAr: b.descriptionAr || "",
           metaTitle: b.metaTitleEn || "",
           metaDescription: b.metaDescriptionEn || "",
+          logoUrl: b.logoUrl || "",
+          heroImageUrl: b.heroImageUrl || "",
           perfumesCount: b._count?.products || 1,
         })));
       }
@@ -3001,6 +3017,68 @@ export function App() {
     });
   };
 
+  const handleSaveScentFamily = async (familyData: Partial<AdminScentFamily>) => {
+    const token = authSession?.token;
+    const isEdit = Boolean(familyData.id);
+    const url = isEdit
+      ? `/api/v1/admin/scent-families/${encodeURIComponent(familyData.id!)}`
+      : "/api/v1/admin/scent-families";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(familyData),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => null);
+      throw new Error(err?.error?.message || err?.message || "Failed to save scent family");
+    }
+    const saved = await res.json();
+    const family: AdminScentFamily = saved.data || saved;
+    setScentFamilies((prev) => {
+      const exists = prev.some((f) => f.id === family.id);
+      const next = exists
+        ? prev.map((f) => (f.id === family.id ? { ...f, ...family } : f))
+        : [...prev, family];
+      return [...next].sort((a, b) => a.nameEn.localeCompare(b.nameEn));
+    });
+    addToast("system", isEdit ? "Family Updated" : "Family Created", `"${family.nameEn}" scent family saved.`);
+  };
+
+  const promptDeleteScentFamily = (familyId: string, familyName: string) => {
+    setDeleteConfirm({
+      isOpen: true,
+      itemType: "Scent Family",
+      itemId: familyId,
+      itemName: familyName,
+      warning: `This will remove "${familyName}" and clear the scent family link from any assigned products.`,
+      isDeleting: false,
+      onConfirm: async () => {
+        setDeleteConfirm((prev) => ({ ...prev, isDeleting: true }));
+        try {
+          const token = authSession?.token;
+          const res = await fetch(`/api/v1/admin/scent-families/${encodeURIComponent(familyId)}`, {
+            method: "DELETE",
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => null);
+            throw new Error(errData?.error?.message || errData?.message || "Failed to delete scent family");
+          }
+          setScentFamilies((prev) => prev.filter((f) => f.id !== familyId));
+          addToast("system", "Family Deleted", `Scent family "${familyName}" has been removed.`);
+          setDeleteConfirm((prev) => ({ ...prev, isOpen: false, isDeleting: false }));
+        } catch (err: any) {
+          console.error("Failed to delete scent family:", err);
+          addToast("cancel", "Deletion Failed", err?.message || "Could not delete scent family.");
+          setDeleteConfirm((prev) => ({ ...prev, isDeleting: false }));
+        }
+      },
+    });
+  };
+
   const handleInlineCreateTag = async (nameEn: string): Promise<TagItem | null> => {
     try {
       const token = authSession?.token;
@@ -3523,9 +3601,32 @@ export function App() {
       fetch("/api/v1/admin/scent-profiles", { headers: authHeaders })
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => { if (j?.data) setScentProfiles(j.data); }),
-      fetch("/api/v1/admin/brands", { headers: authHeaders })
+      fetch("/api/v1/brands")
         .then((r) => (r.ok ? r.json() : null))
-        .then((j) => { if (j?.data) setBrands(j.data); }),
+        .then((j) => {
+          if (j?.data && Array.isArray(j.data)) {
+            setBrands(j.data.filter((b: any) => !isMockItem(b)).map((b: any) => ({
+              id: b.id,
+              name: b.name,
+              slug: b.slug,
+              type: b.type,
+              countryEn: b.countryOfOrigin || "France",
+              countryAr: b.countryOfOrigin || "فرنسا",
+              year: 1983,
+              perfumer: "Master Perfumer",
+              storyEn: b.descriptionEn || "",
+              storyAr: b.descriptionAr || "",
+              metaTitle: b.metaTitleEn || "",
+              metaDescription: b.metaDescriptionEn || "",
+              logoUrl: b.logoUrl || "",
+              heroImageUrl: b.heroImageUrl || "",
+              perfumesCount: b._count?.products || 1,
+            })));
+          }
+        }),
+      fetch("/api/v1/admin/scent-families", { headers: authHeaders })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (j?.data) setScentFamilies(j.data); }),
       fetch("/api/v1/admin/notes", { headers: authHeaders })
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => { if (j?.data) setNotes(j.data); }),
@@ -3956,6 +4057,7 @@ export function App() {
                   { id: "homepage-collections", label: "Homepage Collections", icon: LayoutList },
                   { id: "tags", label: "Tags", icon: Tag, count: tags.length },
                   { id: "scent-profiles", label: "Scent Profiles", icon: Compass, count: scentProfiles.length },
+                  { id: "scent-families", label: "Scent Families", icon: Layers, count: scentFamilies.length },
                   { id: "media", label: "Media Library", icon: ImageIcon },
                   { id: "purchasing", label: "Purchasing", icon: FileText },
                 ],
@@ -6488,7 +6590,18 @@ export function App() {
 
               <div className="flex items-center gap-3">
                 <span className="text-xs text-neutral-500">
-                  {scentProfiles.length} Olfactory Profiles · Multi-profile enabled
+                  {scentProfiles.length} Olfactory Profiles ·{" "}
+                  {
+                    scentProfiles.filter(
+                      (p) =>
+                        Boolean(p.descriptionEn?.trim()) &&
+                        Boolean(p.descriptionAr?.trim()) &&
+                        Boolean(p.nameAr?.trim()) &&
+                        p.nameAr.trim() !== p.nameEn.trim() &&
+                        Boolean(p.imageUrl)
+                    ).length
+                  }{" "}
+                  complete
                 </span>
                 <button
                   type="button"
@@ -6518,10 +6631,16 @@ export function App() {
                     (p.descriptionEn && p.descriptionEn.toLowerCase().includes(q))
                   );
                 })
-                .map((p, idx, arr) => (
+                .map((p, idx, arr) => {
+                  const missingFields: string[] = [];
+                  if (!p.descriptionEn?.trim()) missingFields.push("EN desc");
+                  if (!p.descriptionAr?.trim()) missingFields.push("AR desc");
+                  if (!p.nameAr?.trim() || p.nameAr.trim() === p.nameEn.trim()) missingFields.push("AR name");
+                  if (!p.imageUrl) missingFields.push("image");
+                  return (
                   <div
                     key={p.id}
-                    className={`p-4 bg-white dark:bg-neutral-950 border rounded-xl shadow-sm space-y-3 relative overflow-hidden transition-opacity ${
+                    className={`p-4 bg-white dark:bg-neutral-950 border rounded-xl shadow-sm space-y-3 relative overflow-hidden transition-opacity flex flex-col ${
                       p.isFeatured !== false
                         ? "border-neutral-200 dark:border-neutral-800"
                         : "border-dashed border-neutral-300 dark:border-neutral-700 opacity-75"
@@ -6540,10 +6659,18 @@ export function App() {
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-1">
-                          <h4 className="font-semibold text-sm text-neutral-900 dark:text-white truncate">
-                            {p.nameEn}
-                          </h4>
-                          <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900/50">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/20"
+                              style={{ backgroundColor: p.colorHex || "#78350f" }}
+                              title={p.colorHex || "#78350f"}
+                            />
+                            <h4 className="font-semibold text-sm text-neutral-900 dark:text-white truncate">
+                              {p.nameEn}
+                            </h4>
+                          </div>
+                          <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900/50 shrink-0">
                             {p.productCount ?? 0} fragrances
                           </span>
                         </div>
@@ -6554,6 +6681,42 @@ export function App() {
                           /scent-profile/{p.slug}
                         </div>
                       </div>
+                    </div>
+
+                    <div className="space-y-1.5 flex-1 text-xs">
+                      {p.descriptionEn?.trim() ? (
+                        <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-2">
+                          {p.descriptionEn}
+                        </p>
+                      ) : (
+                        <p className="text-amber-700 dark:text-amber-400 italic">
+                          No English description yet.
+                        </p>
+                      )}
+                      {p.descriptionAr?.trim() ? (
+                        <p
+                          dir="rtl"
+                          className="text-neutral-500 dark:text-neutral-400 leading-relaxed line-clamp-2 text-start"
+                        >
+                          {p.descriptionAr}
+                        </p>
+                      ) : (
+                        <p className="text-amber-700 dark:text-amber-400 italic">
+                          No Arabic description yet.
+                        </p>
+                      )}
+                      {missingFields.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {missingFields.map((label) => (
+                            <span
+                              key={label}
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900/60"
+                            >
+                              Missing {label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-900">
@@ -6628,8 +6791,125 @@ export function App() {
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
             </div>
+          </div>
+        )}
+
+        {/* 2.4. SCENT FAMILIES */}
+        {activeTab === "scent-families" && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="relative flex-1 max-w-sm">
+                <Search size={14} className="absolute inset-y-0 start-3 my-auto text-neutral-500" />
+                <input
+                  type="text"
+                  placeholder="Search scent families..."
+                  value={scentFamilySearch}
+                  onChange={(e) => setScentFamilySearch(e.target.value)}
+                  className="w-full bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-900 dark:text-white ps-9 pe-3 py-2 rounded focus:outline-none focus:border-neutral-400 dark:border-neutral-600 shadow-sm"
+                />
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-neutral-500">
+                  {scentFamilies.length} Scent Families · {scentFamilies.filter((f) => Boolean(f.imageUrl)).length} with image
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScentFamilyToEdit(null);
+                    setShowScentFamilyModal(true);
+                  }}
+                  className="px-3.5 py-2 bg-black hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-white text-xs font-medium rounded flex items-center gap-1.5 transition-colors shadow-sm"
+                >
+                  <Plus size={14} />
+                  <span>Add Scent Family</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {scentFamilies
+                .filter((f) => {
+                  if (!scentFamilySearch.trim()) return true;
+                  const q = scentFamilySearch.toLowerCase();
+                  return (
+                    f.nameEn.toLowerCase().includes(q) ||
+                    (f.nameAr && f.nameAr.toLowerCase().includes(q)) ||
+                    f.slug.toLowerCase().includes(q)
+                  );
+                })
+                .map((f) => {
+                  const parent = f.parentId ? scentFamilies.find((item) => item.id === f.parentId) : null;
+                  return (
+                    <div
+                      key={f.id}
+                      className="p-4 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-sm space-y-3 flex flex-col"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="w-16 h-16 rounded-lg border border-neutral-200 dark:border-neutral-800 overflow-hidden shrink-0 bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
+                          {f.imageUrl ? (
+                            <img src={f.imageUrl} alt={f.nameEn} className="w-full h-full object-cover" />
+                          ) : (
+                            <Layers size={20} className="text-neutral-400" />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="font-semibold text-sm text-neutral-900 dark:text-white truncate">{f.nameEn}</h4>
+                            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900/50 shrink-0">
+                              {f._count?.products ?? 0} products
+                            </span>
+                          </div>
+                          <div className="text-neutral-500 dark:text-neutral-400 text-xs truncate mt-0.5" dir="rtl">
+                            {f.nameAr}
+                          </div>
+                          <div className="text-[11px] font-mono text-neutral-400 truncate mt-0.5">
+                            {f.slug}{parent ? ` · Child of ${parent.nameEn}` : ""}
+                          </div>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-neutral-600 dark:text-neutral-300 line-clamp-2 flex-1">
+                        {f.descriptionEn || (f.imageUrl ? "Cloudinary image configured." : "No image uploaded yet.")}
+                      </p>
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-900">
+                        <span className={`text-[11px] font-medium ${f.imageUrl ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
+                          {f.imageUrl ? "Cloudinary image set" : "Missing image"}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setScentFamilyToEdit(f);
+                              setShowScentFamilyModal(true);
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold rounded bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 transition-colors"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => promptDeleteScentFamily(f.id, f.nameEn)}
+                            className="p-1.5 text-neutral-400 hover:text-rose-600 rounded transition-colors"
+                            title="Delete Scent Family"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+            {scentFamilies.length === 0 && (
+              <div className="p-8 text-center text-xs text-neutral-500 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl">
+                No scent families found yet. Click "Add Scent Family" to create one and upload its Cloudinary image.
+              </div>
+            )}
           </div>
         )}
 
@@ -8127,14 +8407,39 @@ export function App() {
                 {sections.map((section, idx) => (
                   <div key={section.id}>
                   <div className="py-2.5 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                       <span className="text-xs font-mono text-neutral-500">{idx + 1}.</span>
-                      <span className="text-xs text-neutral-900 dark:text-white font-medium">{SECTION_LABELS[section.sectionType] || section.sectionType}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${section.isVisible ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" : "bg-neutral-100 text-neutral-500 dark:bg-neutral-800"}`}>{section.isVisible ? "Shown" : "Hidden"}</span>
+                      <div className="min-w-0">
+                        <span className="text-xs text-neutral-900 dark:text-white font-medium">{SECTION_LABELS[section.sectionType] || section.sectionType}</span>
+                        {section.titleEn && (
+                          <span className="block truncate text-[11px] text-neutral-500 dark:text-neutral-400">{section.titleEn}</span>
+                        )}
+                      </div>
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${section.isVisible ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" : "bg-neutral-100 text-neutral-500 dark:bg-neutral-800"}`}>{section.isVisible ? "Shown" : "Hidden"}</span>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <button type="button" onClick={() => setEditingContentSection(editingContentSection === section.sectionType ? null : section.sectionType)} className="min-h-9 rounded-lg border border-neutral-300 px-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800">Edit</button>
-                      {(section.sectionType === "HERO_BANNER" || section.sectionType === "HOUSES_GRID") && <button type="button" onClick={() => setEditingCarouselSection(editingCarouselSection === section.sectionType ? null : section.sectionType)} className="min-h-9 rounded-lg border border-neutral-300 px-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800">Manage</button>}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCarouselSection(null);
+                          setEditingContentSection(editingContentSection === section.sectionType ? null : section.sectionType);
+                        }}
+                        className="min-h-9 rounded-lg border border-neutral-300 px-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                      >
+                        Edit
+                      </button>
+                      {(section.sectionType === "HERO_BANNER" || section.sectionType === "HOUSES_GRID") && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingContentSection(null);
+                            setEditingCarouselSection(editingCarouselSection === section.sectionType ? null : section.sectionType);
+                          }}
+                          className="min-h-9 rounded-lg border border-neutral-300 px-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                        >
+                          Manage
+                        </button>
+                      )}
                       <button
                         onClick={() => moveSectionUp(idx)}
                         disabled={idx === 0}
@@ -8780,6 +9085,18 @@ export function App() {
         }}
         profileToEdit={scentProfileToEdit}
         onSave={handleSaveScentProfile}
+      />
+
+      <ScentFamilyModal
+        isOpen={showScentFamilyModal}
+        onClose={() => {
+          setShowScentFamilyModal(false);
+          setScentFamilyToEdit(null);
+        }}
+        familyToEdit={scentFamilyToEdit}
+        allFamilies={scentFamilies}
+        onSave={handleSaveScentFamily}
+        authHeaders={authSession?.token ? { Authorization: `Bearer ${authSession.token}` } : undefined}
       />
 
       <BulkScentProfileModal

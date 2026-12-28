@@ -1,14 +1,18 @@
 import React from "react";
 import Image from "next/image";
 import { Link } from "../../navigation";
-import { ArrowUpRight, ShieldCheck, Truck, RotateCcw, Sparkles } from "lucide-react";
+import { ArrowRight, ArrowUpRight, ShieldCheck, Truck, RotateCcw, Sparkles } from "lucide-react";
 import { BrandHouseCarousel } from "../../components/BrandHouseCarousel";
-import { CollectionSlider } from "../../components/collection-slider";
+import { CollectionGrid } from "../../components/collection-grid";
+import { getCollectionDirectory } from "../../lib/collections";
+import { additionalCuratedCollections, getCuratedDirectory } from "../../lib/curated-collections";
+import { getCatalogHero } from "../../lib/catalog-hero";
+import { CatalogHero } from "../../components/catalog-hero";
 import { DiscoverScentSection } from "../../components/discover-scent-section";
 import { HeroBannerCarousel } from "../../components/hero-banner-carousel";
 import { PromoStripBanner } from "../../components/PromoStripBanner";
 import { customerCopy } from "../../lib/customer-copy";
-import { BannerService, CatalogService, DiscoverySetService, SettingsService, storefrontProduct, prisma } from "@muschio/api";
+import { BannerService, CatalogService, DiscoverySetService, SettingsService, prisma } from "@muschio/api";
 
 export const dynamic = "force-dynamic";
 
@@ -27,34 +31,31 @@ export default async function HomePage(
   const c = (en: string, arabic: string) => customerCopy(en, arabic, ar);
 
   // Fetch live CMS banners, sections & catalog data directly from backend services (no fallback content)
-  let heroBanners: any[] | null = null;
   let midCampaignBanners: any[] | null = null;
   let promoStripBanners: any[] | null = null;
   let liveSections: any[] | null = null;
-  let liveProducts: any[] | null = null;
   let liveBrands: any[] | null = null;
   let liveCollections: any[] | null = null;
   let liveJournalPost: any = null;
   let liveScentProfiles: any[] | null = null;
   let liveDesignConfig: any = null;
+  let catalogHero: Awaited<ReturnType<typeof getCatalogHero>> = null;
   let discoveryOffer: Awaited<ReturnType<typeof DiscoverySetService.getDiscoverySetOffer>> | null = null;
   let sectionsUnavailable = false;
 
   try {
     [
-      heroBanners,
       midCampaignBanners,
       promoStripBanners,
       liveSections,
-      liveProducts,
       liveBrands,
       liveCollections,
       liveJournalPost,
       liveScentProfiles,
       liveDesignConfig,
+      catalogHero,
       discoveryOffer,
     ] = await Promise.all([
-      BannerService.getActiveBanners("HERO_SLIDER").catch(() => null),
       BannerService.getActiveBanners("CAMPAIGN_MID").catch(() => null),
       BannerService.getActiveBanners("PROMO_STRIP").catch(() => null),
       BannerService.getVisibleSections().catch((err) => {
@@ -62,42 +63,8 @@ export default async function HomePage(
         sectionsUnavailable = true;
         return null;
       }),
-      prisma.product.findMany({
-        where: { isPublished: true, isFeatured: true },
-        include: {
-          brand: true,
-          scentFamily: true,
-          variants: {
-            include: { inventory: true },
-            orderBy: { price: "asc" },
-          },
-          notes: { include: { note: true } },
-          tags: { include: { tag: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 16,
-      }).then((items) => items.map(storefrontProduct)).catch(() => null),
       CatalogService.getBrands().catch(() => null),
-      prisma.collection.findMany({
-        orderBy: [{ isFeatured: "desc" }, { createdAt: "desc" }],
-        include: {
-          products: {
-            where: { product: { isPublished: true } },
-            orderBy: { displayOrder: "asc" },
-            include: {
-              product: {
-                include: {
-                  brand: true,
-                  variants: {
-                    include: { inventory: true },
-                    orderBy: { price: "asc" },
-                  },
-                },
-              },
-            },
-          },
-        },
-      }).catch(() => null),
+      getCollectionDirectory().catch(() => null),
       prisma.blogPost.findFirst({
         where: { isPublished: true },
         orderBy: { publishedAt: "desc" },
@@ -105,6 +72,7 @@ export default async function HomePage(
       }).catch(() => null),
       CatalogService.getScentProfiles().catch(() => null),
       SettingsService.getPublishedDesignConfig().catch(() => null),
+      getCatalogHero().catch(() => null),
       DiscoverySetService.getDiscoverySetOffer().catch(() => null),
     ]);
   } catch (err) {
@@ -119,7 +87,9 @@ export default async function HomePage(
         .sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
     : [];
 
-  const heroConfig = homepageSections.find((section: any) => section.sectionType === "HERO_BANNER")?.config || {};
+  const curatedCollections = !liveDesignConfig?.homepageCollections?.isConfigured
+    ? additionalCuratedCollections(liveCollections || [], await getCuratedDirectory().catch(() => []))
+    : [];
 
   // Resolve promotional offer banners (CAMPAIGN_MID) — never substitute hardcoded fallback banners
   const midBannerSlides = Array.isArray(midCampaignBanners) ? midCampaignBanners : [];
@@ -127,100 +97,6 @@ export default async function HomePage(
     (b: any) => b.showOnDesktop !== false || b.showOnMobile !== false,
   );
   const promoStrip = Array.isArray(promoStripBanners) && promoStripBanners.length > 0 ? promoStripBanners[0] : null;
-
-  const toProductCardVariant = (variant: any) => ({
-    id: variant.id ? String(variant.id) : undefined,
-    sku: variant.sku,
-    volume: variant.volume,
-    volumeMl: variant.volumeMl ?? null,
-    sizeLabelEn: variant.sizeLabelEn,
-    sizeLabelAr: variant.sizeLabelAr,
-    price: Number(variant.price ?? 0),
-    compareAtPrice:
-      variant.compareAtPrice === null || variant.compareAtPrice === undefined
-        ? null
-        : Number(variant.compareAtPrice),
-    discountPrice:
-      variant.discountPrice === null || variant.discountPrice === undefined
-        ? null
-        : Number(variant.discountPrice),
-    stock:
-      variant.stock ??
-      variant.stockQuantity ??
-      variant.availableQuantity ??
-      (variant.inventory
-        ? Math.max(
-          0,
-          (variant.inventory.sealedQuantity ?? 0) -
-          (variant.inventory.reservedQuantity ?? 0),
-        )
-        : undefined),
-    warehouse: variant.warehouse,
-    isDefault: Boolean(variant.isDefault),
-    isSampleVial: Boolean(variant.isSampleVial),
-  });
-
-  // Format live products
-  const featuredProducts = (liveProducts || []).map((p: any) => {
-    const v = p.variants?.find((variant: any) => !variant.isSampleVial) || p.variants?.[0];
-    const price = Number(v?.price ?? p.price ?? 0);
-    const compareAtPrice = v?.compareAtPrice !== null && v?.compareAtPrice !== undefined
-      ? Number(v.compareAtPrice)
-      : (p.compareAtPrice ? Number(p.compareAtPrice) : null);
-
-    return {
-      id: String(p.id || p._id || p.slug),
-      _id: String(p.id || p._id || p.slug),
-      slug: p.slug,
-      nameEn: p.nameEn,
-      nameAr: p.nameAr,
-      brand: p.brand?.name || p.brand || "",
-      concentration: (p.concentration || "").replaceAll("_", " "),
-      price,
-      compareAtPrice,
-      image: p.images?.[0] || p.image || "/product-placeholder.svg",
-      secondaryImage: p.images?.[1],
-      images: p.images && p.images.length > 0 ? p.images : (p.image ? [p.image] : []),
-      badge: p.brand?.type === "NICHE" ? "Haute Niche" : "Private Blend",
-      variants: (p.variants || []).map(toProductCardVariant),
-    };
-  });
-
-  // Filter deal products for promotional showcase
-  const dealProducts = featuredProducts.filter(
-    (p: any) => p.compareAtPrice && p.compareAtPrice > p.price,
-  );
-
-  const formattedCollections = (liveCollections || []).map((col: any) => ({
-    id: col.id,
-    nameEn: col.nameEn,
-    nameAr: col.nameAr,
-    slug: col.slug,
-    descriptionEn: col.descriptionEn,
-    descriptionAr: col.descriptionAr,
-    isFeatured: Boolean(col.isFeatured),
-    products: (col.products || []).map((item: any) => {
-      const p = item.product || item;
-      const v = p.variants?.find((variant: any) => !variant.isSampleVial) || p.variants?.[0];
-      return {
-        slug: p.slug,
-        nameEn: p.nameEn,
-        nameAr: p.nameAr,
-        brand: p.brand?.name || p.brand || "",
-        concentration: (p.concentration || "").replaceAll("_", " "),
-        price: Number(v?.price ?? p.price ?? 0),
-        compareAtPrice:
-          v?.compareAtPrice === null || v?.compareAtPrice === undefined
-            ? null
-            : Number(v.compareAtPrice),
-        image: p.images?.[0] || p.image || "/product-placeholder.svg",
-        secondaryImage: p.images?.[1],
-        images: p.images && p.images.length > 0 ? p.images : (p.image ? [p.image] : []),
-        badge: p.brand?.type === "NICHE" ? "Haute Niche" : "Private Blend",
-        variants: (p.variants || []).map(toProductCardVariant),
-      };
-    }),
-  }));
 
   const availableHouses = (Array.isArray(liveBrands) ? liveBrands : [])
     .filter((b: any) => (b?._count?.products ?? b?.productCount ?? 0) > 0)
@@ -230,58 +106,144 @@ export default async function HomePage(
       logoUrl: b.logoUrl || null,
     }));
 
-  const featuredProfileCount = (Array.isArray(liveScentProfiles) ? liveScentProfiles : []).filter(
-    (p: any) => p?.isFeatured !== false,
-  ).length;
+  // ─── SHARED SECTION STYLE HELPERS ───────────────────────────
 
-  // ─── SECTION RENDERERS ──────────────────────────────────────
+  const SECTION_SURFACE: Record<string, string> = {
+    DEFAULT: "bg-luxury-surface text-luxury-text",
+    MUTED: "bg-luxury-surface2 text-luxury-text",
+    DARK: "bg-[#0D0F0D] text-white",
+    LIGHT: "bg-white text-[#0A0A0A]",
+  };
 
-  const renderHeroBanner = () => {
-    if (!heroBanners?.length) return null;
+  const SECTION_RADIUS: Record<string, string> = {
+    NONE: "rounded-none",
+    SM: "rounded-sm",
+    MD: "rounded-lg",
+    LG: "rounded-2xl",
+    XL: "rounded-3xl",
+  };
+
+  const SECTION_BUTTON_RADIUS: Record<string, string> = {
+    NONE: "rounded-none",
+    SM: "rounded-sm",
+    MD: "rounded-md",
+    LG: "rounded-lg",
+    XL: "rounded-xl",
+  };
+
+  const resolveSplitCols = (ratio?: string) => {
+    if (ratio === "40_60") return { image: "md:col-span-5", copy: "md:col-span-7" };
+    if (ratio === "60_40") return { image: "md:col-span-7", copy: "md:col-span-5" };
+    return { image: "md:col-span-6", copy: "md:col-span-6" };
+  };
+
+  const isExternalHref = (url: string) => /^(https?:)?\/\//i.test(url.trim());
+
+  const renderSectionCta = ({
+    label,
+    href,
+    style = "SOLID",
+    icon,
+    borderRadius = "LG",
+    darkSurface = false,
+  }: {
+    label: string;
+    href: string;
+    style?: string;
+    icon?: string;
+    borderRadius?: string;
+    darkSurface?: boolean;
+  }) => {
+    if (!label || !href) return null;
+    const resolvedIcon =
+      icon === "NONE"
+        ? null
+        : icon === "ARROW_UP_RIGHT" || (!icon && isExternalHref(href))
+          ? <ArrowUpRight size={16} className="shrink-0 rtl:-scale-x-100" aria-hidden="true" />
+          : <ArrowRight size={16} className="shrink-0 rtl:-scale-x-100" aria-hidden="true" />;
+
+    if (style === "LINK") {
+      return (
+        <Link
+          href={href}
+          className={`editorial-text-link ${darkSurface ? "text-white border-white hover:text-[#C5A880] hover:border-[#C5A880]" : ""}`}
+        >
+          <span>{label}</span>
+          {resolvedIcon}
+        </Link>
+      );
+    }
+
+    const radiusCls = SECTION_BUTTON_RADIUS[borderRadius] || "rounded-lg";
+    const baseCls = `inline-flex min-h-11 sm:min-h-12 items-center justify-center gap-2.5 px-6 sm:px-7 py-2.5 sm:py-3 text-xs font-medium uppercase tracking-[0.12em] transition-colors ${radiusCls}`;
+    const styleCls =
+      style === "OUTLINE"
+        ? darkSurface
+          ? "border border-white/60 bg-transparent text-white hover:border-white hover:bg-white/15"
+          : "border border-luxury-text/35 bg-transparent text-luxury-text hover:border-luxury-text hover:bg-luxury-surface"
+        : darkSurface
+          ? "border border-white bg-white text-[#0A0A0A] hover:bg-neutral-200"
+          : "border border-luxury-text bg-luxury-text text-luxury-canvas hover:border-accent hover:bg-accent hover:text-white";
+
     return (
-      <HeroBannerCarousel
-        banners={heroBanners}
-        locale={locale}
-        isPrimaryHero={false}
-        autoplay={heroConfig.autoplay !== false}
-        intervalMs={heroConfig.intervalMs}
-        carouselMode={heroConfig.carouselMode || "PEEK_CARDS"}
-      />
+      <Link href={href} className={`${baseCls} ${styleCls}`}>
+        <span>{label}</span>
+        {resolvedIcon}
+      </Link>
     );
   };
 
-  const renderDiscoveryStrip = () => {
-    const items: Array<[string, string, string]> = [];
-    if (featuredProducts.length > 0) {
-      items.push(["/shop", c("Shop", "تسوق العطور"), c("Catalog", "الكتالوج")]);
-    }
-    if (availableHouses.length > 0) {
-      items.push(["/brands", c("Brands", "دور العطور"), c("A–Z Directory", "دليل الدور")]);
-    }
-    if (featuredProfileCount > 0) {
-      items.push(["/#discover-scent", c("Scent Profiles", "المجموعات العطرية"), c("Browse", "تصفح")]);
-    }
-    if (discoveryOffer?.available) {
-      items.push(["/discover/sets", c("Discovery Sets", "مجموعات العينات"), c("Available", "متوفر")]);
-    }
-    if (items.length === 0) return null;
+  // ─── SECTION RENDERERS ──────────────────────────────────────
 
+  const renderHeroBanner = (sec?: any) => {
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
+    return catalogHero ? (
+      <CatalogHero
+        product={catalogHero}
+        locale={locale}
+        config={{
+          eyebrowEn: cfg.eyebrowEn,
+          eyebrowAr: cfg.eyebrowAr,
+          titleEn: sec?.titleEn || undefined,
+          titleAr: sec?.titleAr || undefined,
+          subtitleEn: sec?.subtitleEn || undefined,
+          subtitleAr: sec?.subtitleAr || undefined,
+          ctaTextEn: cfg.ctaTextEn,
+          ctaTextAr: cfg.ctaTextAr,
+          ctaUrl: cfg.ctaUrl,
+          secondaryCtaTextEn: cfg.secondaryCtaTextEn,
+          secondaryCtaTextAr: cfg.secondaryCtaTextAr,
+          secondaryCtaUrl: cfg.secondaryCtaUrl,
+          surfaceTone: cfg.surfaceTone,
+          borderRadius: cfg.borderRadius,
+          showBorder: cfg.showBorder,
+          imagePosition: cfg.imagePosition,
+        }}
+      />
+    ) : null;
+  };
+
+  const renderDiscoveryStrip = (sec?: any) => {
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
+    const items = Array.isArray(cfg.items)
+      ? cfg.items.filter((item: any) => item && item.url && (item.labelEn || item.labelAr))
+      : [];
+    if (items.length === 0) return null;
+    const radiusCls = SECTION_RADIUS[cfg.borderRadius || "LG"] || "rounded-2xl";
+    const heading = sec?.titleEn || sec?.titleAr ? c(sec.titleEn || "", sec.titleAr || "") : "";
     return (
       <section key="DISCOVERY_STRIP" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-          {items.map(([href, title, subtitle]) => (
+        {heading && (
+          <h2 className="eyebrow mb-3">{heading}</h2>
+        )}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+          {items.map((item: any, idx: number) => (
             <Link
-              key={href}
-              href={href}
-              className="rounded-xl border border-luxury-border/70 bg-luxury-surface2/45 hover:border-luxury-borderBold hover:bg-luxury-surface hover:shadow-luxury hover:-translate-y-0.5 p-4 sm:p-5 flex flex-col justify-between group min-h-[96px] sm:min-h-[116px] transition-all duration-300"
+              key={`${item.url}-${idx}`}
+              href={String(item.url)}
+              className={`shrink-0 border border-luxury-border bg-luxury-surface px-4 py-2 text-xs font-medium text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2 transition-colors ${radiusCls}`}
             >
-              <div className="flex items-center justify-between mb-2">
-                <span className="eyebrow text-[10px]">{subtitle}</span>
-                <ArrowUpRight size={14} className="text-luxury-muted group-hover:text-accent group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all rtl:-scale-x-100" />
-              </div>
-              <span className="font-serif text-base sm:text-lg text-luxury-text font-medium group-hover:text-accent transition-colors">
-                {title}
-              </span>
+              {c(item.labelEn || item.labelAr, item.labelAr || item.labelEn)}
             </Link>
           ))}
         </div>
@@ -290,90 +252,61 @@ export default async function HomePage(
   };
 
   const renderFeaturedProducts = (sec?: any) => {
-    const rawTitleEn = sec?.titleEn && sec.titleEn !== "Curated Masterpieces" ? sec.titleEn : "Curated Picks";
-    const rawTitleAr = sec?.titleAr && sec.titleAr !== "تحف عطرية مختارة" ? sec.titleAr : "مختارات موسكيو";
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
+    const directory = Array.isArray(liveCollections) ? liveCollections : [];
+    const config = liveDesignConfig?.homepageCollections;
+    const byId = new Map(directory.map((col: any) => [col.id, col]));
+    const eligible = directory.filter((col: any) =>
+      liveDesignConfig?.collectionOverrides?.[col.id]?.showOnHomepage !== false);
+    const featured = eligible.filter((col: any) => col.isFeatured);
+    const maxItems = typeof cfg.maxItems === "number" && cfg.maxItems > 0 ? cfg.maxItems : 6;
+    const collections = config?.isConfigured
+      ? (config.sections || []).filter((entry: any) => entry.isVisible !== false)
+          .map((entry: any) => byId.get(entry.collectionId)).filter(Boolean)
+      : [...(featured.length ? featured : eligible), ...curatedCollections].slice(0, maxItems);
+    const visibleCollections = collections;
+    if (!visibleCollections.length) return null;
 
-    const homepageColConfig = liveDesignConfig?.homepageCollections;
-    const isManualHomepage = Boolean(homepageColConfig?.isConfigured);
-    const collectionsById = new Map<string, any>(
-      (formattedCollections as Array<any>).map((col: any) => [col.id, col]),
-    );
-
-    const tabCollections = isManualHomepage
-      ? (homepageColConfig.tabs || [])
-          .filter((item: any) => item.isVisible !== false)
-          .map((item: any) => collectionsById.get(item.collectionId))
-          .filter((col: any) => col && col.products && col.products.length > 0)
-      : (formattedCollections as Array<any>).filter((col: any) => col.isFeatured);
-
-    const sectionEntries = isManualHomepage
-      ? (homepageColConfig.sections || [])
-          .filter((item: any) => item.isVisible !== false)
-          .map((item: any) => ({
-            col: collectionsById.get(item.collectionId),
-            override: liveDesignConfig?.collectionOverrides?.[item.collectionId] || null,
-          }))
-          .filter((entry: { col: any }) => entry.col && entry.col.products && entry.col.products.length > 0)
-      : (formattedCollections as Array<any>)
-          .map((col: any, idx: number) => ({
-            col,
-            override: liveDesignConfig?.collectionOverrides?.[col.id] || null,
-            idx,
-          }))
-          .filter(
-            (entry: { col: any; override: any }) =>
-              entry.col.isFeatured &&
-              entry.col.products &&
-              entry.col.products.length > 0 &&
-              entry.override?.showOnHomepage !== false,
-          )
-          .sort(
-            (a: { override: any; idx: number }, b: { override: any; idx: number }) =>
-              (a.override?.homepageOrder ?? a.idx) - (b.override?.homepageOrder ?? b.idx),
-          );
+    const eyebrow = cfg.eyebrowEn || cfg.eyebrowAr ? c(cfg.eyebrowEn || "", cfg.eyebrowAr || "") : "";
+    const title = sec?.titleEn || sec?.titleAr ? c(sec.titleEn || "", sec.titleAr || "") : "";
+    const subtitle = sec?.subtitleEn || sec?.subtitleAr ? c(sec.subtitleEn || "", sec.subtitleAr || "") : "";
+    const ctaText =
+      cfg.ctaTextEn || cfg.ctaTextAr
+        ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "")
+        : c("View all collections", "عرض جميع المجموعات");
+    const ctaUrl = cfg.ctaUrl || "/collections";
 
     return (
-      <section key="FEATURED_PRODUCTS" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 space-y-10">
-        <CollectionSlider
-          eyebrow={c((sec?.config as any)?.eyebrowEn || "SIGNATURE SELECTION", (sec?.config as any)?.eyebrowAr || "المختارات المميزة")}
-          title={c(rawTitleEn, rawTitleAr)}
-          subtitle={c(
-            sec?.subtitleEn || "Explore rare perfumes, pure oils, and private collections curated across the UAE.",
-            sec?.subtitleAr || "استكشف خلاصات العطور العالمية والأدهان المعتقة المختارة بعناية.",
-          )}
-          viewAllHref="/shop"
-          viewAllText={c("View All", "عرض الكل")}
-          products={featuredProducts}
-          collections={tabCollections}
-          locale={locale}
-          enableTabs={isManualHomepage ? homepageColConfig.showTabsBar !== false : true}
-          showAllTab={isManualHomepage ? homepageColConfig.showAllTab !== false : true}
-          disableAutoTabs={isManualHomepage}
-        />
-
-        {sectionEntries.map((entry: { col: any; override: any }) => (
-          <CollectionSlider
-            key={entry.col.id}
-            collectionId={entry.col.id}
-            overrideConfig={entry.override}
-            title={c(entry.col.nameEn, entry.col.nameAr || entry.col.nameEn)}
-            subtitle={c(entry.col.descriptionEn || "", entry.col.descriptionAr || "")}
-            viewAllHref={entry.override?.viewAllHref || `/shop?collection=${encodeURIComponent(entry.col.slug || entry.col.id)}`}
-            viewAllText={c("View All", "عرض الكل")}
-            products={entry.col.products}
-            locale={locale}
-            enableTabs={false}
-          />
-        ))}
+      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
+        {(eyebrow || title || subtitle || ctaText) && (
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              {eyebrow && <span className="eyebrow text-accent mb-1">{eyebrow}</span>}
+              {title && (
+                <h2 className="font-serif text-2xl sm:text-3xl text-luxury-text">
+                  {title}
+                </h2>
+              )}
+              {subtitle && (
+                <p className="mt-2 text-sm text-luxury-muted">
+                  {subtitle}
+                </p>
+              )}
+            </div>
+            {ctaText && ctaUrl && renderSectionCta({ label: ctaText, href: ctaUrl, style: "LINK", icon: cfg.ctaIcon })}
+          </div>
+        )}
+        <CollectionGrid collections={visibleCollections} locale={locale} />
       </section>
     );
   };
 
   const renderHouses = (sec: any) => {
-    const curatedSlugs = Array.isArray(sec.config?.brandSlugs) ? sec.config.brandSlugs : [];
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
+    const curatedSlugs = Array.isArray(cfg.brandSlugs) ? cfg.brandSlugs : [];
     const curatedHouses = curatedSlugs
       .map((slug: string) => availableHouses.find((house: { slug: string }) => house.slug === slug))
-      .filter(Boolean);
+      .filter((house: { name: string; slug: string; logoUrl: string | null } | undefined): house is { name: string; slug: string; logoUrl: string | null } => Boolean(house));
     const allHouses = curatedSlugs.length > 0 ? curatedHouses : availableHouses;
     if (allHouses.length === 0) return null;
 
@@ -381,39 +314,52 @@ export default async function HomePage(
       <BrandHouseCarousel
         houses={allHouses}
         locale={locale}
-        intervalMs={sec.config?.intervalMs}
-        showViewAll={sec.config?.showViewAll !== false}
-        cardSize={sec.config?.cardSize}
-        cardStyle={sec.config?.cardStyle}
-        title={c(
-          sec.titleEn || "Explore the Houses",
-          sec.titleAr || "استكشف دور العطور",
-        )}
+        intervalMs={cfg.intervalMs}
+        showViewAll={cfg.showViewAll !== false}
+        cardSize={cfg.cardSize}
+        cardStyle={cfg.cardStyle}
+        eyebrow={cfg.eyebrowEn || cfg.eyebrowAr ? c(cfg.eyebrowEn || "", cfg.eyebrowAr || "") : undefined}
+        title={sec?.titleEn || sec?.titleAr ? c(sec.titleEn || "", sec.titleAr || "") : ""}
+        subtitle={sec?.subtitleEn || sec?.subtitleAr ? c(sec.subtitleEn || "", sec.subtitleAr || "") : undefined}
+        ctaText={cfg.ctaTextEn || cfg.ctaTextAr ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "") : undefined}
+        ctaUrl={cfg.ctaUrl || "/brands"}
       />
     );
   };
 
   const renderScentProfiles = (sec?: any) => {
     if (!Array.isArray(liveScentProfiles) || liveScentProfiles.length === 0) return null;
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
     return (
       <DiscoverScentSection
         key="DISCOVER_SCENT"
         locale={locale}
         profiles={liveScentProfiles}
-        eyebrowEn={(sec?.config as any)?.eyebrowEn || sec?.eyebrowEn}
-        eyebrowAr={(sec?.config as any)?.eyebrowAr || sec?.eyebrowAr}
+        eyebrowEn={cfg.eyebrowEn || sec?.eyebrowEn}
+        eyebrowAr={cfg.eyebrowAr || sec?.eyebrowAr}
         titleEn={sec?.titleEn}
         titleAr={sec?.titleAr}
         subtitleEn={sec?.subtitleEn}
         subtitleAr={sec?.subtitleAr}
+        ctaTextEn={cfg.ctaTextEn}
+        ctaTextAr={cfg.ctaTextAr}
+        ctaUrl={cfg.ctaUrl}
+        showProfileHints={cfg.showProfileHints !== false}
       />
     );
   };
 
-  const renderCustomBanner = () => {
-    if (!hasVisibleMidBanner && dealProducts.length === 0) {
+  const renderCustomBanner = (sec?: any) => {
+    if (!hasVisibleMidBanner) {
       return null;
     }
+
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
+    const eyebrow = cfg.eyebrowEn || cfg.eyebrowAr ? c(cfg.eyebrowEn || "", cfg.eyebrowAr || "") : "";
+    const title = sec?.titleEn || sec?.titleAr ? c(sec.titleEn || "", sec.titleAr || "") : "";
+    const subtitle = sec?.subtitleEn || sec?.subtitleAr ? c(sec.subtitleEn || "", sec.subtitleAr || "") : "";
+    const ctaText = cfg.ctaTextEn || cfg.ctaTextAr ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "") : "";
+    const ctaUrl = cfg.ctaUrl || "";
 
     const widthModes = midBannerSlides.map((b: any) => b.bannerWidth);
     const isFullWidth = widthModes.includes("FULL_WIDTH");
@@ -426,11 +372,17 @@ export default async function HomePage(
           : "max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10";
 
     return (
-      <section
-        key="CUSTOM_BANNER"
-        className={widthClass}
-      >
-        {/* Promotional Campaign & Offer Banner (sliding & finger-swipable when multiple) */}
+      <section key="CUSTOM_BANNER" className={widthClass}>
+        {(eyebrow || title || subtitle || (ctaText && ctaUrl)) && (
+          <div className={`mb-5 flex flex-wrap items-end justify-between gap-3 ${isFullWidth ? "max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10" : ""}`}>
+            <div>
+              {eyebrow && <span className="eyebrow text-accent mb-1">{eyebrow}</span>}
+              {title && <h2 className="font-serif text-2xl sm:text-3xl text-luxury-text font-normal">{title}</h2>}
+              {subtitle && <p className="mt-1 text-xs sm:text-sm text-luxury-muted max-w-2xl">{subtitle}</p>}
+            </div>
+            {ctaText && ctaUrl && renderSectionCta({ label: ctaText, href: ctaUrl, style: "LINK", icon: cfg.ctaIcon })}
+          </div>
+        )}
         {hasVisibleMidBanner && (
           <HeroBannerCarousel
             banners={midBannerSlides}
@@ -438,28 +390,8 @@ export default async function HomePage(
             isPrimaryHero={false}
             autoplay={true}
             intervalMs={6000}
-            defaultCtaEn="Explore Privé Deals"
-            defaultCtaAr="استكشف العروض الحصرية"
-            defaultCtaUrl="/shop?deal=true"
-            fallbackEyebrowEn="LIMITED PROMOTIONAL OFFER · EXCLUSIVE DEALS"
-            fallbackEyebrowAr="عرض ترويجي حصري · صفقات خاصة"
             sectionClassName="w-full"
           />
-        )}
-
-        {/* Special Offers & Discounted Flacons Showcase (Unified CollectionSlider UI) */}
-        {dealProducts.length > 0 && (
-          <div className={isFullWidth ? "max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 mt-10" : "mt-10"}>
-            <CollectionSlider
-              eyebrow={c("PRIVÉ REDUCTIONS", "عروض خاصة")}
-              title={c("Featured Privé Reductions", "تخفيضات وعروض حصرية")}
-              viewAllHref="/shop?deal=true"
-              viewAllText={c("View All Deals", "عرض كل العروض")}
-              products={dealProducts}
-              locale={locale}
-              enableTabs={false}
-            />
-          </div>
         )}
       </section>
     );
@@ -469,56 +401,121 @@ export default async function HomePage(
     if (!discoveryOffer?.available || !discoveryOffer.product || !discoveryOffer.variant) {
       return null;
     }
-    const imageUrl = (sec?.config as any)?.imageUrl || discoveryOffer.product.images[0] || null;
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
+    const imageUrl = cfg.imageUrl || discoveryOffer.product.images[0] || null;
     const titleEn = sec?.titleEn || discoveryOffer.product.nameEn;
     const titleAr = sec?.titleAr || discoveryOffer.product.nameAr;
     const descriptionEn = sec?.subtitleEn || discoveryOffer.product.descriptionEn;
     const descriptionAr = sec?.subtitleAr || discoveryOffer.product.descriptionAr;
-    const eyebrowEn = (sec?.config as any)?.eyebrowEn || "";
-    const eyebrowAr = (sec?.config as any)?.eyebrowAr || "";
-    const voucherNote = discoveryOffer.voucher?.active
-      ? c(
-          discoveryOffer.voucher.descriptionEn || `Includes ${discoveryOffer.voucher.value} ${discoveryOffer.voucher.currency} voucher.`,
-          discoveryOffer.voucher.descriptionAr || `تشمل قسيمة بقيمة ${discoveryOffer.voucher.value} ${discoveryOffer.voucher.currency}.`,
-        )
-      : null;
+    const eyebrowEn = cfg.eyebrowEn || "";
+    const eyebrowAr = cfg.eyebrowAr || "";
+    const ctaLabel =
+      cfg.ctaTextEn || cfg.ctaTextAr
+        ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "")
+        : c("Build Discovery Set", "صمّم مجموعة العينات");
+    const ctaUrl = cfg.ctaUrl || "/discover/sets";
+
+    const surfaceTone = cfg.surfaceTone || "MUTED";
+    const borderRadius = cfg.borderRadius || "LG";
+    const showBorder = cfg.showBorder !== false;
+    const splitCols = resolveSplitCols(cfg.splitRatio);
+    const imageRight = cfg.imagePosition === "RIGHT";
+    const isDark = surfaceTone === "DARK";
+
+    const showPrice = cfg.showPrice !== false;
+    const showSampleCount = cfg.showSampleCount !== false;
+    const showVoucherNote = cfg.showVoucherNote !== false;
+    const price = Number(discoveryOffer.variant.price);
+    const compareAt =
+      discoveryOffer.variant.compareAtPrice !== null &&
+      Number(discoveryOffer.variant.compareAtPrice) > price
+        ? Number(discoveryOffer.variant.compareAtPrice)
+        : null;
+
+    const voucherNote =
+      showVoucherNote && discoveryOffer.voucher?.active
+        ? c(
+            discoveryOffer.voucher.descriptionEn || `Includes ${discoveryOffer.voucher.value} ${discoveryOffer.voucher.currency} voucher.`,
+            discoveryOffer.voucher.descriptionAr || `تشمل قسيمة بقيمة ${discoveryOffer.voucher.value} ${discoveryOffer.voucher.currency}.`,
+          )
+        : null;
 
     return (
       <section key="DISCOVERY_SETS" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-        <div className="grid grid-cols-1 md:grid-cols-12 bg-luxury-surface2/45 overflow-hidden rounded-2xl">
+        <div
+          className={`grid grid-cols-1 md:grid-cols-12 overflow-hidden ${SECTION_SURFACE[surfaceTone] || SECTION_SURFACE.MUTED} ${SECTION_RADIUS[borderRadius] || SECTION_RADIUS.LG} ${
+            showBorder ? "border border-luxury-border" : ""
+          }`}
+        >
           {imageUrl && (
-            <div className="md:col-span-5 relative min-h-[260px] sm:min-h-[340px] bg-luxury-surface2">
+            <div
+              className={`${splitCols.image} relative min-h-[260px] sm:min-h-[360px] bg-luxury-surface2 ${
+                imageRight ? "md:order-2" : "md:order-1"
+              }`}
+            >
               <Image
                 src={imageUrl}
                 alt={c(titleEn, titleAr)}
                 fill
-                sizes="(max-width: 768px) 100vw, 40vw"
+                sizes="(max-width: 768px) 100vw, 50vw"
                 className="object-cover"
               />
             </div>
           )}
-          <div className={`${imageUrl ? "md:col-span-7" : "md:col-span-12"} p-6 sm:p-10 lg:p-16 flex flex-col justify-center items-start space-y-4 sm:space-y-5`}>
+          <div
+            className={`${imageUrl ? splitCols.copy : "md:col-span-12"} ${
+              imageRight ? "md:order-1" : "md:order-2"
+            } p-6 sm:p-10 lg:p-14 flex flex-col justify-center items-start space-y-4`}
+          >
             {(eyebrowEn || eyebrowAr) && (
-              <span className="eyebrow text-accent">
+              <span className={`eyebrow ${isDark ? "text-[#C5A880]" : "text-accent"}`}>
                 {c(eyebrowEn, eyebrowAr)}
               </span>
             )}
-            <h2 className="font-serif text-2xl sm:text-3xl lg:text-4xl text-luxury-text font-normal leading-tight">
+            <h2 className="font-serif text-2xl sm:text-3xl lg:text-4xl font-normal leading-tight">
               {c(titleEn, titleAr)}
             </h2>
             {(descriptionEn || descriptionAr) && (
-              <p className="text-xs sm:text-sm text-luxury-muted leading-relaxed max-w-lg">
+              <p className={`text-xs sm:text-sm leading-relaxed max-w-lg ${isDark ? "text-neutral-300" : "text-luxury-muted"}`}>
                 {c(descriptionEn, descriptionAr)}
               </p>
             )}
+            {(showPrice || showSampleCount) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm">
+                {showPrice && (
+                  <span className="font-semibold">
+                    {discoveryOffer.variant.currency} {price.toLocaleString("en-AE")}
+                    {compareAt !== null && (
+                      <span className={`ms-2 font-normal line-through ${isDark ? "text-neutral-400" : "text-luxury-muted"}`}>
+                        {discoveryOffer.variant.currency} {compareAt.toLocaleString("en-AE")}
+                      </span>
+                    )}
+                  </span>
+                )}
+                {showPrice && showSampleCount && discoveryOffer.sampleCount > 0 && (
+                  <span aria-hidden="true" className={isDark ? "text-neutral-600" : "text-luxury-borderBold"}>·</span>
+                )}
+                {showSampleCount && discoveryOffer.sampleCount > 0 && (
+                  <span className={isDark ? "text-neutral-300" : "text-luxury-muted"}>
+                    {ar
+                      ? `اختر ${discoveryOffer.requiredCount} من ${discoveryOffer.sampleCount} عينة`
+                      : `Choose ${discoveryOffer.requiredCount} of ${discoveryOffer.sampleCount} samples`}
+                  </span>
+                )}
+              </div>
+            )}
             {voucherNote && (
-              <p className="text-xs text-accent font-medium">{voucherNote}</p>
+              <p className={`text-xs font-medium ${isDark ? "text-[#C5A880]" : "text-accent"}`}>{voucherNote}</p>
             )}
             <div className="pt-1 sm:pt-2">
-              <Link href="/discover/sets" className="editorial-button">
-                <span>{c("Build Discovery Set", "صمّم مجموعة العينات")}</span>
-                <ArrowUpRight size={16} />
-              </Link>
+              {renderSectionCta({
+                label: ctaLabel,
+                href: ctaUrl,
+                style: cfg.ctaStyle || "SOLID",
+                icon: cfg.ctaIcon,
+                borderRadius,
+                darkSurface: isDark,
+              })}
             </div>
           </div>
         </div>
@@ -529,6 +526,7 @@ export default async function HomePage(
   const renderJournalFeature = (sec?: any) => {
     const post = liveJournalPost;
     if (!post) return null;
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
     const postTitle = c(post.titleEn, post.titleAr);
     const postExcerpt = c(post.excerptEn || "", post.excerptAr || "");
     const postSlug = post.slug;
@@ -537,49 +535,86 @@ export default async function HomePage(
       : c("Journal", "المجلة");
     const postImage = post.coverImageUrl || null;
 
+    const eyebrow = cfg.eyebrowEn || cfg.eyebrowAr ? c(cfg.eyebrowEn || "", cfg.eyebrowAr || "") : "";
+    const heading = sec?.titleEn || sec?.titleAr ? c(sec.titleEn || "", sec.titleAr || "") : "";
+    const subtitle = sec?.subtitleEn || sec?.subtitleAr ? c(sec.subtitleEn || "", sec.subtitleAr || "") : "";
+    const viewAllLabel =
+      cfg.ctaTextEn || cfg.ctaTextAr
+        ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "")
+        : c("Visit Journal", "تصفح المجلة");
+    const viewAllUrl = cfg.ctaUrl || "/journal";
+    const essayLabel =
+      cfg.essayCtaTextEn || cfg.essayCtaTextAr
+        ? c(cfg.essayCtaTextEn || "", cfg.essayCtaTextAr || "")
+        : c("Read Article", "اقرأ المقال");
+
+    const surfaceTone = cfg.surfaceTone || "MUTED";
+    const borderRadius = cfg.borderRadius || "LG";
+    const showBorder = cfg.showBorder !== false;
+    const splitCols = resolveSplitCols(cfg.splitRatio);
+    const imageLeft = cfg.imagePosition === "LEFT";
+    const isDark = surfaceTone === "DARK";
+
     return (
       <section key="JOURNAL_FEATURE" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-        <div className="flex items-end justify-between pb-5 border-b border-luxury-border/70 mb-6 sm:mb-8">
-          <div>
-            <span className="eyebrow mb-1">
-              {c((sec?.config as any)?.eyebrowEn || "JOURNAL", (sec?.config as any)?.eyebrowAr || "المجلة")}
-            </span>
-            <h2 className="font-serif text-2xl sm:text-3xl text-luxury-text font-normal">
-              {c(sec?.titleEn || "The Muschio Journal", sec?.titleAr || "مجلة موسكيو")}
-            </h2>
+        {(eyebrow || heading || subtitle || viewAllLabel) && (
+          <div className="flex flex-wrap items-end justify-between gap-3 pb-5 border-b border-luxury-border/70 mb-6 sm:mb-8">
+            <div>
+              {eyebrow && <span className="eyebrow text-accent mb-1">{eyebrow}</span>}
+              {heading && (
+                <h2 className="font-serif text-2xl sm:text-3xl text-luxury-text font-normal">
+                  {heading}
+                </h2>
+              )}
+              {subtitle && (
+                <p className="mt-1 text-xs sm:text-sm text-luxury-muted">{subtitle}</p>
+              )}
+            </div>
+            {viewAllLabel && viewAllUrl && renderSectionCta({ label: viewAllLabel, href: viewAllUrl, style: "LINK", icon: cfg.ctaIcon })}
           </div>
-          <Link href="/journal" className="editorial-text-link">
-            {c("Visit Journal", "تصفح المجلة")} <ArrowUpRight size={14} className="rtl:-scale-x-100" />
-          </Link>
-        </div>
+        )}
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 bg-luxury-surface2/40 p-5 sm:p-10 lg:p-12 overflow-hidden rounded-2xl">
-          <div className={`${postImage ? "md:col-span-7" : "md:col-span-12"} space-y-4 flex flex-col justify-center`}>
-            <span className="eyebrow text-accent">{postCategory}</span>
-            <h3 className="font-serif text-2xl sm:text-3xl text-luxury-text font-normal leading-snug">
+        <div
+          className={`grid grid-cols-1 md:grid-cols-12 overflow-hidden ${SECTION_SURFACE[surfaceTone] || SECTION_SURFACE.MUTED} ${SECTION_RADIUS[borderRadius] || SECTION_RADIUS.LG} ${
+            showBorder ? "border border-luxury-border" : ""
+          }`}
+        >
+          <div
+            className={`${postImage ? splitCols.copy : "md:col-span-12"} ${
+              imageLeft ? "md:order-2" : "md:order-1"
+            } space-y-4 flex flex-col justify-center items-start p-6 sm:p-10 lg:p-14`}
+          >
+            <span className={`eyebrow ${isDark ? "text-[#C5A880]" : "text-accent"}`}>{postCategory}</span>
+            <h3 className="font-serif text-2xl sm:text-3xl font-normal leading-snug">
               {postTitle}
             </h3>
             {postExcerpt && (
-              <p className="text-xs sm:text-sm text-luxury-muted leading-relaxed">
+              <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? "text-neutral-300" : "text-luxury-muted"}`}>
                 {postExcerpt}
               </p>
             )}
             <div className="pt-2">
-              <Link
-                href={`/journal/${postSlug}`}
-                className="editorial-text-link"
-              >
-                {c("Read the Essay", "اقرأ المقال الكامل")} <ArrowUpRight size={14} className="rtl:-scale-x-100" />
-              </Link>
+              {renderSectionCta({
+                label: essayLabel,
+                href: `/journal/${postSlug}`,
+                style: cfg.ctaStyle || "LINK",
+                icon: cfg.ctaIcon,
+                borderRadius,
+                darkSurface: isDark,
+              })}
             </div>
           </div>
           {postImage && (
-            <div className="md:col-span-5 relative min-h-[240px] sm:min-h-[260px] bg-luxury-surface2 overflow-hidden rounded-xl">
+            <div
+              className={`${splitCols.image} relative min-h-[240px] sm:min-h-[320px] bg-luxury-surface2 ${
+                imageLeft ? "md:order-1" : "md:order-2"
+              }`}
+            >
               <Image
                 src={postImage}
                 alt={postTitle}
                 fill
-                sizes="(max-width: 768px) 100vw, 40vw"
+                sizes="(max-width: 768px) 100vw, 50vw"
                 className="object-cover"
               />
             </div>
@@ -590,28 +625,50 @@ export default async function HomePage(
   };
 
   const renderTrustIndicators = (sec?: any) => {
-    const items = Array.isArray(sec?.config?.items)
-      ? sec.config.items.filter((item: any) => item && (item.titleEn || item.titleAr))
+    const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
+    const items = Array.isArray(cfg.items)
+      ? cfg.items.filter((item: any) => item && (item.titleEn || item.titleAr))
       : [];
     if (items.length === 0) return null;
+
+    const eyebrow = cfg.eyebrowEn || cfg.eyebrowAr ? c(cfg.eyebrowEn || "", cfg.eyebrowAr || "") : "";
+    const heading = sec?.titleEn || sec?.titleAr ? c(sec.titleEn || "", sec.titleAr || "") : "";
+    const subtitle = sec?.subtitleEn || sec?.subtitleAr ? c(sec.subtitleEn || "", sec.subtitleAr || "") : "";
+    const surfaceTone = cfg.surfaceTone || "MUTED";
+    const borderRadius = cfg.borderRadius || "LG";
+    const showBorder = cfg.showBorder !== false;
+    const isDark = surfaceTone === "DARK";
 
     const icons = [ShieldCheck, Truck, RotateCcw, Sparkles];
     return (
       <section key="TRUST_INDICATORS" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 p-6 sm:p-8 bg-luxury-surface2/45 text-center rounded-2xl">
+        {(eyebrow || heading || subtitle) && (
+          <div className="mb-5 text-center space-y-1">
+            {eyebrow && <span className="eyebrow text-accent">{eyebrow}</span>}
+            {heading && <h2 className="font-serif text-2xl sm:text-3xl text-luxury-text font-normal">{heading}</h2>}
+            {subtitle && <p className="text-xs sm:text-sm text-luxury-muted max-w-xl mx-auto">{subtitle}</p>}
+          </div>
+        )}
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 p-6 sm:p-8 text-center ${SECTION_SURFACE[surfaceTone] || SECTION_SURFACE.MUTED} ${SECTION_RADIUS[borderRadius] || SECTION_RADIUS.LG} ${
+            showBorder ? "border border-luxury-border" : ""
+          }`}
+        >
           {items.slice(0, 4).map((item: any, idx: number) => {
             const Icon = icons[idx % icons.length] || ShieldCheck;
             return (
               <div
                 key={idx}
-                className={`flex flex-col items-center space-y-2 p-3 sm:p-4 ${idx > 0 ? "border-t sm:border-t-0 sm:border-s border-luxury-border/60" : ""}`}
+                className={`flex flex-col items-center space-y-2 p-3 sm:p-4 ${
+                  idx > 0 ? "border-t sm:border-t-0 sm:border-s border-luxury-border/60" : ""
+                }`}
               >
-                <Icon size={22} className="text-accent" />
-                <h4 className="text-xs font-sans font-medium uppercase tracking-wider text-luxury-text">
+                <Icon size={22} className={isDark ? "text-[#C5A880]" : "text-accent"} />
+                <h4 className="text-xs font-sans font-medium uppercase tracking-wider">
                   {c(item.titleEn || item.titleAr, item.titleAr || item.titleEn)}
                 </h4>
                 {(item.descriptionEn || item.descriptionAr) && (
-                  <p className="text-xs text-luxury-muted leading-relaxed">
+                  <p className={`text-xs leading-relaxed ${isDark ? "text-neutral-300" : "text-luxury-muted"}`}>
                     {c(item.descriptionEn || "", item.descriptionAr || "")}
                   </p>
                 )}
@@ -657,10 +714,10 @@ export default async function HomePage(
           let sectionNode: React.ReactNode = null;
           switch (sec.sectionType) {
             case "HERO_BANNER":
-              sectionNode = renderHeroBanner();
+              sectionNode = renderHeroBanner(sec);
               break;
             case "DISCOVERY_STRIP":
-              sectionNode = renderDiscoveryStrip();
+              sectionNode = renderDiscoveryStrip(sec);
               break;
             case "FEATURED_PRODUCTS":
               sectionNode = renderFeaturedProducts(sec);
@@ -674,7 +731,7 @@ export default async function HomePage(
               sectionNode = renderScentProfiles(sec);
               break;
             case "CUSTOM_BANNER":
-              sectionNode = renderCustomBanner();
+              sectionNode = renderCustomBanner(sec);
               break;
             case "DISCOVERY_SETS":
               sectionNode = renderDiscoverySets(sec);

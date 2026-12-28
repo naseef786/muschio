@@ -2,7 +2,7 @@
 
 import React from "react";
 import Image from "next/image";
-import { ArrowUpRight, Sparkles } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Sparkles } from "lucide-react";
 import { resolveBannerButtonPlacement, type BannerContentLayout } from "@muschio/types";
 import { Link } from "../navigation";
 import { customerCopy } from "../lib/customer-copy";
@@ -54,6 +54,18 @@ const RADIUS_CLASSES: Record<NonNullable<BannerContentLayout["borderRadius"]>, s
   LG: "rounded-2xl",
   XL: "rounded-3xl",
 };
+
+const BUTTON_RADIUS_CLASSES: Record<NonNullable<BannerContentLayout["borderRadius"]>, string> = {
+  NONE: "rounded-none",
+  SM: "rounded-sm",
+  MD: "rounded-md",
+  LG: "rounded-lg",
+  XL: "rounded-xl",
+};
+
+function isExternalUrl(url: string): boolean {
+  return /^(https?:)?\/\//i.test(url.trim());
+}
 
 const SURFACE_CLASSES: Record<NonNullable<BannerContentLayout["surfaceTone"]>, string> = {
   DEFAULT: "bg-luxury-surface text-luxury-text",
@@ -237,9 +249,10 @@ export function CampaignBannerView({
 
   const resolveButtonClass = (style: "SOLID" | "OUTLINE" | "GLASS", darkSurface: boolean) => {
     const compactBtn = bannerSize === "COMPACT" || mobileAspect === "WIDE_16_9";
+    const btnRadius = BUTTON_RADIUS_CLASSES[borderRadius] || (compactBtn ? "rounded-lg" : "rounded-none");
     const base = compactBtn
-      ? "inline-flex min-h-9 sm:min-h-10 items-center justify-center gap-2 px-4 py-2 sm:px-5 sm:py-2.5 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.12em] transition-colors rounded-lg"
-      : "inline-flex min-h-10 sm:min-h-12 items-center justify-center gap-2.5 px-5 py-2.5 sm:px-7 sm:py-3 text-[11px] sm:text-xs font-medium uppercase tracking-[0.12em] transition-colors";
+      ? `inline-flex min-h-9 sm:min-h-10 items-center justify-center gap-2 px-4 py-2 sm:px-5 sm:py-2.5 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.12em] transition-colors ${btnRadius}`
+      : `inline-flex min-h-10 sm:min-h-12 items-center justify-center gap-2.5 px-5 py-2.5 sm:px-7 sm:py-3 text-[11px] sm:text-xs font-medium uppercase tracking-[0.12em] transition-colors ${btnRadius}`;
     if (style === "OUTLINE") {
       return darkSurface
         ? `${base} border border-white/60 bg-transparent text-white hover:border-white hover:bg-white/15`
@@ -262,6 +275,7 @@ export function CampaignBannerView({
 
     const inCopy = position === "COPY";
     const darkSurface = inCopy ? isDarkCopyContext : surfaceTone === "DARK";
+    const primaryExternal = isExternalUrl(ctaUrl);
 
     return (
       <div className={`relative z-20 flex flex-wrap items-center gap-2.5 sm:gap-3 ${inCopy ? `pt-1 sm:pt-2 ${buttonJustify}` : "px-4 py-3"}`}>
@@ -272,7 +286,11 @@ export function CampaignBannerView({
             className={resolveButtonClass(primaryButtonStyle, darkSurface)}
           >
             <span>{ctaText}</span>
-            <ArrowUpRight size={15} />
+            {primaryExternal ? (
+              <ArrowUpRight size={15} className="shrink-0 rtl:-scale-x-100" aria-hidden="true" />
+            ) : (
+              <ArrowRight size={15} className="shrink-0 rtl:-scale-x-100" aria-hidden="true" />
+            )}
           </Link>
         )}
         {showSecondary && (

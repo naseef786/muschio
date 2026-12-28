@@ -2291,7 +2291,33 @@ router.put(
   requireRoles([AdminRole.SUPER_ADMIN, AdminRole.EDITOR]),
   async (req, res, next) => {
     try {
-      const section = await BannerService.upsertSection(req.body);
+      const sectionType = req.body?.sectionType as HomepageSectionType;
+      if (!sectionType || !Object.values(HomepageSectionType).includes(sectionType)) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Invalid homepage section type.");
+      }
+      const section = await BannerService.upsertSection({ ...req.body, sectionType });
+      res.json({ success: true, data: section, meta: { requestId: req.id } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Admin: update a specific homepage section by type
+router.put(
+  "/admin/sections/:sectionType",
+  requireAdminAuth,
+  requireRoles([AdminRole.SUPER_ADMIN, AdminRole.EDITOR]),
+  async (req, res, next) => {
+    try {
+      const sectionType = req.params.sectionType as HomepageSectionType;
+      if (!sectionType || !Object.values(HomepageSectionType).includes(sectionType)) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Invalid homepage section type.");
+      }
+      const section = await BannerService.upsertSection({
+        ...req.body,
+        sectionType,
+      });
       res.json({ success: true, data: section, meta: { requestId: req.id } });
     } catch (err) {
       next(err);

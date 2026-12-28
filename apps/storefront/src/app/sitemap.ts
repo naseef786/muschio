@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { prisma } from "@muschio/api";
 import { SITE_URL } from "../lib/site-url";
 import { languageAlternates } from "../lib/page-metadata";
+import { additionalCuratedCollections, getCuratedDirectory } from "../lib/curated-collections";
 
 // Catalog URLs must be resolved at request time; build-time database outages
 // must not freeze an incomplete sitemap into the deployed static output.
@@ -15,6 +16,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticPages = [
     { path: "", priority: 1.0, changeFrequency: "daily" as const },
     { path: "/shop", priority: 0.9, changeFrequency: "daily" as const },
+    { path: "/collections", priority: 0.8, changeFrequency: "weekly" as const },
     { path: "/brands", priority: 0.8, changeFrequency: "weekly" as const },
     { path: "/notes", priority: 0.8, changeFrequency: "weekly" as const },
     { path: "/discover/sets", priority: 0.8, changeFrequency: "weekly" as const },
@@ -63,6 +65,36 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   } catch (err) {
     throw err;
+  }
+
+  // Collections with published products have indexable landing pages.
+  const collections = await prisma.collection.findMany({
+    where: { products: { some: { product: { isPublished: true } } } },
+    select: { slug: true, nameEn: true, updatedAt: true },
+  });
+  for (const collection of collections) {
+    const path = `/collections/${encodeURIComponent(collection.slug)}`;
+    for (const locale of locales) {
+      routes.push({
+        url: `${SITE_URL}/${locale}${path}`,
+        lastModified: collection.updatedAt,
+        changeFrequency: "weekly",
+        priority: 0.8,
+        alternates: { languages: languageAlternates(path) },
+      });
+    }
+  }
+  {
+    for (const collection of additionalCuratedCollections(collections, await getCuratedDirectory())) {
+      for (const locale of locales) {
+        routes.push({
+          url: `${SITE_URL}/${locale}${collection.href}`,
+          changeFrequency: "weekly",
+          priority: 0.8,
+          alternates: { languages: languageAlternates(collection.href) },
+        });
+      }
+    }
   }
 
   // Dynamic Brand Pages from Database

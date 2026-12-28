@@ -20,7 +20,7 @@ export const privateRouteMetadata: Metadata = {
 export function buildShopMetadata(locale: StorefrontLocale, query: Record<string, string | string[] | undefined>) {
   const pageValue = Number(query.page);
   const page = Number.isInteger(pageValue) && pageValue > 1 ? pageValue : 1;
-  const filtered = ["search", "brandType", "family", "brand", "profile", "scentProfile", "tag", "tagSlug", "collection", "deal"]
+  const filtered = ["search", "brandType", "family", "brand", "profile", "scentProfile", "tag", "tagSlug", "collection", "deal", "sort", "availability", "minPrice", "maxPrice"]
     .some((key) => Boolean(query[key]));
   const path = !filtered && page > 1 ? `/shop?page=${page}` : "/shop";
   const title = locale === "ar" ? "تسوق العطور | موسكيو" : "Shop Niche & Luxury Perfumes | Muschio";

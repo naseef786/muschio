@@ -45,7 +45,7 @@ module.exports = {
       boxShadow: {
         luxury: "0 10px 30px -10px rgba(0, 0, 0, 0.05)",
         "luxury-dark": "0 10px 30px -10px rgba(0, 0, 0, 0.5)",
-        glow: "0 0 25px rgba(210, 4, 45, 0.25)",
+        glow: "0 10px 28px -8px rgb(var(--accent-olive-rgb, 70 81 59) / 0.24)",
       },
       animation: {
         "fade-in": "fadeIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards",

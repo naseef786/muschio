@@ -371,6 +371,8 @@ export function getLegacyRedirect(pathname: string, search = "", cookieLocale?: 
   // Current catalog routes are resolved against the database by their page.
   // A legacy alias must never shadow a real, published catalog slug.
   if (/^\/(?:en|ar)\/(?:product|brands|notes)\/[^/]+\/?$/i.test(cleanPath)) return null;
+  if (/^\/(?:en|ar)\/collections(?:\/[^/.]+|\/browse\/[^/.]+)?\/?$/i.test(cleanPath)) return null;
+  if (/^\/collections\/?$/i.test(cleanPath)) return `/${locale}/collections`;
 
   // A. Shopify Nested: /collections/[collection]/products/[slug]
   const shopifyCollProd = subpath.match(/^\/collections\/[^/]+\/products\/(.+)$/i);

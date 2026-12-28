@@ -9,6 +9,7 @@ import { Link } from "../navigation";
 import { useWishlist } from "../context/wishlist-context";
 import { useStorefrontDesign } from "../context/storefront-design-context";
 import { productCardCopy } from "../lib/customer-copy";
+import { safeImageSource, needsUnoptimizedImage } from "../lib/image-source";
 
 export interface ProductCardVariant {
   id?: string;
@@ -46,6 +47,7 @@ export interface ProductCardProps {
   image: string;
   secondaryImage?: string;
   images?: string[];
+  prefetch?: boolean;
   badge?: string | null;
   tags?: Array<{
     id: string;
@@ -72,6 +74,7 @@ export function ProductCard({
   variants,
   image,
   images,
+  prefetch,
   locale = "en",
   aspectRatio,
   templateOverride,
@@ -84,10 +87,11 @@ export function ProductCard({
 
   const title = isAr && nameAr ? nameAr : nameEn;
   const copy = productCardCopy[locale];
-  const primaryImage =
+  const primaryImage = safeImageSource(
     [...(images ?? []), image]
       .filter((src): src is string => typeof src === "string" && Boolean(src.trim()))
-      .map((src) => src.trim())[0] || "/product-placeholder.svg";
+      .map((src) => src.trim()).find((src) => safeImageSource(src)),
+  ) || "/product-placeholder.svg";
 
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -287,11 +291,13 @@ export function ProductCard({
 
         <Link
           href={`/product/${slug}`}
+          prefetch={prefetch}
           aria-label={`${copy.viewProduct}: ${title}`}
           className="group/cover relative block h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-900 dark:focus-visible:ring-white"
         >
           <Image
             src={imgFailed ? "/product-placeholder.svg" : primaryImage}
+            unoptimized={!imgFailed && needsUnoptimizedImage(primaryImage)}
             alt={title}
             fill
             sizes="(max-width: 640px) 46vw, (max-width: 1024px) 32vw, 20vw"
@@ -304,6 +310,7 @@ export function ProductCard({
 
       <Link
         href={`/product/${slug}`}
+        prefetch={prefetch}
         className={`${template.cardSize === "spacious" ? "pt-3" : "pt-2"} pb-0.5 flex flex-col flex-1 justify-between text-start font-sans focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 dark:focus-visible:ring-white`}
       >
         <div className="space-y-0.5">

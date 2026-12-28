@@ -40,6 +40,8 @@ export type SearchResult = {
   }>;
 };
 
+const SEARCH_RESULT_LIMIT = 48;
+
 const SORT_OPTIONS: CatalogSortOption[] = [
   { value: "curated", labelEn: "Recommended", labelAr: "موصى به" },
   { value: "name", labelEn: "Alphabetically, A–Z", labelAr: "أبجدياً: أ–ي" },
@@ -145,7 +147,7 @@ export function SearchPageClient({ locale, initialQuery, initialFamilies, initia
     const timer = window.setTimeout(async () => {
       try {
         syncUrlQuery(cleanQuery, false);
-        const items = await muschioApi.searchCatalog(cleanQuery, { limit: 48, signal: controller.signal, strict: true });
+        const items = await muschioApi.searchCatalog(cleanQuery, { limit: SEARCH_RESULT_LIMIT, signal: controller.signal, strict: true });
         if (!active) return;
         setResults(items);
         completedQuery.current = cleanQuery;
@@ -233,6 +235,19 @@ export function SearchPageClient({ locale, initialQuery, initialFamilies, initia
       {activeFilters > 0 && <div className="mb-4 flex flex-wrap gap-2">{family && <button onClick={() => setFamily("")} className="inline-flex min-h-10 items-center gap-2 rounded-full bg-luxury-surface2 px-3 text-sm">{initialFamilies.find((item) => item.slug === family)?.[isAr ? "nameAr" : "nameEn"] || family}<X size={14} /></button>}<button onClick={clearFilters} className="min-h-10 text-sm text-luxury-muted underline underline-offset-4">{c("Clear filters", "مسح الفلاتر")}</button></div>}
       {loading ? <ProductGridSkeleton count={6} /> : error ? <div role="alert" className="rounded-2xl bg-luxury-surface2 px-5 py-12 text-center"><h2 className="text-lg font-medium">{c("We couldn’t load your results", "تعذّر تحميل النتائج")}</h2><p className="mt-2 text-sm text-luxury-muted">{c("Please try again in a moment.", "يرجى المحاولة مرة أخرى بعد قليل.")}</p><button onClick={() => setRetry((value) => value + 1)} className="mt-5 min-h-11 rounded-xl bg-luxury-text px-5 text-sm text-luxury-canvas">{c("Try again", "حاول مجدداً")}</button></div> : cleanQuery.length >= 2 && filtered.length === 0 ? <div className="rounded-2xl border border-luxury-border p-6 py-12 text-center"><Search size={28} className="mx-auto mb-4 text-luxury-muted" /><h2 className="text-xl font-medium">{c("Let’s try something else", "لنجرّب شيئاً آخر")}</h2><p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-luxury-muted">{c("Check the spelling, try a brand or note, or remove a filter.", "تحقق من الإملاء أو جرّب علامة أو نوتة أو أزل أحد الفلاتر.")}</p><div className="mt-5 flex flex-wrap justify-center gap-2">{DISCOVERY_NOTES.slice(0, 4).map((note) => <button key={note.en} onClick={() => applySearchTerm(c(note.en, note.ar))} className="min-h-11 rounded-full border border-luxury-borderBold px-4 text-sm">{c(note.en, note.ar)}</button>)}</div>{activeFilters > 0 && <button onClick={clearFilters} className="mt-5 min-h-11 text-sm underline underline-offset-4">{c("Clear filters", "مسح الفلاتر")}</button>}</div> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{filtered.map(renderCard)}</div>}
     </div>}
+    {!loading && !error && cleanQuery.length >= 2 && results.length >= SEARCH_RESULT_LIMIT && (
+      <Link
+        prefetch={false}
+        href={`/shop?${new URLSearchParams({
+          search: cleanQuery, family, brandType: brandType || "", availability, minPrice, maxPrice,
+          sort: sort === "price-low" ? "price-asc" : sort === "price-high" ? "price-desc" : sort,
+        })}`}
+        className="editorial-button-secondary mx-auto mt-6 flex min-h-11 w-fit items-center px-4"
+      >
+        {c("Search the full catalog", "ابحث في جميع العطور")}
+      </Link>
+    )}
+
     <CatalogFilterBottomSheet showOnDesktop open={filterOpen} onClose={() => setFilterOpen(false)} locale={locale} activeCount={activeFilters} resultCount={filtered.length}
       sort={sort} onSortChange={setSort} sortOptions={SORT_OPTIONS} availability={availability} onAvailabilityChange={setAvailability}
       inStockCount={results.filter((item) => item.inStock !== false).length} outOfStockCount={results.filter((item) => item.inStock === false).length}

@@ -403,6 +403,85 @@
   box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.6);
 }
 
+.brand-nav-panel {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.brand-nav:not([data-dismissed="true"]):hover .brand-nav-panel,
+.brand-nav:not([data-dismissed="true"]):focus-within .brand-nav-panel {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.brand-nav-trigger,
+.brand-nav-card,
+.brand-directory-card {
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.brand-nav-trigger {
+  position: relative;
+}
+
+.brand-nav-trigger::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -3px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0;
+}
+
+.brand-nav:hover .brand-nav-trigger::after,
+.brand-nav-trigger:focus-visible::after,
+.brand-nav-trigger[aria-current="page"]::after {
+  opacity: 1;
+}
+
+.brand-nav-card:hover,
+.brand-nav-card:focus-visible,
+.brand-directory-card:hover,
+.brand-directory-card:focus-visible {
+  background-color: var(--bg-surface-2);
+}
+
+.brand-nav-trigger:focus-visible,
+.brand-nav-card:focus-visible,
+.brand-directory-card:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.brand-directory-logo {
+  max-inline-size: 100%;
+}
+
+.dark :is(.brand-nav-logo, .brand-directory-logo)[src^="/brand/logos/"] {
+  filter: invert(1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand-nav-panel {
+    transition: opacity 160ms ease;
+  }
+
+  .brand-directory-arrow {
+    transition: translate 160ms ease;
+  }
+
+  .brand-directory-card:is(:hover, :focus-visible) .brand-directory-arrow {
+    translate: 3px 0;
+  }
+
+  [dir="rtl"] .brand-directory-card:is(:hover, :focus-visible) .brand-directory-arrow {
+    translate: -3px 0;
+  }
+}
+
 .dialog-heading {
   display: flex;
   justify-content: space-between;
@@ -1351,8 +1430,8 @@ a[href^="https://wa.me/"]:focus-visible {
 
 /* Unified Collection Carousel Card Widths Driven by Admin Template Variables */
 .muschio-carousel-card {
-  width: calc((100% - (var(--cards-sm, 2) - 1) * var(--card-gap, 12px)) / var(--cards-sm, 2));
-  min-width: 132px;
+  width: calc((100% + var(--card-gap, 12px)) / var(--cards-sm, 2) - var(--card-gap, 12px));
+  min-width: 0;
   max-width: 100%;
   flex-shrink: 0;
   scroll-snap-align: start;
@@ -1360,19 +1439,18 @@ a[href^="https://wa.me/"]:focus-visible {
 
 @media (min-width: 380px) {
   .muschio-carousel-card {
-    width: calc((100% - (var(--cards-md, 2.5) - 1) * var(--card-gap, 12px)) / var(--cards-md, 2.5));
+    width: calc((100% + var(--card-gap, 12px)) / var(--cards-md, 2.5) - var(--card-gap, 12px));
   }
 }
 
 @media (min-width: 768px) {
   .muschio-carousel-card {
-    width: calc((100% - (var(--cards-tb, 3) - 1) * var(--card-gap, 16px)) / var(--cards-tb, 3));
+    width: calc((100% + var(--card-gap, 16px)) / var(--cards-tb, 3) - var(--card-gap, 16px));
   }
 }
 
 @media (min-width: 1024px) {
   .muschio-carousel-card {
-    width: calc((100% - (var(--cards-dt, 5) - 1) * var(--card-gap, 20px)) / var(--cards-dt, 5));
+    width: calc((100% + var(--card-gap, 20px)) / var(--cards-dt, 5) - var(--card-gap, 20px));
   }
 }
-

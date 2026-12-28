@@ -49,8 +49,8 @@ export const CollectionTemplateConfigSchema = z.object({
 export type CollectionTemplateConfig = z.infer<typeof CollectionTemplateConfigSchema>;
 
 export const BrandDirectoryConfigSchema = z.object({
-  headingEn: z.string().trim().min(1).max(80).default("Explore the Houses"),
-  headingAr: z.string().trim().min(1).max(80).default("استكشف دور العطور"),
+  headingEn: z.string().trim().min(1).max(80).default("Shop by Brand"),
+  headingAr: z.string().trim().min(1).max(80).default("تسوق حسب العلامة التجارية"),
   subtitleEn: z.string().trim().max(160).default(""),
   subtitleAr: z.string().trim().max(160).default(""),
   descriptionEn: z.string().trim().max(400).default(""),
@@ -58,11 +58,11 @@ export const BrandDirectoryConfigSchema = z.object({
   layout: z.enum(["list", "grid"]).default("list"),
   displayMode: z
     .enum(["name_only", "logo_and_name", "image_and_name", "logo_only", "image_only"])
-    .default("name_only"),
+    .default("logo_and_name"),
   showLogo: z.boolean().default(false),
   showImage: z.boolean().default(false),
-  showDescriptions: z.boolean().default(false),
-  showCountry: z.boolean().default(false),
+  showDescriptions: z.boolean().default(true),
+  showCountry: z.boolean().default(true),
   showClassification: z.boolean().default(false),
   cardBorders: z.boolean().default(false),
   showBrandCount: z.boolean().default(true),

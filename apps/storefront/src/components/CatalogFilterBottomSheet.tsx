@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
-import { Check, ChevronDown, RotateCcw, X } from "lucide-react";
+import React, { useEffect, useMemo, useState, useRef } from "react";
+import { Check, ChevronDown, RotateCcw, Search, X } from "lucide-react";
 import { customerCopy } from "../lib/customer-copy";
 
 export type CatalogAvailabilityFilter = "all" | "in_stock" | "out_of_stock";
@@ -11,6 +11,10 @@ export interface CatalogFilterOption {
   nameEn: string;
   nameAr?: string;
   colorHex?: string | null;
+  imageUrl?: string | null;
+  descriptionEn?: string | null;
+  descriptionAr?: string | null;
+  productCount?: number;
 }
 
 export interface CatalogSortOption {
@@ -57,6 +61,174 @@ interface CatalogFilterBottomSheetProps {
   onTagChange?: (slug: string | null) => void;
   // Reset
   onClearAll: () => void;
+}
+
+function ScentProfileFilterSection({
+  profiles,
+  selectedProfile,
+  onProfileChange,
+  isAr,
+  c,
+}: {
+  profiles: CatalogFilterOption[];
+  selectedProfile: string;
+  onProfileChange: (slug: string) => void;
+  isAr: boolean;
+  c: (en: string, ar: string) => string;
+}) {
+  const [searchTerm, setSearchTerm] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
+  const sortedProfiles = useMemo(() => {
+    return [...profiles].sort((a, b) => {
+      const aHasDesc = Boolean(a.descriptionEn?.trim() || a.descriptionAr?.trim());
+      const bHasDesc = Boolean(b.descriptionEn?.trim() || b.descriptionAr?.trim());
+      if (aHasDesc !== bHasDesc) return aHasDesc ? -1 : 1;
+      const aCount = typeof a.productCount === "number" ? a.productCount : -1;
+      const bCount = typeof b.productCount === "number" ? b.productCount : -1;
+      if (aCount !== bCount) return bCount - aCount;
+      return a.nameEn.localeCompare(b.nameEn);
+    });
+  }, [profiles]);
+
+  const query = searchTerm.trim().toLowerCase();
+  const filteredProfiles = useMemo(() => {
+    if (!query) return sortedProfiles;
+    return sortedProfiles.filter(
+      (p) =>
+        p.nameEn.toLowerCase().includes(query) ||
+        (p.nameAr || "").toLowerCase().includes(query) ||
+        p.slug.toLowerCase().includes(query),
+    );
+  }, [sortedProfiles, query]);
+
+  const defaultLimit = 10;
+  const selectedIndex = filteredProfiles.findIndex((p) => p.slug === selectedProfile);
+  const effectiveExpanded = showAll || Boolean(query) || selectedIndex >= defaultLimit;
+  const visibleProfiles = effectiveExpanded ? filteredProfiles : filteredProfiles.slice(0, defaultLimit);
+  const hiddenCount = Math.max(0, filteredProfiles.length - visibleProfiles.length);
+
+  return (
+    <CollapsibleSection title={c("Scent Profile", "المجموعة العطرية")} defaultOpen={false}>
+      <div className="space-y-3">
+        {profiles.length > 8 && (
+          <div className="relative">
+            <Search
+              size={14}
+              aria-hidden="true"
+              className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-luxury-muted"
+            />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder={c("Find a scent profile...", "ابحث عن مجموعة عطرية...")}
+              aria-label={c("Find a scent profile", "ابحث عن مجموعة عطرية")}
+              className="w-full min-h-9 rounded-full border border-luxury-borderBold bg-luxury-surface2/60 ps-8 pe-8 py-1.5 text-xs text-luxury-text placeholder:text-luxury-muted focus:border-luxury-text focus:outline-none"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm("")}
+                aria-label={c("Clear search", "مسح البحث")}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-luxury-muted hover:text-luxury-text"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          {!query && (
+            <button
+              type="button"
+              onClick={() => onProfileChange("")}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                selectedProfile === ""
+                  ? "border-luxury-text bg-luxury-text text-luxury-canvas"
+                  : "border-luxury-borderBold bg-luxury-surface text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2"
+              }`}
+            >
+              <span>{c("All", "الكل")}</span>
+            </button>
+          )}
+
+          {visibleProfiles.map((prof) => {
+            const active = selectedProfile === prof.slug;
+            const label = isAr ? prof.nameAr || prof.nameEn : prof.nameEn;
+            const count = typeof prof.productCount === "number" ? prof.productCount : null;
+            return (
+              <button
+                key={prof.slug}
+                type="button"
+                onClick={() => onProfileChange(active ? "" : prof.slug)}
+                className={`inline-flex min-h-9 items-center gap-2 rounded-full border py-1 ps-1.5 pe-3 text-xs font-medium transition-colors ${
+                  active
+                    ? "border-luxury-text bg-luxury-text text-luxury-canvas"
+                    : "border-luxury-borderBold bg-luxury-surface text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2"
+                }`}
+              >
+                {prof.imageUrl ? (
+                  <span
+                    className={`relative size-6 shrink-0 overflow-hidden rounded-full border ${
+                      active ? "border-white/25" : "border-luxury-border"
+                    }`}
+                  >
+                    <img
+                      src={prof.imageUrl}
+                      alt=""
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  </span>
+                ) : (
+                  <span
+                    className="ms-1 size-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: prof.colorHex || "#46513B" }}
+                  />
+                )}
+                <span>{label}</span>
+                {count !== null && (
+                  <span
+                    className={`text-[10px] tabular-nums ${
+                      active ? "opacity-75" : "text-luxury-muted"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {filteredProfiles.length === 0 && (
+          <p className="text-xs text-luxury-muted py-1">
+            {c("No matching scent profiles.", "لا توجد مجموعات مطابقة.")}
+          </p>
+        )}
+
+        {!query && filteredProfiles.length > defaultLimit && (
+          <button
+            type="button"
+            onClick={() => setShowAll((prev) => !prev)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:text-luxury-text transition-colors"
+          >
+            <span>
+              {effectiveExpanded
+                ? c("Show fewer", "عرض أقل")
+                : c(`Show ${hiddenCount} more`, `عرض ${hiddenCount} أخرى`)}
+            </span>
+            <ChevronDown
+              size={13}
+              className={`transition-transform ${effectiveExpanded ? "rotate-180" : ""}`}
+            />
+          </button>
+        )}
+      </div>
+    </CollapsibleSection>
+  );
 }
 
 function CollapsibleSection({
@@ -446,44 +618,13 @@ export function CatalogFilterBottomSheet({
 
           {/* Scent Profiles (if provided) */}
           {profiles && profiles.length > 0 && onProfileChange && (
-            <CollapsibleSection title={c("Scent Profile", "المجموعة العطرية")} defaultOpen={false}>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => onProfileChange("")}
-                  className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium transition-colors ${
-                    selectedProfile === ""
-                      ? "border-luxury-text bg-luxury-text text-luxury-canvas"
-                      : "border-luxury-borderBold bg-luxury-surface text-luxury-text"
-                  }`}
-                >
-                  <span>{c("All profiles", "جميع المجموعات")}</span>
-                </button>
-                {profiles.map((prof) => {
-                  const active = selectedProfile === prof.slug;
-                  return (
-                    <button
-                      key={prof.slug}
-                      type="button"
-                      onClick={() => onProfileChange(active ? "" : prof.slug)}
-                      className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
-                        active
-                          ? "border-luxury-text bg-luxury-text text-luxury-canvas"
-                          : "border-luxury-borderBold bg-luxury-surface text-luxury-text"
-                      }`}
-                    >
-                      {prof.colorHex && (
-                        <span
-                          className="size-2 rounded-full shrink-0"
-                          style={{ backgroundColor: prof.colorHex }}
-                        />
-                      )}
-                      <span>{isAr ? prof.nameAr || prof.nameEn : prof.nameEn}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </CollapsibleSection>
+            <ScentProfileFilterSection
+              profiles={profiles}
+              selectedProfile={selectedProfile || ""}
+              onProfileChange={onProfileChange}
+              isAr={isAr}
+              c={c}
+            />
           )}
 
           {/* Tags (if provided) */}

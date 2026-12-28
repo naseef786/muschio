@@ -20,9 +20,19 @@ Muschio is architected as a high-performance Turborepo monorepo powered by `pnpm
 
 ## 💎 Core Capabilities & Verified Routes
 
-The homepage shows **Explore the Houses** directly below the hero when the section is enabled in the CMS. The brand carousel supports touch scrolling, previous and next controls, and pausable autoplay. It honors the visitor's reduced-motion preference.
+Published fragrance collections are available at `/en/collections` and `/ar/collections`, with individual pages at `/{locale}/collections/{slug}`. Collection pages show published products in admin display order, with pagination, localized metadata, canonical and language links, and structured data. Collections without published products are excluded from the directory and sitemap.
+
+The homepage collection section respects the published homepage configuration. When no collection selection is configured, it shows up to six eligible featured collections, or eligible collections if none are featured. Manage collection names, images, and product membership in Admin.
+
+The storefront also shows nonempty collections based on New Arrival and Bestseller flags, brand types, and fragrance concentrations. These have dedicated `/{locale}/collections/browse/{slug}` pages and sitemap entries. Catalog collections with matching names take precedence. These categories use published products only and require no database writes. A manually configured homepage selection remains authoritative.
+
+The homepage uses a published catalog fragrance for its hero when the hero section is enabled. It links to the fragrance and the shop. The brand carousel supports touch scrolling, previous and next controls, and pausable autoplay when its section is enabled. It honors the visitor's reduced-motion preference.
 
 The storefront uses the supplied Muschio wordmark in the header, mobile menu, and footer. On screens up to 860px wide, a search row beneath the centered logo opens the dedicated search page. Wider screens use a labeled Search action in the compact header. The admin navigation and login screen use the same wordmark.
+
+The desktop Brands menu and brand directory use a bundled [logo kit](./docs/brand-logo-kit.csv). The source register covers the catalog brands and identifies which entries use the brand name as a fallback. Admin-managed logo URLs take precedence. The brand directory defaults to logos with names and honors saved display preferences. The menu and directory support visible keyboard focus and reduced motion.
+
+The Brands directory shows each house’s published fragrance count, common scent profiles, and examples from its current Muschio selection. Search recognizes brand and fragrance names in English and Arabic. The A–Z, scent profile, and concentration filters can be combined. A fragrance must satisfy both product filters for its brand to appear. The page loads the directory once and filters it in the browser. Country and house history appear when available from the catalog or a documented source.
 
 The storefront Help bar expands to show store chat and WhatsApp. It stays above floating purchase controls and is hidden on the cart, checkout, and order confirmation pages.
 
@@ -30,7 +40,7 @@ About Us (`/en/about` and `/ar/about`) links directly to the shop and scent find
 
 In **Banners → Banner buttons**, edit each button’s English and Arabic labels, destination URL, and position. You can independently move or hide each button and hide the visible headline using **Show headline**. The banner name stays available in the admin and as the image description. Use the labeled **Active / Inactive** control to publish each banner. Multiple active Hero Slider banners support mobile swipe and slide indicators.
 
-In **Banners → Homepage Visual Section Reordering → Manage**, control whether the hero and brand collection sections appear and whether they auto advance, with a selectable speed. The brand section also supports English and Arabic headings, a View all brands link toggle, card size and style, and a chosen brand order. Section order in the admin is the storefront order. Reduced-motion settings disable automatic movement.
+In **Banners → Homepage Visual Section Reordering → Manage**, control whether the hero and brand sections appear and set their order. The catalog hero selects a published fragrance using featured and new-arrival flags. The brand section supports English and Arabic headings, a View all brands link toggle, card size and style, and a chosen brand order. Reduced-motion settings disable automatic movement.
 
 Choose **Content layout → Float content on image** to place the text, badge, and visible buttons together over the full-width artwork. Set the horizontal and vertical positions and choose light or dark text in the admin preview. The same controls apply to hero slides and mid-page campaign banners on mobile and desktop. The separate image and text layout retains the original button positions when selected again.
 

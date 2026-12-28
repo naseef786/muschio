@@ -53,7 +53,58 @@ export const GlobalHeroDesignSchema = BannerContentLayoutSchema.omit({ bannerLin
 });
 export type GlobalHeroDesign = z.infer<typeof GlobalHeroDesignSchema>;
 
-export const HeroSectionConfigSchema = z.object({
+export const SectionSurfaceToneSchema = z.enum(["DEFAULT", "MUTED", "DARK", "LIGHT"]);
+export const SectionBorderRadiusSchema = z.enum(["NONE", "SM", "MD", "LG", "XL"]);
+export const SectionSplitRatioSchema = z.enum(["50_50", "40_60", "60_40"]);
+export const SectionImagePositionSchema = z.enum(["LEFT", "RIGHT"]);
+export const SectionCtaStyleSchema = z.enum(["SOLID", "OUTLINE", "LINK"]);
+export const SectionCtaIconSchema = z.enum(["ARROW_RIGHT", "ARROW_UP_RIGHT", "NONE"]);
+
+export const SectionTrustItemSchema = z.object({
+  titleEn: z.string().trim().max(120),
+  titleAr: z.string().trim().max(120),
+  descriptionEn: z.string().trim().max(300).optional(),
+  descriptionAr: z.string().trim().max(300).optional(),
+});
+
+export const SectionStripItemSchema = z.object({
+  labelEn: z.string().trim().max(80),
+  labelAr: z.string().trim().max(80),
+  url: z.string().trim().max(500),
+});
+
+export const HomepageSectionBaseConfigSchema = z.object({
+  eyebrowEn: z.string().trim().max(120).optional(),
+  eyebrowAr: z.string().trim().max(120).optional(),
+  ctaTextEn: z.string().trim().max(120).optional(),
+  ctaTextAr: z.string().trim().max(120).optional(),
+  ctaUrl: z.string().trim().max(500).optional(),
+  ctaStyle: SectionCtaStyleSchema.optional(),
+  ctaIcon: SectionCtaIconSchema.optional(),
+  secondaryCtaTextEn: z.string().trim().max(120).optional(),
+  secondaryCtaTextAr: z.string().trim().max(120).optional(),
+  secondaryCtaUrl: z.string().trim().max(500).optional(),
+  essayCtaTextEn: z.string().trim().max(120).optional(),
+  essayCtaTextAr: z.string().trim().max(120).optional(),
+  imageUrl: z.string().trim().max(1000).optional(),
+  surfaceTone: SectionSurfaceToneSchema.optional(),
+  borderRadius: SectionBorderRadiusSchema.optional(),
+  showBorder: z.boolean().optional(),
+  splitRatio: SectionSplitRatioSchema.optional(),
+  imagePosition: SectionImagePositionSchema.optional(),
+  showPrice: z.boolean().optional(),
+  showSampleCount: z.boolean().optional(),
+  showVoucherNote: z.boolean().optional(),
+  showProfileHints: z.boolean().optional(),
+  maxItems: z.number().int().min(1).max(12).optional(),
+  items: z.array(z.union([SectionTrustItemSchema, SectionStripItemSchema])).max(12).optional(),
+});
+
+export type HomepageSectionBaseConfig = z.infer<typeof HomepageSectionBaseConfigSchema>;
+export type SectionTrustItem = z.infer<typeof SectionTrustItemSchema>;
+export type SectionStripItem = z.infer<typeof SectionStripItemSchema>;
+
+export const HeroSectionConfigSchema = HomepageSectionBaseConfigSchema.extend({
   autoplay: z.boolean().optional(),
   intervalMs: z.number().int().min(2000).max(20000).optional(),
   carouselMode: z.enum(["PEEK_CARDS", "FULL_SLIDE"]).optional(),
@@ -64,6 +115,14 @@ export const HousesSectionConfigSchema = HeroSectionConfigSchema.extend({
   brandSlugs: z.array(z.string().min(1)).max(200).optional(),
   cardSize: z.enum(["COMPACT", "BALANCED", "SPACIOUS"]).optional(),
   cardStyle: z.enum(["GLASS", "OUTLINE", "MINIMAL"]).optional(),
+});
+
+export const TrustSectionConfigSchema = HomepageSectionBaseConfigSchema.extend({
+  items: z.array(SectionTrustItemSchema).max(4).optional(),
+});
+
+export const DiscoveryStripSectionConfigSchema = HomepageSectionBaseConfigSchema.extend({
+  items: z.array(SectionStripItemSchema).max(12).optional(),
 });
 
 export type HeroSectionConfig = z.infer<typeof HeroSectionConfigSchema>;

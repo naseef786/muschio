@@ -6,6 +6,8 @@ export { prisma } from "./prisma";
 export { parseSeoMetadataInput } from "./services/seo-metadata";
 export { validateCatalogSlug, recordCatalogSlugChange, getCatalogSlugRedirect } from "./services/catalog-slugs";
 export { CatalogService } from "./services/catalog.service";
+export { getShopCatalogPage, readShopFilters, SHOP_PAGE_SIZE } from "./services/shop-catalog";
+export type { ShopCatalogPage, ShopFilters, ShopParams } from "./services/shop-catalog";
 export { syncProductVariants } from "./services/product-variants";
 export { NotesService } from "./services/notes.service";
 export { DiscoverySetService } from "./services/discovery-set.service";

@@ -16,6 +16,7 @@ const PLAIN_ENGLISH: Record<string, string> = {
   "AI Scent Sommelier": "Scent Finder",
   "Discovery Sets": "Sample Sets",
   "5 x 2ml Discovery Sets": "Sample Sets",
+  "Build Discovery Set": "Build Sample Set",
   "Explore Olfactory Compendium →": "Fragrance Guide →",
   "Discovery Vault": "Explore",
   "The Fragrance Compendium": "Fragrance Guide",
@@ -88,6 +89,11 @@ export function repairMojibake(value: string): string {
   }
 }
 
+const PLAIN_ENGLISH_LOWER: Record<string, string> = Object.fromEntries(
+  Object.entries(PLAIN_ENGLISH).map(([key, value]) => [key.toLowerCase(), value]),
+);
+
 export function customerCopy(en: string, arabic: string, isArabic: boolean): string {
-  return isArabic ? repairMojibake(arabic) : (PLAIN_ENGLISH[en] || en);
+  if (isArabic) return repairMojibake(arabic);
+  return PLAIN_ENGLISH[en] || PLAIN_ENGLISH_LOWER[en.trim().toLowerCase()] || en;
 }

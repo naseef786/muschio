@@ -9,10 +9,10 @@ export default async function BrandsDirectoryPage(props: {
   params: Promise<{ locale: "en" | "ar" }>;
 }) {
   const { locale } = await props.params;
-  let rawBrands: any[] = [];
+  let rawBrands: Awaited<ReturnType<typeof CatalogService.getBrandDirectory>> = [];
   let unavailable = false;
   try {
-    rawBrands = await CatalogService.getBrands();
+    rawBrands = await CatalogService.getBrandDirectory();
   } catch (err) {
     console.error("Brands directory query failed:", err);
     unavailable = true;
@@ -33,20 +33,13 @@ export default async function BrandsDirectoryPage(props: {
     );
   }
 
-  const brands: DirectoryBrandItem[] = (Array.isArray(rawBrands) ? rawBrands : [])
-    .filter((b) => b && typeof b.name === "string" && typeof b.slug === "string")
-    .map((b) => ({
-      id: b.id,
-      name: b.name,
-      slug: b.slug,
-      type: b.type,
-      countryOfOrigin: b.countryOfOrigin || null,
-      descriptionEn: b.descriptionEn || null,
-      descriptionAr: b.descriptionAr || null,
-      logoUrl: b.logoUrl || null,
-      heroImageUrl: b.heroImageUrl || null,
-      productCount: b._count?.products ?? b.productCount ?? undefined,
-    }));
+  const brands: DirectoryBrandItem[] = rawBrands.map(({ products, ...brand }) => ({
+    ...brand,
+    products: products.map(({ scentProfiles, ...product }) => ({
+      ...product,
+      profiles: scentProfiles.map(({ scentProfile }) => scentProfile),
+    })),
+  }));
 
   const breadcrumbJsonLd = generateBreadcrumbJsonLd([
     { name: locale === "ar" ? "الرئيسية" : "Home", url: `/${locale}` },

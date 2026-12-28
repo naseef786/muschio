@@ -15,9 +15,20 @@ interface MediaLibraryPickerProps {
   onChange: (urls: string[]) => void;
   authHeaders: Record<string, string>;
   folder?: string;
+  singleSelect?: boolean;
+  buttonLabel?: string;
+  buttonClassName?: string;
 }
 
-export function MediaLibraryPicker({ images, onChange, authHeaders, folder = "muschio/products" }: MediaLibraryPickerProps) {
+export function MediaLibraryPicker({
+  images,
+  onChange,
+  authHeaders,
+  folder = "muschio/products",
+  singleSelect = false,
+  buttonLabel = "Select from Media Library",
+  buttonClassName,
+}: MediaLibraryPickerProps) {
   const [open, setOpen] = useState(false);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [currentCursor, setCurrentCursor] = useState<string>();
@@ -66,8 +77,19 @@ export function MediaLibraryPicker({ images, onChange, authHeaders, folder = "mu
       : assets;
   }, [assets, search]);
 
-  const toggle = (url: string) => setSelected((current) => current.includes(url) ? current.filter((item) => item !== url) : [...current, url]);
+  const toggle = (url: string) =>
+    setSelected((current) => {
+      if (singleSelect) {
+        return current.includes(url) ? [] : [url];
+      }
+      return current.includes(url) ? current.filter((item) => item !== url) : [...current, url];
+    });
   const applySelection = () => {
+    if (singleSelect) {
+      onChange(selected.slice(0, 1));
+      setOpen(false);
+      return;
+    }
     const existing = images.filter((url) => selected.includes(url));
     const added = selected.filter((url) => !images.includes(url));
     onChange([...existing, ...added]);
@@ -75,8 +97,15 @@ export function MediaLibraryPicker({ images, onChange, authHeaders, folder = "mu
   };
 
   return <>
-    <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:border-black dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-white">
-      <ImageIcon size={12} /> Select from Media Library
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      className={
+        buttonClassName ||
+        "inline-flex items-center gap-1.5 rounded-md border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:border-black dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-white"
+      }
+    >
+      <ImageIcon size={12} /> {buttonLabel}
     </button>
 
     {open && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
@@ -100,7 +129,7 @@ export function MediaLibraryPicker({ images, onChange, authHeaders, folder = "mu
         </div>
         <div className="flex items-center justify-between border-t border-neutral-200 p-4 dark:border-neutral-800">
           <div className="flex gap-1"><button type="button" disabled={history.length === 0 || loading} onClick={() => { const previous = [...history]; const cursor = previous.pop(); setHistory(previous); void loadAssets(cursor); }} className="rounded border border-neutral-300 p-1.5 text-neutral-600 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300"><ChevronLeft size={14} /></button><button type="button" disabled={!nextCursor || loading} onClick={() => { if (nextCursor) { setHistory([...history, currentCursor || ""]); void loadAssets(nextCursor); } }} className="rounded border border-neutral-300 p-1.5 text-neutral-600 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300"><ChevronRight size={14} /></button></div>
-          <div className="flex gap-2"><button type="button" onClick={() => setOpen(false)} className="rounded-md border border-neutral-300 px-3 py-2 text-xs text-neutral-700 dark:border-neutral-700 dark:text-neutral-200">Cancel</button><button type="button" onClick={applySelection} className="rounded-md bg-black px-3 py-2 text-xs text-white dark:bg-white dark:text-black">Use selected images</button></div>
+          <div className="flex gap-2"><button type="button" onClick={() => setOpen(false)} className="rounded-md border border-neutral-300 px-3 py-2 text-xs text-neutral-700 dark:border-neutral-700 dark:text-neutral-200">Cancel</button><button type="button" onClick={applySelection} className="rounded-md bg-black px-3 py-2 text-xs text-white dark:bg-white dark:text-black">{singleSelect ? "Use selected image" : "Use selected images"}</button></div>
         </div>
       </div>
     </div>}

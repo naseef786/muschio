@@ -1,5 +1,6 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import { Upload, X, ImageIcon, Loader2, Check, ExternalLink } from "lucide-react";
+import { MediaLibraryPicker } from "./MediaLibraryPicker";
 
 interface MediaUploadFieldProps {
   label: string;
@@ -9,6 +10,19 @@ interface MediaUploadFieldProps {
   helperText?: string;
   hint?: string;
   placeholder?: string;
+  previewFit?: "cover" | "contain";
+  authHeaders?: Record<string, string>;
+  allowLibraryPicker?: boolean;
+}
+
+function readStoredAuthHeaders(): Record<string, string> {
+  try {
+    const stored = localStorage.getItem("muschio_admin_auth");
+    const token = stored ? JSON.parse(stored)?.token : "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
 }
 
 export function MediaUploadField({
@@ -19,13 +33,21 @@ export function MediaUploadField({
   helperText,
   hint,
   placeholder = "https://res.cloudinary.com/...",
+  previewFit = "cover",
+  authHeaders,
+  allowLibraryPicker = true,
 }: MediaUploadFieldProps) {
   const finalHelper = hint || helperText || "Direct upload to Cloudinary CDN (JPG, PNG, WEBP)";
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(!value);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const resolvedAuthHeaders = useMemo(
+    () => (authHeaders && Object.keys(authHeaders).length > 0 ? authHeaders : readStoredAuthHeaders()),
+    [authHeaders],
+  );
 
   const handleFileUpload = async (file: File) => {
     if (!file) return;
@@ -53,18 +75,15 @@ export function MediaUploadField({
         reader.readAsDataURL(file);
       });
 
-      let authToken = "";
-      try {
-        const stored = localStorage.getItem("muschio_admin_auth");
-        if (stored) authToken = JSON.parse(stored)?.token || "";
-      } catch { }
+      const currentAuthHeaders =
+        authHeaders && Object.keys(authHeaders).length > 0 ? authHeaders : readStoredAuthHeaders();
 
       // Upload via Muschio Media API
       const res = await fetch("/api/v1/media/upload", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          ...currentAuthHeaders,
         },
         body: JSON.stringify({
           file: base64,
@@ -79,6 +98,7 @@ export function MediaUploadField({
       }
 
       const secureUrl = json.data.secureUrl || json.data.url;
+      setPreviewFailed(false);
       onChange(secureUrl);
       setUploadSuccess(true);
       setShowUrlInput(false);
@@ -111,31 +131,49 @@ export function MediaUploadField({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="block text-neutral-800 dark:text-neutral-200 font-medium text-xs">{label}</label>
-        <button
-          type="button"
-          onClick={() => setShowUrlInput(!showUrlInput)}
-          className="text-xs text-neutral-500 hover:text-black dark:hover:text-white transition-colors"
-        >
-          {showUrlInput ? "Hide Direct URL" : "Enter Image URL"}
-        </button>
+        <div className="flex items-center gap-2">
+          {allowLibraryPicker && (
+            <MediaLibraryPicker
+              images={value ? [value] : []}
+              onChange={(urls) => {
+                setPreviewFailed(false);
+                onChange(urls[0] || "");
+                setShowUrlInput(false);
+              }}
+              authHeaders={resolvedAuthHeaders}
+              folder={folder}
+              singleSelect
+              buttonLabel="Choose from Cloudinary"
+              buttonClassName="inline-flex items-center gap-1 text-xs text-neutral-600 hover:text-black dark:text-neutral-300 dark:hover:text-white transition-colors"
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => setShowUrlInput(!showUrlInput)}
+            className="text-xs text-neutral-500 hover:text-black dark:hover:text-white transition-colors"
+          >
+            {showUrlInput ? "Hide Direct URL" : "Enter Image URL"}
+          </button>
+        </div>
       </div>
 
       {/* THUMBNAIL PREVIEW IF VALUE EXISTS */}
       {value ? (
         <div className="relative group bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-2.5 flex items-center gap-3">
-          <div className="relative w-16 h-16 rounded overflow-hidden bg-neutral-200 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 shrink-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={value}
-              alt="Preview"
-              className="w-full h-full object-cover"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src =
-                  "https://images.unsplash.com/photo-1547887537-6158d64c35b3?w=100";
-              }}
-            />
+          <div className="relative w-16 h-16 rounded overflow-hidden bg-neutral-200 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 shrink-0 flex items-center justify-center p-1">
+            {previewFailed ? (
+              <ImageIcon size={18} className="text-neutral-400" />
+            ) : (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={value}
+                alt="Preview"
+                className={`w-full h-full ${previewFit === "contain" ? "object-contain" : "object-cover"}`}
+                onError={() => setPreviewFailed(true)}
+              />
+            )}
           </div>
 
           <div className="flex-1 min-w-0 space-y-1">

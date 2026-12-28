@@ -100,7 +100,7 @@ export default function WishlistPage(
                 : "Explore rare niche extraits and royal essences to build your bespoke wishlist."}
             </p>
           </div>
-          <Button asChild variant="accent" size="md">
+          <Button asChild variant="primary" size="md">
             <Link href="/shop">
               {isAr ? "استكشف المجموعة" : "Explore The Vault"}
             </Link>
@@ -125,21 +125,21 @@ export default function WishlistPage(
               <div className="grid grid-cols-2 gap-1.5 pt-1">
                 <Button
                   onClick={() => handleAddToCart(item)}
-                  variant="accent"
+                  variant="primary"
                   size="sm"
-                  className="w-full text-xs flex items-center justify-center gap-1 py-2 h-auto"
+                  className="w-full h-9 px-2 text-[11px] tracking-[0.08em] flex items-center justify-center gap-1"
                 >
-                  <ShoppingBag size={12} />
+                  <ShoppingBag size={12} className="shrink-0" />
                   <span>{isAr ? "أضف" : "Bag"}</span>
                 </Button>
                 <Button
                   onClick={() => removeItem(item.slug)}
                   variant="outline"
                   size="sm"
-                  className="w-full text-xs flex items-center justify-center gap-1 py-2 h-auto"
+                  className="w-full h-9 px-2 text-[11px] tracking-[0.08em] flex items-center justify-center gap-1 hover:border-rose-500/50 hover:text-rose-600 dark:hover:text-rose-400"
                   aria-label={isAr ? "إزالة من المفضلة" : "Remove item"}
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={12} className="shrink-0" />
                   <span>{isAr ? "إزالة" : "Remove"}</span>
                 </Button>
               </div>
@@ -169,7 +169,7 @@ export default function WishlistPage(
           </p>
         </div>
 
-        <Button asChild variant="accent" size="lg" className="whitespace-nowrap px-8">
+        <Button asChild variant="primary" size="lg" className="whitespace-nowrap px-8">
           <Link href="/discover/sets">
             {isAr ? "صمم مجموعتك الآن" : "Build Discovery Set"}
           </Link>

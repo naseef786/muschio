@@ -9,7 +9,11 @@ import { BrandHouseCard } from "./BrandHouseCard";
 interface BrandHouseCarouselProps {
   houses: { slug: string; name: string; logoUrl: string | null }[];
   locale: "en" | "ar";
+  eyebrow?: string;
   title: string;
+  subtitle?: string;
+  ctaText?: string;
+  ctaUrl?: string;
   autoplay?: boolean;
   intervalMs?: number;
   showViewAll?: boolean;
@@ -26,7 +30,11 @@ const cardWidthClasses: Record<"COMPACT" | "BALANCED" | "SPACIOUS", string> = {
 export function BrandHouseCarousel({
   houses,
   locale,
+  eyebrow,
   title,
+  subtitle,
+  ctaText,
+  ctaUrl = "/brands",
   intervalMs = 5000,
   showViewAll = true,
   cardSize = "BALANCED",
@@ -146,23 +154,33 @@ export function BrandHouseCarousel({
       aria-labelledby="fragrance-houses-heading"
       className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10"
     >
-      <div className="mb-4 flex flex-row items-center justify-between gap-3 pb-4 border-b border-luxury-border">
+      <div className="mb-4 flex flex-row items-end justify-between gap-3 pb-4 border-b border-luxury-border">
         <div className="min-w-0 flex-1">
-          <h2
-            id="fragrance-houses-heading"
-            className="font-serif text-lg sm:text-2xl font-normal text-luxury-text tracking-tight leading-snug line-clamp-2"
-          >
-            {title}
-          </h2>
+          {eyebrow && (
+            <span className="eyebrow text-accent mb-1">{eyebrow}</span>
+          )}
+          {title && (
+            <h2
+              id="fragrance-houses-heading"
+              className="font-serif text-lg sm:text-2xl font-normal text-luxury-text tracking-tight leading-snug line-clamp-2"
+            >
+              {title}
+            </h2>
+          )}
+          {subtitle && (
+            <p className="mt-1 text-xs sm:text-sm text-luxury-muted leading-relaxed">
+              {subtitle}
+            </p>
+          )}
         </div>
-        {showViewAll && (
+        {showViewAll && ctaUrl && (
           <div className="flex items-center gap-2.5 shrink-0">
             <Link
-              href="/brands"
-              aria-label={c("View all brands", "عرض جميع العلامات التجارية")}
+              href={ctaUrl}
+              aria-label={ctaText || c("View all brands", "عرض جميع العلامات التجارية")}
               className="inline-flex items-center gap-1 text-xs sm:text-[13px] font-medium text-luxury-text hover:text-accent transition-colors whitespace-nowrap py-1"
             >
-              <span>{c("View All", "عرض الكل")}</span>
+              <span>{ctaText || c("View All", "عرض الكل")}</span>
               <ArrowRight size={13} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
             </Link>
           </div>

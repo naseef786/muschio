@@ -13,6 +13,10 @@ describe("storefront admin proxy RBAC policy", () => {
       "CATALOG_MANAGER",
       "INVENTORY_MANAGER",
     ]);
+    expect(getRequiredAdminRoles("POST", ["admin", "scent-families"])).toEqual([
+      "CATALOG_MANAGER",
+      "INVENTORY_MANAGER",
+    ]);
     expect(getRequiredAdminRoles("PATCH", ["admin", "orders", "status"])).toEqual([
       "ORDER_MANAGER",
     ]);

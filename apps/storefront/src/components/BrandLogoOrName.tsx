@@ -1,27 +1,20 @@
 "use client";
 
 import React, { useState } from "react";
-
-export function isValidBrandLogoUrl(url?: string | null): url is string {
-  if (!url) return false;
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  // Ignore seeded Unsplash stock photos mistakenly stored in logoUrl
-  if (trimmed.includes("images.unsplash.com")) return false;
-  if (trimmed.includes("product-placeholder.svg")) return false;
-  return true;
-}
+import { isValidBrandLogoUrl } from "../lib/brand-logos";
 
 interface BrandLogoOrNameProps {
   name: string;
   logoUrl?: string | null;
   imgClassName?: string;
   nameClassName?: string;
+  decorative?: boolean;
 }
 
 export function BrandLogoOrName({
   name,
   logoUrl,
+  decorative = false,
   imgClassName = "max-h-7 sm:max-h-8 max-w-[128px] w-auto object-contain",
   nameClassName = "text-[15px] sm:text-[16px] font-medium leading-snug tracking-[0.02em] text-luxury-text line-clamp-2 break-words",
 }: BrandLogoOrNameProps) {
@@ -31,7 +24,7 @@ export function BrandLogoOrName({
     return (
       <img
         src={logoUrl}
-        alt={name}
+        alt={decorative ? "" : name}
         loading="lazy"
         onError={() => setFailed(true)}
         className={imgClassName}
@@ -39,5 +32,5 @@ export function BrandLogoOrName({
     );
   }
 
-  return <span className={nameClassName}>{name}</span>;
+  return <span aria-hidden={decorative || undefined} className={nameClassName}>{name}</span>;
 }

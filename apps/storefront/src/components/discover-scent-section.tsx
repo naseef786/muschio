@@ -3,7 +3,7 @@
 import React, { useRef, useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import { Link } from "../navigation";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { customerCopy } from "../lib/customer-copy";
 
 export interface DiscoverScentSectionProps {
@@ -15,13 +15,25 @@ export interface DiscoverScentSectionProps {
   titleAr?: string;
   subtitleEn?: string;
   subtitleAr?: string;
+  ctaTextEn?: string;
+  ctaTextAr?: string;
+  ctaUrl?: string;
+  showProfileHints?: boolean;
 }
 
 export function DiscoverScentSection({
   locale,
   profiles,
-  titleEn = "Discover Your Scent",
-  titleAr = "اكتشف عالمك العطري",
+  eyebrowEn,
+  eyebrowAr,
+  titleEn,
+  titleAr,
+  subtitleEn,
+  subtitleAr,
+  ctaTextEn,
+  ctaTextAr,
+  ctaUrl,
+  showProfileHints = true,
 }: DiscoverScentSectionProps) {
   const isAr = locale === "ar";
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
@@ -106,48 +118,76 @@ export function DiscoverScentSection({
     return null;
   }
 
+  const resolvedEyebrow = eyebrowEn || eyebrowAr ? c(eyebrowEn || "", eyebrowAr || "") : "";
+  const resolvedTitle = titleEn || titleAr ? c(titleEn || "", titleAr || "") : "";
+  const resolvedSubtitle = subtitleEn || subtitleAr ? c(subtitleEn || "", subtitleAr || "") : "";
+  const resolvedCtaText = ctaTextEn || ctaTextAr ? c(ctaTextEn || "", ctaTextAr || "") : "";
+
   return (
     <section
       id="discover-scent"
-      aria-label={c(titleEn, titleAr)}
+      aria-label={resolvedTitle || c("Discover Your Scent", "اكتشف عالمك العطري")}
       className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10"
     >
       {/* Compact Header */}
-      <div className="flex items-center justify-between gap-3 mb-4 sm:mb-5">
-        <h2 className="font-serif text-lg sm:text-2xl font-medium text-luxury-text tracking-tight leading-snug">
-          {c(titleEn, titleAr)}
-        </h2>
+      <div className="flex items-end justify-between gap-3 mb-4 sm:mb-5">
+        <div className="min-w-0">
+          {resolvedEyebrow && (
+            <span className="eyebrow text-accent mb-1">{resolvedEyebrow}</span>
+          )}
+          {resolvedTitle && (
+            <h2 className="font-serif text-lg sm:text-2xl font-medium text-luxury-text tracking-tight leading-snug">
+              {resolvedTitle}
+            </h2>
+          )}
+          {resolvedSubtitle && (
+            <p className="mt-1 text-xs sm:text-sm text-luxury-muted max-w-2xl leading-relaxed">
+              {resolvedSubtitle}
+            </p>
+          )}
+        </div>
 
-        {(canScrollPrev || canScrollNext) && (
-          <div className="hidden md:flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => scroll("prev")}
-              disabled={!canScrollPrev}
-              aria-label={c("Previous scent families", "العائلات العطرية السابقة")}
-              className={`w-8 h-8 rounded-full border border-luxury-border flex items-center justify-center transition-colors ${
-                canScrollPrev
-                  ? "text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2 cursor-pointer"
-                  : "text-luxury-muted/35 border-luxury-border/50 cursor-not-allowed"
-              }`}
+        <div className="flex items-center gap-2 shrink-0">
+          {resolvedCtaText && ctaUrl && (
+            <Link
+              href={ctaUrl}
+              className="inline-flex items-center gap-1 text-xs sm:text-[13px] font-medium text-luxury-text hover:text-accent transition-colors whitespace-nowrap py-1"
             >
-              <ChevronLeft size={15} className="rtl:rotate-180" />
-            </button>
-            <button
-              type="button"
-              onClick={() => scroll("next")}
-              disabled={!canScrollNext}
-              aria-label={c("Next scent families", "العائلات العطرية التالية")}
-              className={`w-8 h-8 rounded-full border border-luxury-border flex items-center justify-center transition-colors ${
-                canScrollNext
-                  ? "text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2 cursor-pointer"
-                  : "text-luxury-muted/35 border-luxury-border/50 cursor-not-allowed"
-              }`}
-            >
-              <ChevronRight size={15} className="rtl:rotate-180" />
-            </button>
-          </div>
-        )}
+              <span>{resolvedCtaText}</span>
+              <ArrowRight size={13} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
+            </Link>
+          )}
+          {(canScrollPrev || canScrollNext) && (
+            <div className="hidden md:flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => scroll("prev")}
+                disabled={!canScrollPrev}
+                aria-label={c("Previous scent families", "العائلات العطرية السابقة")}
+                className={`w-8 h-8 rounded-full border border-luxury-border flex items-center justify-center transition-colors ${
+                  canScrollPrev
+                    ? "text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2 cursor-pointer"
+                    : "text-luxury-muted/35 border-luxury-border/50 cursor-not-allowed"
+                }`}
+              >
+                <ChevronLeft size={15} className="rtl:rotate-180" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scroll("next")}
+                disabled={!canScrollNext}
+                aria-label={c("Next scent families", "العائلات العطرية التالية")}
+                className={`w-8 h-8 rounded-full border border-luxury-border flex items-center justify-center transition-colors ${
+                  canScrollNext
+                    ? "text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2 cursor-pointer"
+                    : "text-luxury-muted/35 border-luxury-border/50 cursor-not-allowed"
+                }`}
+              >
+                <ChevronRight size={15} className="rtl:rotate-180" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Single-Row Circular Image Track */}
@@ -164,11 +204,16 @@ export function DiscoverScentSection({
       >
         {displayProfiles.map((profile) => {
           const name = isAr ? profile.nameAr || profile.nameEn : profile.nameEn;
+          const rawHint = isAr
+            ? String(profile.descriptionAr || "").trim()
+            : String(profile.descriptionEn || "").trim();
+          const shortHint = rawHint ? rawHint.split(/[.؛;]/)[0]?.trim() || rawHint : "";
 
           return (
             <Link
               key={profile.slug}
               href={`/scent-profile/${profile.slug}`}
+              title={rawHint || undefined}
               onClick={(e) => {
                 if (hasMoved) {
                   e.preventDefault();
@@ -176,7 +221,7 @@ export function DiscoverScentSection({
                 }
               }}
               draggable={false}
-              className="group flex flex-col items-center shrink-0 snap-start w-[80px] sm:w-[96px] md:w-[104px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-luxury-canvas rounded-xl"
+              className="group flex flex-col items-center shrink-0 min-w-0 overflow-hidden snap-start w-[104px] sm:w-[116px] md:w-[124px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-luxury-canvas rounded-xl"
             >
               <div className="relative w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] md:w-[96px] md:h-[96px] rounded-full overflow-hidden bg-luxury-surface2 ring-1 ring-luxury-border/80 group-hover:ring-accent/70 group-hover:ring-2 shadow-sm transition-all duration-300 flex items-center justify-center">
                 {profile.imageUrl ? (
@@ -200,6 +245,11 @@ export function DiscoverScentSection({
               <span className="mt-2.5 w-full text-center text-[11px] sm:text-xs font-medium text-luxury-text group-hover:text-accent transition-colors leading-tight line-clamp-2">
                 {name}
               </span>
+              {showProfileHints && shortHint && (
+                <span className="mt-1 w-full text-center text-[11px] text-luxury-muted leading-snug line-clamp-2 break-words">
+                  {shortHint}
+                </span>
+              )}
             </Link>
           );
         })}

@@ -132,6 +132,26 @@ function revalidateCatalogPaths() {
   } catch { }
 }
 
+function parseOptionalImageUrl(value: unknown, fieldName: string): { ok: true; value: string | null | undefined } | { ok: false; message: string } {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (value === null) return { ok: true, value: null };
+  if (typeof value !== "string") return { ok: false, message: `${fieldName} must be a URL string` };
+  const trimmed = value.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes("\\")) {
+    return { ok: true, value: trimmed };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") {
+      return { ok: false, message: `${fieldName} must use an https:// URL` };
+    }
+    return { ok: true, value: parsed.href };
+  } catch {
+    return { ok: false, message: `${fieldName} must be a valid URL` };
+  }
+}
+
 function getAuth(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
   const sessionHeader = req.headers.get("x-storefront-session");
@@ -402,7 +422,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
     }
 
     // 2. Scent Families
-    if (path === "scent-families") {
+    if (path === "scent-families" || path === "admin/scent-families") {
       const families = await CatalogService.getScentFamilies();
       return success(families);
     }
@@ -3130,12 +3150,101 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       return success(updated);
     }
 
+    // 12e. Admin Scent Families Create or Update
+    if (path === "admin/scent-families") {
+      const { nameEn, nameAr, slug, descriptionEn, descriptionAr, imageUrl, parentId } = body || {};
+      if (!nameEn || !String(nameEn).trim()) return error("INVALID_INPUT", "nameEn is required", 400);
+      const parsedImage = parseOptionalImageUrl(imageUrl, "imageUrl");
+      if (!parsedImage.ok) return error("INVALID_INPUT", parsedImage.message, 400);
+
+      const baseSlug = String(slug || nameEn)
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "");
+      if (!baseSlug) return error("INVALID_INPUT", "Valid slug is required", 400);
+      let finalSlug = validateCatalogSlug(baseSlug);
+      const slugExists = await prisma.scentFamily.findUnique({ where: { slug: finalSlug } });
+      if (slugExists) finalSlug = `${finalSlug}-${Date.now().toString().slice(-4)}`;
+
+      const normalizedParentId = typeof parentId === "string" && parentId.trim() ? parentId.trim() : null;
+      const created = await prisma.scentFamily.create({
+        data: {
+          nameEn: String(nameEn).trim(),
+          nameAr: String(nameAr || nameEn).trim(),
+          slug: finalSlug,
+          descriptionEn: descriptionEn !== undefined ? (String(descriptionEn || "").trim() || null) : null,
+          descriptionAr: descriptionAr !== undefined ? (String(descriptionAr || "").trim() || null) : null,
+          imageUrl: parsedImage.value ?? null,
+          parentId: normalizedParentId,
+        },
+        include: {
+          _count: { select: { products: { where: { isPublished: true } } } },
+        },
+      });
+      revalidateCatalogPaths();
+      return success(created, 201);
+    }
+    if (route[0] === "admin" && route[1] === "scent-families" && route[2]) {
+      const familyId = route[2];
+      const existing = await prisma.scentFamily.findUnique({ where: { id: familyId } });
+      if (!existing) return error("SCENT_FAMILY_NOT_FOUND", "Scent family not found", 404);
+
+      const { nameEn, nameAr, slug, descriptionEn, descriptionAr, imageUrl, parentId } = body || {};
+      const parsedImage = parseOptionalImageUrl(imageUrl, "imageUrl");
+      if (!parsedImage.ok) return error("INVALID_INPUT", parsedImage.message, 400);
+
+      let nextSlug = existing.slug;
+      if (slug !== undefined && String(slug).trim()) {
+        const candidate = validateCatalogSlug(
+          String(slug).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
+        );
+        const collision = await prisma.scentFamily.findFirst({
+          where: { slug: candidate, id: { not: existing.id } },
+        });
+        if (collision) return error("SLUG_EXISTS", "Another scent family already uses this slug", 409);
+        nextSlug = candidate;
+      }
+
+      const normalizedParentId =
+        parentId === undefined
+          ? undefined
+          : typeof parentId === "string" && parentId.trim()
+            ? parentId.trim()
+            : null;
+      if (normalizedParentId === existing.id) {
+        return error("INVALID_INPUT", "A scent family cannot be its own parent", 400);
+      }
+
+      const updated = await prisma.scentFamily.update({
+        where: { id: existing.id },
+        data: {
+          ...(nameEn !== undefined && String(nameEn).trim() ? { nameEn: String(nameEn).trim() } : {}),
+          ...(nameAr !== undefined && String(nameAr).trim() ? { nameAr: String(nameAr).trim() } : {}),
+          slug: nextSlug,
+          ...(descriptionEn !== undefined ? { descriptionEn: String(descriptionEn || "").trim() || null } : {}),
+          ...(descriptionAr !== undefined ? { descriptionAr: String(descriptionAr || "").trim() || null } : {}),
+          ...(parsedImage.value !== undefined ? { imageUrl: parsedImage.value } : {}),
+          ...(normalizedParentId !== undefined ? { parentId: normalizedParentId } : {}),
+        },
+        include: {
+          _count: { select: { products: { where: { isPublished: true } } } },
+        },
+      });
+      revalidateCatalogPaths();
+      return success(updated);
+    }
+
     // 13. Admin Create or Update Brand
     if (path === "admin/brands" || (route[0] === "admin" && route[1] === "brands")) {
       const { id, name, storyEn, storyAr, countryEn, countryAr, logoUrl, heroImageUrl, type, slug: customSlug } = body || {};
       const seoData = parseSeoMetadataInput(body || {});
       if (!name) return error("INVALID_INPUT", "Brand name is required", 400);
       if (customSlug) validateCatalogSlug(customSlug);
+      const parsedLogo = parseOptionalImageUrl(logoUrl, "logoUrl");
+      if (!parsedLogo.ok) return error("INVALID_INPUT", parsedLogo.message, 400);
+      const parsedHero = parseOptionalImageUrl(heroImageUrl, "heroImageUrl");
+      if (!parsedHero.ok) return error("INVALID_INPUT", parsedHero.message, 400);
 
       const brandId = id || (route[2] ? route[2] : null);
       if (brandId) {
@@ -3156,11 +3265,12 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
                 descriptionEn: storyEn !== undefined ? storyEn : existing.descriptionEn,
                 descriptionAr: storyAr !== undefined ? storyAr : existing.descriptionAr,
                 countryOfOrigin: countryEn || countryAr || existing.countryOfOrigin,
-                logoUrl: logoUrl !== undefined ? logoUrl : existing.logoUrl,
-                heroImageUrl: heroImageUrl !== undefined ? heroImageUrl : existing.heroImageUrl,
+                logoUrl: parsedLogo.value !== undefined ? parsedLogo.value : existing.logoUrl,
+                heroImageUrl: parsedHero.value !== undefined ? parsedHero.value : existing.heroImageUrl,
               },
             });
           });
+          revalidateCatalogPaths();
           return success(updated);
         }
       }
@@ -3182,10 +3292,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           descriptionEn: storyEn || "",
           descriptionAr: storyAr || "",
           countryOfOrigin: countryEn || countryAr || "France",
-          logoUrl,
-          heroImageUrl,
+          logoUrl: parsedLogo.value ?? null,
+          heroImageUrl: parsedHero.value ?? null,
         },
       });
+      revalidateCatalogPaths();
       return success(brand, 201);
     }
 
@@ -3195,6 +3306,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       const seoData = parseSeoMetadataInput(body || {});
       if (!name) return error("INVALID_INPUT", "Note name is required", 400);
       if (slug) validateCatalogSlug(slug);
+      const parsedHero = parseOptionalImageUrl(heroImageUrl, "heroImageUrl");
+      if (!parsedHero.ok) return error("INVALID_INPUT", parsedHero.message, 400);
 
       const noteId = id || (route[2] ? route[2] : null);
       if (noteId) {
@@ -3216,10 +3329,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
                 categoryAr: categoryAr !== undefined ? categoryAr : existing.categoryAr,
                 descriptionEn: descriptionEn !== undefined ? descriptionEn : existing.descriptionEn,
                 descriptionAr: descriptionAr !== undefined ? descriptionAr : existing.descriptionAr,
-                heroImageUrl: heroImageUrl !== undefined ? heroImageUrl : existing.heroImageUrl,
+                heroImageUrl: parsedHero.value !== undefined ? parsedHero.value : existing.heroImageUrl,
               },
             });
           });
+          revalidateCatalogPaths();
           return success(updated);
         }
       }
@@ -3238,9 +3352,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
           categoryAr: categoryAr || "عام",
           descriptionEn: descriptionEn || "",
           descriptionAr: descriptionAr || "",
-          heroImageUrl: heroImageUrl || null,
+          heroImageUrl: parsedHero.value ?? null,
         },
       });
+      revalidateCatalogPaths();
       return success(note, 201);
     }
 
@@ -5612,7 +5727,15 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ route:
       const profileId = route[2];
       await prisma.productScentProfile.deleteMany({ where: { scentProfileId: profileId } });
       await prisma.scentProfile.delete({ where: { id: profileId } });
+      revalidateCatalogPaths();
       return success({ success: true, deleted: profileId });
+    }
+
+    if (route[0] === "admin" && route[1] === "scent-families" && route[2]) {
+      const familyId = route[2];
+      await prisma.scentFamily.delete({ where: { id: familyId } });
+      revalidateCatalogPaths();
+      return success({ success: true, deleted: familyId });
     }
 
     // 8. Admin Delete Brand
@@ -5658,6 +5781,7 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ route:
           where: { id: target.id },
         });
       }
+      revalidateCatalogPaths();
       return success({ success: true, deleted: noteIdOrSlug });
     }
 

@@ -4,12 +4,13 @@ import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
 import { Link } from "../../../../navigation";
 import { ProductCard } from "../../../../components/product-card";
-import { Globe, ShieldCheck } from "lucide-react";
+import { Globe } from "lucide-react";
 import { CatalogService } from "@muschio/api";
 import { buildLocalizedMetadata } from "../../../../lib/page-metadata";
 import { resolveBrandSlug } from "../../../../lib/seo-redirects";
 import { customerCopy } from "../../../../lib/customer-copy";
 import { generateBreadcrumbJsonLd, safeJsonLd } from "../../../../lib/seo";
+import { getBrandStory } from "../../../../lib/brand-stories";
 
 export const dynamic = "force-dynamic";
 
@@ -34,9 +35,10 @@ export async function generateMetadata({
     });
   }
 
+  const story = getBrandStory(brand.slug);
   const description = locale === "ar"
-    ? brand.descriptionAr || brand.descriptionEn
-    : brand.descriptionEn || brand.descriptionAr;
+    ? brand.descriptionAr || story?.ar || brand.descriptionEn
+    : brand.descriptionEn || story?.en || brand.descriptionAr;
 
   return buildLocalizedMetadata({
     locale,
@@ -88,6 +90,10 @@ export default async function BrandDetailPage(
   }
 
   const products = brand.products || [];
+  const story = getBrandStory(brand.slug);
+  const managedDescription = isAr ? brand.descriptionAr : brand.descriptionEn;
+  const description = managedDescription || story?.[locale] || (isAr ? brand.descriptionEn : brand.descriptionAr);
+  const country = brand.countryOfOrigin || story?.country[locale];
 
   if (slug !== brand.slug) permanentRedirect(`/${locale}/brands/${brand.slug}`);
 
@@ -124,33 +130,23 @@ export default async function BrandDetailPage(
 
       {/* 2. Compact Maison Editorial Header */}
       <div className="border border-luxury-border bg-luxury-surface p-6 sm:p-10 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-luxury-border">
-          <div className="flex items-center gap-3">
-            <span className="text-[11px] font-sans font-medium uppercase tracking-[0.16em] text-accent px-2.5 py-1 bg-luxury-surface2 border border-luxury-border">
-              {brand.type === "NICHE" ? "Haute Niche" : "Designer Privé"}
-            </span>
-            {brand.countryOfOrigin && (
-              <span className="flex items-center gap-1.5 text-xs text-luxury-muted">
-                <Globe size={13} className="text-accent" />
-                <span>{brand.countryOfOrigin}</span>
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1 text-xs text-accent">
-            <ShieldCheck size={14} />
-            <span>{c("Authorized Stockist", "موزع رسمي معتمد")}</span>
-          </div>
-        </div>
+        {country && (
+          <p className="flex items-center gap-2 text-sm text-luxury-muted">
+            <Globe size={15} aria-hidden="true" className="text-accent" />
+            {country}
+          </p>
+        )}
 
         <div className="max-w-3xl space-y-3">
           <h1 className="font-serif text-3xl sm:text-5xl text-luxury-text font-normal">
             {brand.name}
           </h1>
-          <p className="text-xs sm:text-sm text-luxury-muted leading-relaxed">
-            {isAr
-              ? brand.descriptionAr || brand.descriptionEn
-              : brand.descriptionEn || brand.descriptionAr}
-          </p>
+          {description && <p className="text-sm sm:text-base text-luxury-muted leading-relaxed">{description}</p>}
+          {!managedDescription && story?.source && (
+            <a className="inline-block py-2 text-sm underline underline-offset-4" href={story.source}>
+              {c("Read the source", "اقرأ المصدر")}
+            </a>
+          )}
         </div>
       </div>
 

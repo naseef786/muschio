@@ -1,9 +1,18 @@
 import { prisma } from "../prisma";
 import { BannerSlot, HomepageSectionType, type Prisma } from "@prisma/client";
 
-import { BannerContentLayoutSchema, HeroSectionConfigSchema, HousesSectionConfigSchema, type BannerContentLayout } from "@muschio/types";
+import {
+  BannerContentLayoutSchema,
+  DiscoveryStripSectionConfigSchema,
+  GlobalHeroDesignSchema,
+  HeroSectionConfigSchema,
+  HomepageSectionBaseConfigSchema,
+  HousesSectionConfigSchema,
+  TrustSectionConfigSchema,
+  type BannerContentLayout,
+  type GlobalHeroDesign,
+} from "@muschio/types";
 import { ApiError } from "../middleware/error-handler";
-import { GlobalHeroDesignSchema, type GlobalHeroDesign } from "@muschio/types";
 
 function validateBannerContent(data: unknown) {
   const parsed = BannerContentLayoutSchema.partial().safeParse(data);
@@ -485,12 +494,26 @@ export class BannerService {
     config?: any;
   }) {
     if (data.config !== undefined) {
-      const schema = data.sectionType === "HERO_BANNER"
-        ? HeroSectionConfigSchema
-        : data.sectionType === "HOUSES_GRID" ? HousesSectionConfigSchema : null;
-      if (schema && !schema.safeParse(data.config).success) {
-        throw new ApiError(400, "VALIDATION_ERROR", "Invalid homepage carousel settings.");
+      const schema =
+        data.sectionType === "HERO_BANNER"
+          ? HeroSectionConfigSchema
+          : data.sectionType === "HOUSES_GRID"
+            ? HousesSectionConfigSchema
+            : data.sectionType === "TRUST_INDICATORS"
+              ? TrustSectionConfigSchema
+              : data.sectionType === "DISCOVERY_STRIP"
+                ? DiscoveryStripSectionConfigSchema
+                : HomepageSectionBaseConfigSchema;
+      const parsed = schema.safeParse(data.config);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          issue?.message || "Invalid homepage section settings.",
+        );
       }
+      data.config = parsed.data;
     }
     return prisma.homepageSection.upsert({
       where: { sectionType: data.sectionType },

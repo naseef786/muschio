@@ -235,4 +235,65 @@ describe("banner content controls", () => {
       }),
     }));
   });
+
+  it("validates content, CTA, layout, and item configs for all homepage section types", async () => {
+    await expect(
+      BannerService.upsertSection({
+        sectionType: "DISCOVERY_SETS",
+        config: { splitRatio: "INVALID" },
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, code: "VALIDATION_ERROR" });
+
+    await expect(
+      BannerService.upsertSection({
+        sectionType: "FEATURED_PRODUCTS",
+        config: { maxItems: 99 },
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, code: "VALIDATION_ERROR" });
+
+    await BannerService.upsertSection({
+      sectionType: "DISCOVERY_SETS",
+      titleEn: "Try Five Scents First",
+      config: {
+        eyebrowEn: "Sample Sets",
+        ctaTextEn: "Build Sample Set",
+        ctaUrl: "/discover/sets",
+        ctaStyle: "SOLID",
+        ctaIcon: "ARROW_RIGHT",
+        splitRatio: "50_50",
+        imagePosition: "LEFT",
+        surfaceTone: "MUTED",
+        borderRadius: "LG",
+        showBorder: true,
+        showPrice: true,
+        showSampleCount: true,
+        showVoucherNote: true,
+      },
+    });
+    expect(prisma.homepageSection.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        titleEn: "Try Five Scents First",
+        config: expect.objectContaining({
+          ctaTextEn: "Build Sample Set",
+          splitRatio: "50_50",
+          showPrice: true,
+          showSampleCount: true,
+        }),
+      }),
+    }));
+
+    await BannerService.upsertSection({
+      sectionType: "DISCOVERY_STRIP",
+      config: {
+        items: [{ labelEn: "Oud", labelAr: "عود", url: "/shop?q=oud" }],
+      },
+    });
+    expect(prisma.homepageSection.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        config: {
+          items: [{ labelEn: "Oud", labelAr: "عود", url: "/shop?q=oud" }],
+        },
+      }),
+    }));
+  });
 });

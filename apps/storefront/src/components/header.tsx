@@ -32,6 +32,8 @@ import { useAuth } from "../context/auth-context";
 import { PriceDisplay } from "@muschio/ui";
 import { ThemeToggle } from "./theme-toggle";
 import { CustomerNotificationBell } from "./customer-notifications";
+import { BrandLogoOrName } from "./BrandLogoOrName";
+import { resolveBrandLogo } from "../lib/brand-logos";
 import { repairMojibake } from "../lib/customer-copy";
 import {
   deleteRecentSearch,
@@ -258,11 +260,14 @@ export function Header({
     }
   };
 
-  const [navBrands, setNavBrands] = useState<Array<{ name: string; slug: string; origin?: string }>>(() =>
+  const brandNavLink = useRef<HTMLAnchorElement>(null);
+  const [brandMenuDismissed, setBrandMenuDismissed] = useState(false);
+  const [navBrands, setNavBrands] = useState<Array<{ name: string; slug: string; origin?: string; logoUrl?: string | null }>>(() =>
     initialBrands.slice(0, 6).map((b: any) => ({
       name: b.name,
       slug: b.slug,
       origin: b.countryOfOrigin || undefined,
+      logoUrl: b.logoUrl,
     }))
   );
   const [navNotes, setNavNotes] = useState<Array<{ nameEn: string; nameAr: string; slug: string; categoryEn?: string; categoryAr?: string }>>(() =>
@@ -274,8 +279,41 @@ export function Header({
       categoryAr: n.categoryAr || undefined,
     }))
   );
-  const [navProfiles, setNavProfiles] = useState<Array<{ slug: string; nameEn: string; nameAr: string; colorHex?: string | null }>>(() =>
+  const [navProfiles, setNavProfiles] = useState<Array<{
+    slug: string;
+    nameEn: string;
+    nameAr: string;
+    colorHex?: string | null;
+    imageUrl?: string | null;
+    descriptionEn?: string | null;
+    descriptionAr?: string | null;
+    productCount?: number;
+    _count?: { products?: number };
+  }>>(() =>
     initialScentProfiles.filter((sp: any) => sp?.slug && sp?.isFeatured !== false)
+  );
+  const [activeProfileSlug, setActiveProfileSlug] = useState<string | null>(null);
+
+  const sortedProfiles = useMemo(() => {
+    const getCount = (sp: { productCount?: number; _count?: { products?: number } }) =>
+      typeof sp.productCount === "number" ? sp.productCount : sp._count?.products ?? 0;
+
+    return [...navProfiles]
+      .map((sp) => ({ ...sp, resolvedCount: getCount(sp) }))
+      .sort((a, b) => {
+        const aHasDesc = Boolean(a.descriptionEn?.trim() || a.descriptionAr?.trim());
+        const bHasDesc = Boolean(b.descriptionEn?.trim() || b.descriptionAr?.trim());
+        if (aHasDesc !== bHasDesc) return aHasDesc ? -1 : 1;
+        if (b.resolvedCount !== a.resolvedCount) return b.resolvedCount - a.resolvedCount;
+        return a.nameEn.localeCompare(b.nameEn);
+      });
+  }, [navProfiles]);
+
+  const featuredProfiles = useMemo(() => sortedProfiles.slice(0, 12), [sortedProfiles]);
+  const moreProfiles = useMemo(() => sortedProfiles.slice(12), [sortedProfiles]);
+  const activeProfile = useMemo(
+    () => sortedProfiles.find((sp) => sp.slug === activeProfileSlug) || sortedProfiles[0] || null,
+    [sortedProfiles, activeProfileSlug],
   );
 
   useEffect(() => {
@@ -293,6 +331,7 @@ export function Header({
             name: b.name,
             slug: b.slug,
             origin: b.countryOfOrigin || undefined,
+            logoUrl: b.logoUrl,
           })),
         );
       }
@@ -557,20 +596,16 @@ export function Header({
             </Link>
             <div className="mega-menu-panel opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-all duration-200 w-[580px] grid grid-cols-2 gap-6 text-start normal-case">
               <div className="space-y-3">
-                <span className="eyebrow">{c("Olfactory Tiers", "تصنيفات العطور")}</span>
-                <Link
-                  href="/shop?brandType=NICHE"
-                  className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors"
-                >
-                  <p className="text-xs font-medium text-luxury-text uppercase tracking-wider">{c("Haute Niche Extraits", "خلاصات النيش الفاخرة")}</p>
-                  <p className="text-[11px] text-luxury-muted mt-0.5">{c("Rare extraits with 30–50% pure perfume oil concentration.", "خلاصات نادرة بتركيز عالي من الزيوت العطرية النقية.")}</p>
+                <span className="eyebrow">{c("Browse fragrances", "تصفح العطور")}</span>
+                <Link href="/collections" className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors">
+                  <p className="text-sm font-medium text-luxury-text">{c("Fragrance Collections", "مجموعات العطور")}</p>
+                  <p className="text-xs text-luxury-muted mt-1">{c("Explore curated groups of perfumes.", "استكشف مجموعات العطور المختارة.")}</p>
                 </Link>
-                <Link
-                  href="/shop?brandType=DESIGNER"
-                  className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors"
-                >
-                  <p className="text-xs font-medium text-luxury-text uppercase tracking-wider">{c("Designer Privé", "ديزاينر برايفيت")}</p>
-                  <p className="text-[11px] text-luxury-muted mt-0.5">{c("Exclusive private lines and high-fashion boutique scents.", "إصدارات حصرية ومجموعات خاصة من كبرى الدور العالمية.")}</p>
+                <Link href="/shop?brandType=NICHE" className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors">
+                  <p className="text-sm font-medium text-luxury-text">{c("Niche Perfumes", "عطور النيش")}</p>
+                </Link>
+                <Link href="/shop?brandType=DESIGNER" className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors">
+                  <p className="text-sm font-medium text-luxury-text">{c("Designer Perfumes", "عطور المصممين")}</p>
                 </Link>
                 <Link
                   href="/shop"
@@ -603,39 +638,62 @@ export function Header({
           </div>
 
           {/* Item 2: The Houses (Mega Dropdown) */}
-          <div className="relative group py-1">
+          <div
+            className="brand-nav relative group py-1"
+            data-dismissed={brandMenuDismissed}
+            onPointerEnter={() => setBrandMenuDismissed(false)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setBrandMenuDismissed(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              setBrandMenuDismissed(true);
+              brandNavLink.current?.focus();
+            }}
+          >
             <Link
+              ref={brandNavLink}
               href="/brands"
               aria-current={pathname.startsWith("/brands") ? "page" : undefined}
-              className="inline-flex items-center gap-1 font-medium transition-colors hover:text-accent"
+              className="brand-nav-trigger inline-flex items-center gap-1 font-medium"
             >
               {c("The Houses", "دور العطور")}
-              <ChevronDown size={12} className="opacity-60 transition-transform duration-200 group-hover:rotate-180" />
+              <ChevronDown size={12} aria-hidden="true" className="opacity-60 motion-safe:transition-transform group-hover:rotate-180 group-focus-within:rotate-180" />
             </Link>
-            <div className="mega-menu-panel opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-all duration-200 w-[420px] space-y-3 text-start normal-case">
+            <div className="mega-menu-panel brand-nav-panel w-[420px] space-y-3 text-start normal-case">
               <span className="eyebrow">{c("Curated Haute Maisons", "دور العطور المعتمدة")}</span>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {navBrands.map((b) => (
                   <Link
                     key={b.slug}
                     href={`/brands/${b.slug}`}
-                    className="p-2 rounded hover:bg-luxury-surface2 flex flex-col"
+                    prefetch={false}
+                    className="brand-nav-card flex min-h-14 items-center gap-2.5 rounded px-2.5 py-2"
                   >
-                    <span className="font-medium text-luxury-text">{b.name}</span>
-                    {b.origin && (
-                      <span className="text-[10px] text-luxury-muted uppercase">{b.origin}</span>
-                    )}
+                    <BrandLogoOrName
+                      key={resolveBrandLogo(b.slug, b.logoUrl)}
+                      name={b.name}
+                      decorative
+                      logoUrl={resolveBrandLogo(b.slug, b.logoUrl)}
+                      imgClassName="brand-nav-logo max-h-6 w-12 shrink-0 object-contain"
+                      nameClassName="hidden"
+                    />
+                    <span className="min-w-0 text-luxury-text">
+                      <span className="block font-medium">{b.name}</span>
+                      {b.origin && <span className="block text-[10px] text-luxury-muted uppercase">{b.origin}</span>}
+                    </span>
                   </Link>
                 ))}
-                <Link href="/brands" className="p-2 rounded hover:bg-luxury-surface2 flex flex-col justify-center text-accent font-medium uppercase text-[11px]">
-                  <span>{c("All Houses (A–Z) →", "جميع الدور (أ–ي) ←")}</span>
+                <Link href="/brands" className="brand-nav-card col-span-2 flex min-h-11 items-center justify-between rounded px-2.5 text-accent font-medium">
+                  <span>{c("All Brands", "كل العلامات التجارية")}</span>
+                  <ArrowRight size={15} aria-hidden="true" className="rtl:rotate-180" />
                 </Link>
               </div>
             </div>
           </div>
 
-          {/* Item 3: Scent Profiles (Mega Dropdown — strictly published backend profiles) */}
-          {navProfiles.length > 0 && (
+          {/* Item 3: Scent Profiles (Interactive Editorial Mega Menu) */}
+          {sortedProfiles.length > 0 && (
           <div className="relative group py-1">
             <Link
               href="/#discover-scent"
@@ -645,28 +703,165 @@ export function Header({
               {c("Scent Profiles", "المجموعات العطرية")}
               <ChevronDown size={12} className="opacity-60 transition-transform duration-200 group-hover:rotate-180" />
             </Link>
-            <div className="mega-menu-panel opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-all duration-200 w-[440px] space-y-3 text-start normal-case">
-              <span className="eyebrow">{c("Discover Your Scent", "اكتشف عالمك العطري")}</span>
-              <div className="grid grid-cols-2 gap-1.5 text-xs">
-                {navProfiles.map((sp) => (
-                  <Link
-                    key={sp.slug}
-                    href={`/scent-profile/${sp.slug}`}
-                    className="p-2 rounded hover:bg-luxury-surface2 flex items-center gap-2"
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: sp.colorHex || "#1a1a1a" }}
-                    />
-                    <span className="font-medium text-luxury-text truncate">
-                      {c(sp.nameEn, sp.nameAr)}
+            <div className="mega-menu-panel !p-0 overflow-hidden opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-all duration-200 w-[min(840px,calc(100vw-2rem))] text-start normal-case">
+              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_256px]">
+                {/* Left: Featured visual cards + compact chip strip for remaining profiles */}
+                <div className="p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="eyebrow">{c("Discover Your Scent", "اكتشف عالمك العطري")}</span>
+                    <span className="text-[11px] font-medium text-luxury-muted">
+                      {sortedProfiles.length} {c("profiles", "مجموعة")}
                     </span>
-                  </Link>
-                ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {featuredProfiles.map((sp) => {
+                      const isActive = activeProfile?.slug === sp.slug;
+                      return (
+                        <Link
+                          key={sp.slug}
+                          href={`/scent-profile/${sp.slug}`}
+                          onMouseEnter={() => setActiveProfileSlug(sp.slug)}
+                          onFocus={() => setActiveProfileSlug(sp.slug)}
+                          className={`group/tile flex items-center gap-2.5 p-2 border rounded-[2px] transition-all duration-150 ${
+                            isActive
+                              ? "border-luxury-text bg-luxury-surface2"
+                              : "border-luxury-border bg-luxury-surface hover:border-luxury-borderBold hover:bg-luxury-surface2/70"
+                          }`}
+                        >
+                          <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[2px] border border-luxury-border bg-luxury-surface2">
+                            {sp.imageUrl ? (
+                              <Image
+                                src={sp.imageUrl}
+                                alt={c(sp.nameEn, sp.nameAr)}
+                                fill
+                                sizes="36px"
+                                className="object-cover transition-transform duration-300 group-hover/tile:scale-110"
+                              />
+                            ) : (
+                              <span
+                                className="block h-full w-full"
+                                style={{ backgroundColor: sp.colorHex || "#46513B" }}
+                              />
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13px] font-medium text-luxury-text leading-tight truncate">
+                              {c(sp.nameEn, sp.nameAr)}
+                            </span>
+                            <span className="block text-[11px] text-luxury-muted leading-tight mt-0.5">
+                              {sp.resolvedCount} {c(sp.resolvedCount === 1 ? "bottle" : "bottles", "عطر")}
+                            </span>
+                          </span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+
+                  {moreProfiles.length > 0 && (
+                    <div className="pt-3 border-t border-luxury-border space-y-2">
+                      <span className="block text-[10px] font-medium uppercase tracking-[0.14em] text-luxury-muted">
+                        {c("More scent styles", "المزيد من الروائح")}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {moreProfiles.map((sp) => {
+                          const isActive = activeProfile?.slug === sp.slug;
+                          return (
+                            <Link
+                              key={sp.slug}
+                              href={`/scent-profile/${sp.slug}`}
+                              onMouseEnter={() => setActiveProfileSlug(sp.slug)}
+                              onFocus={() => setActiveProfileSlug(sp.slug)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium border rounded-full transition-colors ${
+                                isActive
+                                  ? "border-luxury-text bg-luxury-text text-luxury-canvas"
+                                  : "border-luxury-borderBold bg-luxury-surface text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2"
+                              }`}
+                            >
+                              <span>{c(sp.nameEn, sp.nameAr)}</span>
+                              <span className={isActive ? "opacity-75 text-[10px]" : "text-luxury-muted text-[10px]"}>
+                                {sp.resolvedCount}
+                              </span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right: Live hover/focus preview card */}
+                {activeProfile && (
+                  <div className="hidden lg:flex flex-col justify-between gap-4 border-s border-luxury-border bg-luxury-surface2/60 p-5">
+                    <div className="space-y-3">
+                      <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[2px] border border-luxury-border bg-luxury-surface">
+                        {activeProfile.imageUrl ? (
+                          <Image
+                            key={activeProfile.slug}
+                            src={activeProfile.imageUrl}
+                            alt={c(activeProfile.nameEn, activeProfile.nameAr)}
+                            fill
+                            sizes="256px"
+                            className="object-cover transition-transform duration-500"
+                          />
+                        ) : (
+                          <div
+                            className="h-full w-full"
+                            style={{ backgroundColor: activeProfile.colorHex || "#46513B" }}
+                          />
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-accent">
+                            {c("Selected", "المختار")}
+                          </span>
+                          <span className="text-[11px] font-medium text-luxury-muted">
+                            {activeProfile.resolvedCount} {c(activeProfile.resolvedCount === 1 ? "bottle" : "bottles", "عطر")}
+                          </span>
+                        </div>
+                        <p className="text-base font-medium text-luxury-text leading-snug">
+                          {c(activeProfile.nameEn, activeProfile.nameAr)}
+                        </p>
+                        <p className="text-xs text-luxury-muted leading-relaxed line-clamp-3">
+                          {c(
+                            activeProfile.descriptionEn ||
+                              `Explore ${activeProfile.resolvedCount} ${activeProfile.resolvedCount === 1 ? "bottle" : "bottles"} featuring ${activeProfile.nameEn.toLowerCase()} notes.`,
+                            activeProfile.descriptionAr ||
+                              `استكشف ${activeProfile.resolvedCount} عطر بنفحات ${activeProfile.nameAr || activeProfile.nameEn}.`,
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <Link
+                      href={`/scent-profile/${activeProfile.slug}`}
+                      className="inline-flex items-center justify-center gap-2 w-full min-h-9 px-3 py-2 border border-luxury-text bg-luxury-text text-luxury-canvas text-[11px] font-medium uppercase tracking-[0.12em] transition-colors hover:border-accent hover:bg-accent hover:text-white"
+                    >
+                      <span>{c(`Shop ${activeProfile.nameEn}`, `تسوق ${activeProfile.nameAr || activeProfile.nameEn}`)}</span>
+                      <ArrowRight size={13} className="rtl:rotate-180 shrink-0" />
+                    </Link>
+                  </div>
+                )}
               </div>
-              <Link href="/#discover-scent" className="pt-2 block text-xs font-medium text-accent hover:underline uppercase tracking-wider">
-                {c("Explore All Scent Profiles →", "استكشف جميع المجموعات العطرية ←")}
-              </Link>
+
+              {/* Bottom utility bar */}
+              <div className="border-t border-luxury-border bg-luxury-surface px-5 py-2.5 flex items-center justify-between gap-4">
+                <Link
+                  href="/#discover-scent"
+                  className="text-[11px] font-medium uppercase tracking-[0.12em] text-luxury-muted hover:text-luxury-text transition-colors"
+                >
+                  {c("All Scent Profiles →", "جميع المجموعات العطرية ←")}
+                </Link>
+                <Link
+                  href="/discover/ai"
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.12em] text-accent hover:text-luxury-text transition-colors"
+                >
+                  <Sparkles size={13} />
+                  <span>{c("Not sure? Find Your Scent", "لست متأكداً؟ اكتشف عطرك")}</span>
+                </Link>
+              </div>
             </div>
           </div>
           )}
@@ -752,19 +947,27 @@ export function Header({
                     <ArrowRight size={14} className="opacity-50 rtl:rotate-180" />
                   </Link>
                   <Link
+                    href="/collections"
+                    onClick={() => setMenu(false)}
+                    className="flex items-center justify-between p-2.5 rounded-sm text-luxury-text hover:bg-luxury-surface transition-colors uppercase text-xs tracking-wider"
+                  >
+                    <span>{c("Fragrance Collections", "مجموعات العطور")}</span>
+                    <ArrowRight size={14} className="opacity-50 rtl:rotate-180" />
+                  </Link>
+                  <Link
                     href="/shop?brandType=NICHE"
                     onClick={() => setMenu(false)}
                     className="flex items-center justify-between p-2.5 rounded-sm text-luxury-text hover:bg-luxury-surface transition-colors uppercase text-xs tracking-wider"
                   >
-                    <span>{c("Haute Niche Extraits", "عطور النيش الفاخرة")}</span>
-                    <span className="text-[10px] text-accent font-normal normal-case">{c("Pure Extrait", "خلاصات")}</span>
+                    <span>{c("Niche Perfumes", "عطور النيش")}</span>
+                    <ArrowRight size={14} className="opacity-50 rtl:rotate-180" />
                   </Link>
                   <Link
                     href="/shop?brandType=DESIGNER"
                     onClick={() => setMenu(false)}
                     className="flex items-center justify-between p-2.5 rounded-sm text-luxury-text hover:bg-luxury-surface transition-colors uppercase text-xs tracking-wider"
                   >
-                    <span>{c("Designer Privé", "ديزاينر برايفيت")}</span>
+                    <span>{c("Designer Perfumes", "عطور المصممين")}</span>
                     <ArrowRight size={14} className="opacity-50 rtl:rotate-180" />
                   </Link>
                   <Link

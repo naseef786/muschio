@@ -16,15 +16,15 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         className={cn(
           "inline-flex items-center justify-center font-sans font-medium tracking-editorial uppercase text-xs transition-all duration-300 select-none disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           {
-            "bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200":
+            "border border-luxury-text bg-luxury-text text-luxury-canvas hover:border-accent hover:bg-accent hover:text-white":
               variant === "primary",
-            "bg-accent text-white hover:bg-accent-hover shadow-glow":
+            "border border-accent bg-accent text-white hover:border-accent-hover hover:bg-accent-hover":
               variant === "accent",
-            "bg-zinc-100 text-zinc-900 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700":
+            "border border-luxury-border bg-luxury-surface2 text-luxury-text hover:border-luxury-borderBold hover:bg-luxury-surface":
               variant === "secondary",
-            "border border-zinc-300 dark:border-zinc-700 bg-transparent text-zinc-900 dark:text-zinc-100 hover:border-zinc-900 dark:hover:border-zinc-100":
+            "border border-luxury-borderBold bg-transparent text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2":
               variant === "outline",
-            "bg-transparent text-zinc-700 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white":
+            "bg-transparent text-luxury-muted hover:text-luxury-text":
               variant === "ghost",
             "border border-gold bg-gold/10 text-gold hover:bg-gold hover:text-black":
               variant === "gold",

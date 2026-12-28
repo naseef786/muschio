@@ -1,14 +1,13 @@
 "use client";
 
-import React, { useEffect, useState, useMemo, useRef } from "react";
-import { muschioApi } from "../../../lib/api";
+import React, { useEffect, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import type { ShopCatalogPage, ShopFilters } from "@muschio/api";
 import { customerCopy } from "../../../lib/customer-copy";
-import { subscribeCatalogUpdates } from "../../../lib/catalog-updates";
 import { ProductCard } from "../../../components/product-card";
-import { ProductGridSkeleton } from "../../../components/skeletons";
 import {
   CatalogFilterBottomSheet,
-  type CatalogAvailabilityFilter,
   type CatalogSortOption,
 } from "../../../components/CatalogFilterBottomSheet";
 import { SlidersHorizontal, ArrowUpDown, X, Check } from "lucide-react";
@@ -20,317 +19,113 @@ const SHOP_SORT_OPTIONS: CatalogSortOption[] = [
   { value: "name", labelEn: "Alphabetically, A–Z", labelAr: "الاسم: أ–ي" },
 ];
 
-export interface ShopClientProps {
+interface ShopClientProps {
   locale: "en" | "ar";
-  searchParams: {
-    search?: string;
-    brandType?: string;
-    family?: string;
-    profile?: string;
-    scentProfile?: string;
-    brand?: string;
-    tag?: string;
-    tagSlug?: string;
-    page?: string;
-    deal?: string;
-    collection?: string;
-  };
-  initialProducts: any[];
-  initialFamilies: any[];
-  initialTags: any[];
-  initialProfiles?: any[];
+  filters: ShopFilters;
+  catalog: ShopCatalogPage;
+  pageSize: number;
 }
 
-export function ShopClient({
-  locale,
-  searchParams,
-  initialProducts,
-  initialFamilies,
-  initialTags,
-  initialProfiles,
-}: ShopClientProps) {
+function shopHref(locale: string, filters: ShopFilters) {
+  const { page, deal, availability, sort, ...values } = filters;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) if (value) query.set(key, value);
+  if (deal) query.set("deal", "true");
+  if (availability !== "all") query.set("availability", availability);
+  if (sort !== "curated") query.set("sort", sort);
+  if (page > 1) query.set("page", String(page));
+  return `/${locale}/shop${query.size ? `?${query}` : ""}`;
+}
+
+export function ShopClient({ locale, filters, catalog, pageSize }: ShopClientProps) {
   const isAr = locale === "ar";
   const c = (en: string, ar: string) => customerCopy(en, ar, isAr);
-
-  const ITEMS_PER_PAGE = 12;
-  const [currentPage, setCurrentPage] = useState<number>(() => {
-    const p = Number(searchParams.page);
-    return Number.isInteger(p) && p > 0 ? p : 1;
-  });
-
-  const [selectedBrandType, setSelectedBrandType] = useState<string | null>(
-    searchParams.brandType ?? null,
-  );
-  const [selectedBrand, setSelectedBrand] = useState<string | null>(
-    searchParams.brand ?? null,
-  );
-  const [selectedFamily, setSelectedFamily] = useState<string>(
-    searchParams.family ?? "",
-  );
-  const [selectedProfile, setSelectedProfile] = useState<string>(
-    searchParams.profile ?? searchParams.scentProfile ?? "",
-  );
-  const [selectedTag, setSelectedTag] = useState<string | null>(
-    searchParams.tag ?? searchParams.tagSlug ?? null,
-  );
-  const [selectedCollection, setSelectedCollection] = useState<string | null>(
-    searchParams.collection ?? null,
-  );
-  const [dealOnly, setDealOnly] = useState<boolean>(
-    searchParams.deal === "true" || searchParams.deal === "1",
-  );
-  const [search, setSearch] = useState(searchParams.search ?? "");
-  const [sort, setSort] = useState("curated");
-  const [availability, setAvailability] = useState<CatalogAvailabilityFilter>("all");
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
-  const [live, setLive] = useState<any[]>(initialProducts || []);
-  const [families, setFamilies] = useState<any[]>(initialFamilies || []);
-  const [profiles, setProfiles] = useState<any[]>(initialProfiles || []);
-  const [tags, setTags] = useState<any[]>(initialTags || []);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState(false);
-
-  // Mobile Filter & Sort Drawer states
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileSortOpen, setMobileSortOpen] = useState(false);
-
+  const [searchInput, setSearchInput] = useState(filters.search);
+  const [priceInput, setPriceInput] = useState({ minPrice: filters.minPrice, maxPrice: filters.maxPrice });
+  const priceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const latestFilters = useRef(filters);
   useEffect(() => {
-    let active = true;
-
-    const loadLiveProducts = async () => {
-      try {
-        const res = await fetch("/api/products?limit=100", { cache: "no-store" });
-        if (!res.ok) {
-          if (active) setLoadError(true);
-          return;
-        }
-        const json = await res.json();
-        const items = Array.isArray(json)
-          ? json
-          : (json.products || json.data?.products || json.data || []);
-        if (active && Array.isArray(items)) {
-          setLoadError(false);
-          setLive(items);
-        }
-      } catch (e) {
-        console.error("Authoritative /api/products fetch failed:", e);
-        if (active) setLoadError(true);
-      }
-    };
-
-    if (!initialProducts || initialProducts.length === 0) {
-      setLoading(true);
-    }
-
-    Promise.all([
-      loadLiveProducts(),
-      initialFamilies && initialFamilies.length > 0
-        ? Promise.resolve()
-        : muschioApi.getScentFamilies().then((fams) => {
-            if (active && fams) setFamilies(fams);
-          }),
-      initialProfiles && initialProfiles.length > 0
-        ? Promise.resolve()
-        : muschioApi.getScentProfiles().then((profs) => {
-            if (active && profs) setProfiles(profs);
-          }),
-      initialTags && initialTags.length > 0
-        ? Promise.resolve()
-        : muschioApi.getTags().then((tagsRes) => {
-            if (active && tagsRes) setTags(tagsRes);
-          }),
-    ]).finally(() => {
-      if (active) setLoading(false);
-    });
-
-    const unsubscribe = subscribeCatalogUpdates(() => loadLiveProducts());
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [initialProducts, initialFamilies, initialProfiles, initialTags]);
-
-  const catalog = useMemo(() => {
-    if (!live || live.length === 0) return [];
-    return live.map((product: any) => {
-      const variantsList = Array.isArray(product.variants) ? product.variants : [];
-      const variant =
-        variantsList.find((v: any) => !v.isSampleVial) || variantsList[0];
-      const prodId = String(product.id || product._id || "");
-      const brandObj = typeof product.brand === "object" ? product.brand : null;
-      const brandName = brandObj?.name || product.brandName || (typeof product.brand === "string" ? product.brand : "Haute Niche");
-      const brandType = brandObj?.type || product.brandType || "NICHE";
-      const familySlug = product.scentFamily?.slug || product.family || "";
-      const price = Number(variant?.price ?? product.price ?? 0);
-      const compareAtPrice = variant?.compareAtPrice !== null && variant?.compareAtPrice !== undefined
-        ? Number(variant.compareAtPrice)
-        : (product.compareAtPrice ? Number(product.compareAtPrice) : null);
-      const images = Array.isArray(product.images) && product.images.length > 0
-        ? product.images
-        : [product.image || "/product-placeholder.svg"];
-
-      return {
-        id: prodId,
-        _id: prodId,
-        slug: product.slug,
-        nameEn: product.nameEn || product.name || "",
-        nameAr: product.nameAr || product.name || product.nameEn || "",
-        brand: brandName,
-        brandType: brandType,
-        family: familySlug,
-        gender: product.gender || "UNISEX",
-        concentration: (product.concentration || "").replaceAll("_", " "),
-        price,
-        compareAtPrice,
-        image: images[0] || "/product-placeholder.svg",
-        secondaryImage: images[1],
-        images,
-        badge: brandType === "NICHE" ? "Haute Niche" : "Private Blend",
-        notes: Array.isArray(product.notes)
-          ? product.notes.map((note: any) => (typeof note === "string" ? note : (isAr ? (note.nameAr || note.nameEn) : (note.nameEn || note.nameAr))))
-          : [],
-        scentProfiles: Array.isArray(product.scentProfiles)
-          ? product.scentProfiles.map((sp: any) => ({
-              id: String(sp.scentProfile?.id || sp.id || ""),
-              slug: sp.scentProfile?.slug || sp.slug || "",
-              nameEn: sp.scentProfile?.nameEn || sp.nameEn || "",
-              nameAr: sp.scentProfile?.nameAr || sp.nameAr || sp.scentProfile?.nameEn || sp.nameEn || "",
-              colorHex: sp.scentProfile?.colorHex || sp.colorHex || "#171717",
-            }))
-          : [],
-        tags: product.tags || [],
-        collections: product.collections || [],
-        variants: variantsList,
-        inStock:
-          variantsList.length === 0 ||
-          variantsList.some((v: any) => (v.stock ?? v.stockQuantity ?? v.availableQuantity ?? 0) > 0),
-      };
-    });
-  }, [live, isAr]);
-
-  const { highestPrice, inStockCount, outOfStockCount } = useMemo(() => {
-    let maxP = 0;
-    let inStock = 0;
-    let outStock = 0;
-    for (const p of catalog) {
-      const price = Number(p.price || 0);
-      if (price > maxP) maxP = price;
-      if (p.inStock === false) outStock += 1;
-      else inStock += 1;
-    }
-    return {
-      highestPrice: maxP,
-      inStockCount: inStock,
-      outOfStockCount: outStock,
-    };
-  }, [catalog]);
-
-  const filtered = useMemo(() => {
-    const minVal = minPrice.trim() ? Number(minPrice) : null;
-    const maxVal = maxPrice.trim() ? Number(maxPrice) : null;
-
-    return catalog
-      .filter((p) => {
-        if (dealOnly && (!p.compareAtPrice || p.compareAtPrice <= p.price)) return false;
-        if (selectedBrandType && p.brandType !== selectedBrandType) return false;
-        if (selectedBrand && p.brand.toLowerCase() !== selectedBrand.toLowerCase()) return false;
-        if (selectedFamily && p.family !== selectedFamily) return false;
-        if (availability === "in_stock" && p.inStock === false) return false;
-        if (availability === "out_of_stock" && p.inStock !== false) return false;
-        const price = Number(p.price || 0);
-        if (minVal !== null && Number.isFinite(minVal) && price < minVal) return false;
-        if (maxVal !== null && Number.isFinite(maxVal) && price > maxVal) return false;
-        if (selectedProfile) {
-          const hasProfile = (p.scentProfiles || []).some(
-            (sp: any) =>
-              sp.slug?.toLowerCase() === selectedProfile.toLowerCase() ||
-              sp.id === selectedProfile ||
-              sp.nameEn?.toLowerCase() === selectedProfile.toLowerCase() ||
-              sp.nameAr === selectedProfile
-          );
-          if (!hasProfile) return false;
-        }
-        if (selectedTag) {
-          const hasTag = (p.tags || []).some(
-            (t: any) =>
-              t.slug?.toLowerCase() === selectedTag.toLowerCase() ||
-              t.id === selectedTag ||
-              t.nameEn?.toLowerCase() === selectedTag.toLowerCase() ||
-              t.nameAr === selectedTag
-          );
-          if (!hasTag) return false;
-        }
-        if (selectedCollection) {
-          const inCol = (p.collections || []).some(
-            (c: any) =>
-              (typeof c === "string" ? c : c.slug || "")
-                .toLowerCase() === selectedCollection.toLowerCase()
-          );
-          if (!inCol) return false;
-        }
-        const query = search.trim().toLowerCase();
-        if (
-          query &&
-          ![p.nameEn, p.nameAr, p.brand, ...p.notes, ...p.scentProfiles.map((sp: any) => sp.nameEn), ...p.scentProfiles.map((sp: any) => sp.nameAr)]
-            .join(" ")
-            .toLowerCase()
-            .includes(query)
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (sort === "price-asc") return a.price - b.price;
-        if (sort === "price-desc") return b.price - a.price;
-        if (sort === "name") return a.nameEn.localeCompare(b.nameEn);
-        return 0; // Default: newest / curated order
-      });
-  }, [catalog, selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly, availability, minPrice, maxPrice]);
-
-  // Preserve deep-linked pagination, including React's development effect replay.
-  const filterKey = JSON.stringify([selectedBrandType, selectedBrand, selectedFamily, selectedProfile, selectedTag, selectedCollection, search, sort, dealOnly, availability, minPrice, maxPrice]);
-  const previousFilters = useRef(filterKey);
+    latestFilters.current = filters;
+  }, [filters]);
+  useEffect(() => setSearchInput(filters.search), [filters.search]);
   useEffect(() => {
-    if (previousFilters.current !== filterKey) setCurrentPage(1);
-    previousFilters.current = filterKey;
-  }, [filterKey]);
+    clearTimeout(priceTimer.current);
+    setPriceInput({ minPrice: filters.minPrice, maxPrice: filters.maxPrice });
+    return () => clearTimeout(priceTimer.current);
+  }, [filters.minPrice, filters.maxPrice]);
 
-  const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE) || 1;
-  const paginationHref = (page: number) => {
-    const query = new URLSearchParams();
-    const filters: Record<string, string | null> = {
-      brandType: selectedBrandType, brand: selectedBrand, family: selectedFamily,
-      profile: selectedProfile, tag: selectedTag, collection: selectedCollection,
-      search, deal: dealOnly ? "true" : null,
-    };
-    for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
-    if (page > 1) query.set("page", String(page));
-    return `/${locale}/shop${query.size ? `?${query}` : ""}`;
+  const { page: currentPage, search, sort, availability, minPrice, maxPrice } = filters;
+  const selectedBrandType = filters.brandType || null;
+  const selectedBrand = filters.brand || null;
+  const selectedFamily = filters.family;
+  const selectedProfile = filters.profile;
+  const selectedTag = filters.tag || null;
+  const selectedCollection = filters.collection || null;
+  const dealOnly = filters.deal;
+  const { brands, families, profiles, tags, products, total, highestPrice, inStockCount, outOfStockCount } = catalog;
+  const brandOption = brands.find((brand) => brand.slug === selectedBrand || brand.name.toLowerCase() === selectedBrand?.toLowerCase());
+
+  const updateFilters = (patch: Partial<ShopFilters>, replace = false) => {
+    const next = { ...latestFilters.current, ...patch, page: 1 };
+    const href = shopHref(locale, next);
+    if (href === shopHref(locale, latestFilters.current)) return;
+    latestFilters.current = next;
+    startTransition(() => {
+      if (replace) router.replace(href, { scroll: false });
+      else router.push(href, { scroll: false });
+    });
   };
-
-  const paginated = useMemo(() => {
-    const safePage = Math.min(Math.max(1, currentPage), totalPages);
-    const start = (safePage - 1) * ITEMS_PER_PAGE;
-    return filtered.slice(start, start + ITEMS_PER_PAGE);
-  }, [filtered, currentPage, totalPages]);
-
+  const setSelectedBrandType = (brandType: string | null) => updateFilters({ brandType: brandType || "" });
+  const setSelectedBrand = (brand: string | null) => updateFilters({ brand: brand || "" });
+  const setSelectedFamily = (family: string) => updateFilters({ family });
+  const setSelectedProfile = (profile: string) => updateFilters({ profile });
+  const setSelectedTag = (tag: string | null) => updateFilters({ tag: tag || "" });
+  const setSelectedCollection = (collection: string | null) => updateFilters({ collection: collection || "" });
+  const setDealOnly = (deal: boolean) => updateFilters({ deal });
+  const setSearch = (search: string) => {
+    setSearchInput(search);
+    updateFilters({ search: search.trim() });
+  };
+  const setSort = (sort: string) => updateFilters({
+    sort: sort === "name" || sort === "price-asc" || sort === "price-desc" ? sort : "curated",
+  });
+  const setAvailability = (availability: ShopFilters["availability"]) => updateFilters({ availability });
+  const changePrice = (key: "minPrice" | "maxPrice", value: string) => {
+    if (!/^\d{0,8}(\.\d{0,2})?$/.test(value)) return;
+    const next = { ...priceInput, [key]: value };
+    setPriceInput(next);
+    clearTimeout(priceTimer.current);
+    priceTimer.current = setTimeout(() => {
+      updateFilters({
+        minPrice: next.minPrice.replace(/\.$/, ""),
+        maxPrice: next.maxPrice.replace(/\.$/, ""),
+      }, true);
+    }, 400);
+  };
+  const clearPrices = () => {
+    clearTimeout(priceTimer.current);
+    setPriceInput({ minPrice: "", maxPrice: "" });
+    updateFilters({ minPrice: "", maxPrice: "" });
+  };
   const clearAllFilters = () => {
-    setSelectedBrandType(null);
-    setSelectedBrand(null);
-    setSelectedFamily("");
-    setSelectedProfile("");
-    setSelectedTag(null);
-    setSelectedCollection(null);
-    setSearch("");
-    setDealOnly(false);
-    setAvailability("all");
-    setMinPrice("");
-    setMaxPrice("");
-    setSort("curated");
-    setCurrentPage(1);
+    clearTimeout(priceTimer.current);
+    setSearchInput("");
+    setPriceInput({ minPrice: "", maxPrice: "" });
+    updateFilters({
+      brandType: "", brand: "", family: "", profile: "", tag: "", collection: "",
+      search: "", deal: false, availability: "all", minPrice: "", maxPrice: "", sort: "curated",
+    });
   };
+
+  const totalPages = Math.ceil(total / pageSize);
+  const paginationHref = (page: number) => shopHref(locale, { ...filters, page });
+  const pageNumbers = [...new Set([1, currentPage - 1, currentPage, currentPage + 1, totalPages])]
+    .filter((page) => page >= 1 && page <= totalPages)
+    .sort((a, b) => a - b);
 
   const hasActiveFilters = Boolean(
     selectedBrandType ||
@@ -338,6 +133,7 @@ export function ShopClient({
       selectedFamily ||
       selectedProfile ||
       selectedTag ||
+      selectedCollection ||
       search.trim() ||
       dealOnly ||
       availability !== "all" ||
@@ -351,6 +147,8 @@ export function ShopClient({
     selectedFamily ? 1 : 0,
     selectedProfile ? 1 : 0,
     selectedTag ? 1 : 0,
+    selectedCollection ? 1 : 0,
+    dealOnly ? 1 : 0,
     search.trim() ? 1 : 0,
     availability !== "all" ? 1 : 0,
     minPrice.trim() || maxPrice.trim() ? 1 : 0,
@@ -361,29 +159,20 @@ export function ShopClient({
       {/* 1. Header & Product Count */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-neutral-100 dark:border-neutral-800">
         <div>
-          <span className="eyebrow mb-1">
-            {c("HAUTE PARFUMERIE COLLECTION", "مجموعة العطور الفاخرة")}
-          </span>
           <h1 className="font-serif text-3xl sm:text-4xl text-neutral-900 dark:text-neutral-50 font-normal">
-            {c("All Fragrances", "جميع العطور")}
+            {c("Shop fragrances", "تسوق العطور")}
           </h1>
-          <p className="text-xs sm:text-sm text-neutral-500 mt-1 max-w-xl">
-            {c(
-              "Curated artisanal extraits and pure parfums from the world's most prestigious perfume houses.",
-              "مجموعة مختارة من خلاصات العطور النقية من أرقى دور العطور العالمية المعتمدة.",
-            )}
-          </p>
         </div>
-        <div className="text-xs text-neutral-400 font-sans">
-          {filtered.length > 0 ? (
+        <div className="text-sm text-neutral-600 dark:text-neutral-300 font-sans" aria-live="polite">
+          {total > 0 ? (
             <>
               {c("Showing", "عرض")}{" "}
               <span className="font-medium text-neutral-900 dark:text-neutral-100">
-                {(currentPage - 1) * ITEMS_PER_PAGE + 1}–{Math.min(currentPage * ITEMS_PER_PAGE, filtered.length)}
+                {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, total)}
               </span>{" "}
               {c("of", "من")}{" "}
-              <span className="font-medium text-neutral-900 dark:text-neutral-100">{filtered.length}</span>{" "}
-              {c(filtered.length === 1 ? "Product" : "Products", "منتج")}
+              <span className="font-medium text-neutral-900 dark:text-neutral-100">{total}</span>{" "}
+              {c(total === 1 ? "Product" : "Products", "منتج")}
             </>
           ) : (
             <>
@@ -394,10 +183,46 @@ export function ShopClient({
         </div>
       </div>
 
+      <div className="flex flex-col flex-wrap items-stretch gap-2 py-4 sm:flex-row">
+      <form
+        role="search"
+        className="flex min-w-0 flex-1 gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSearch(searchInput);
+        }}
+      >
+        <input
+          type="search"
+          maxLength={160}
+          aria-label={c("Search fragrances", "ابحث عن العطور")}
+          placeholder={c("Search by fragrance, brand or note", "ابحث باسم العطر أو العلامة أو المكوّن")}
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
+          className="min-h-11 min-w-0 flex-1 rounded border border-luxury-border bg-luxury-canvas px-3 text-base"
+        />
+        <button type="submit" className="editorial-button-secondary min-h-11 px-4">
+          {c("Search", "بحث")}
+        </button>
+      </form>
+      <select
+        aria-label={c("Brand", "العلامة التجارية")}
+        value={brandOption?.slug || ""}
+        onChange={(event) => setSelectedBrand(event.target.value)}
+        className="min-h-11 rounded border border-luxury-border bg-luxury-canvas px-3 text-base sm:max-w-56"
+      >
+        <option value="">{c("All brands", "كل العلامات التجارية")}</option>
+        {brands.map((brand) => <option key={brand.slug} value={brand.slug}>{brand.name}</option>)}
+      </select>
+      <button type="button" onClick={() => setMobileFilterOpen(true)} className="editorial-button-secondary hidden min-h-11 items-center gap-2 px-4 md:inline-flex">
+        <SlidersHorizontal size={16} aria-hidden="true" />{c("Filters", "تصفية")}
+      </button>
+      </div>
+
       {/* 2. Desktop Filter & Sort Toolbar */}
-      <div className="hidden md:flex items-center justify-between py-4 border-b border-neutral-100 dark:border-neutral-800 text-xs">
+      <div className="hidden md:flex flex-wrap gap-3 items-center justify-between py-4 border-b border-neutral-100 dark:border-neutral-800 text-xs">
         {/* Left: Filter Selectors */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {/* Maison Category Tabs */}
           <div className="flex border border-neutral-200 dark:border-neutral-800 rounded-sm overflow-hidden bg-white dark:bg-neutral-900">
             <button
@@ -493,27 +318,51 @@ export function ShopClient({
 
       {/* 2b. Scent Profiles Strip */}
       {profiles.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto py-2.5 border-b border-neutral-100 dark:border-neutral-800 text-xs no-scrollbar">
-          <span className="text-[11px] text-neutral-400 shrink-0 font-medium">{c("Scent Profiles:", "المجموعات العطرية:")}</span>
-          {profiles.map((prof) => {
+        <div className="flex items-center gap-2 overflow-x-auto py-2.5 border-b border-luxury-border text-xs no-scrollbar">
+          <span className="text-[11px] text-luxury-muted shrink-0 font-medium">{c("Scent Profiles:", "المجموعات العطرية:")}</span>
+          {profiles.slice(0, 14).map((prof) => {
             const isSelected = selectedProfile === prof.slug || selectedProfile === prof.id;
+            const count = typeof prof.productCount === "number" ? prof.productCount : null;
             return (
               <button
                 key={prof.id || prof.slug}
                 type="button"
                 onClick={() => setSelectedProfile(isSelected ? "" : prof.slug)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all whitespace-nowrap ${isSelected
-                    ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950 shadow-sm"
-                    : "bg-neutral-100 dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-800 border border-neutral-200 dark:border-neutral-800"
-                  }`}
+                className={`inline-flex min-h-8 items-center gap-2 rounded-full border py-1 ps-1.5 pe-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  isSelected
+                    ? "border-luxury-text bg-luxury-text text-luxury-canvas"
+                    : "border-luxury-borderBold bg-luxury-surface text-luxury-text hover:border-luxury-text hover:bg-luxury-surface2"
+                }`}
               >
-                {prof.colorHex && (
+                {prof.imageUrl ? (
                   <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: prof.colorHex }}
+                    className={`relative size-5 shrink-0 overflow-hidden rounded-full border ${
+                      isSelected ? "border-white/25" : "border-luxury-border"
+                    }`}
+                  >
+                    <img
+                      src={prof.imageUrl}
+                      alt=""
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  </span>
+                ) : (
+                  <span
+                    className="ms-1 size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: prof.colorHex || "#46513B" }}
                   />
                 )}
                 <span>{isAr ? prof.nameAr : prof.nameEn}</span>
+                {count !== null && (
+                  <span
+                    className={`text-[10px] tabular-nums ${
+                      isSelected ? "opacity-75" : "text-luxury-muted"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -701,10 +550,7 @@ export function ShopClient({
               {c("Price:", "السعر:")} {minPrice.trim() || "0"}–{maxPrice.trim() || "∞"} {c("AED", "د.إ")}
               <button
                 type="button"
-                onClick={() => {
-                  setMinPrice("");
-                  setMaxPrice("");
-                }}
+                onClick={clearPrices}
                 aria-label="Remove price filter"
               >
                 <X size={12} />
@@ -734,32 +580,16 @@ export function ShopClient({
       )}
 
       {/* 5. Product Grid & Pagination */}
-      <div className="pt-6">
-        {loading ? (
-          <div className="pt-2 pb-12">
-            <ProductGridSkeleton count={8} />
-          </div>
-        ) : loadError && filtered.length === 0 ? (
-          <div className="py-24 text-center space-y-4">
-            <p className="font-serif text-2xl text-luxury-text">
-              {c("Shop Temporarily Unavailable", "المتجر غير متاح مؤقتاً")}
-            </p>
-            <p className="text-xs text-luxury-muted max-w-sm mx-auto">
-              {c(
-                "We could not load the catalog right now. Please try again shortly.",
-                "تعذر تحميل الكتالوج حالياً. يرجى المحاولة مرة أخرى بعد قليل.",
-              )}
-            </p>
-          </div>
-        ) : filtered.length === 0 ? (
+      <div className="pt-6" aria-busy={pending}>
+        {total === 0 ? (
           <div className="py-20 text-center space-y-4">
             <p className="font-serif text-2xl text-luxury-text">
               {c("No fragrances found", "لم يتم العثور على عطور")}
             </p>
             <p className="text-xs text-luxury-muted max-w-sm mx-auto">
               {c(
-                "Try adjusting your filters or search keywords to explore other creations in our olfactory vault.",
-                "جرّب تعديل الفلاتر أو كلمات البحث لاستكشاف إبداعات أخرى في خزانتنا العطرية.",
+                "Try a different search or clear your filters.",
+                "جرّب كلمات بحث أخرى أو امسح الفلاتر.",
               )}
             </p>
             <button
@@ -773,7 +603,7 @@ export function ShopClient({
         ) : (
           <>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6 lg:gap-8">
-              {paginated.map((product) => (
+              {products.map((product) => (
                 <ProductCard
                   key={product.id || product.slug}
                   slug={product.slug}
@@ -785,65 +615,40 @@ export function ShopClient({
                   price={product.price}
                   compareAtPrice={product.compareAtPrice}
                   variants={product.variants}
-                  image={product.image}
-                  secondaryImage={product.secondaryImage}
+                  image={product.images[0] || "/product-placeholder.svg"}
+                  secondaryImage={product.images[1]}
                   images={product.images}
-                  badge={product.badge}
-                  tags={product.tags}
                   locale={locale}
+                  prefetch={false}
                 />
               ))}
             </div>
 
-            {/* Pagination Controls */}
             {totalPages > 1 && (
-              <div className="mt-12 pt-8 border-t border-neutral-100 dark:border-neutral-800 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <button
-                  type="button"
-                  disabled={currentPage <= 1}
-                  onClick={() => {
-                    setCurrentPage((p) => Math.max(1, p - 1));
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
-                  className="w-full sm:w-auto px-5 py-2.5 border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-800 dark:text-neutral-200 disabled:opacity-30 disabled:cursor-not-allowed hover:border-neutral-900 dark:hover:border-white transition-colors"
-                >
-                  {c("← Previous", "← السابق")}
-                </button>
-
-                <div className="flex items-center gap-1.5 flex-wrap justify-center">
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                    <a
-                      key={pageNum}
-                      href={paginationHref(pageNum)}
-                      aria-current={currentPage === pageNum ? "page" : undefined}
-                      onClick={(event) => {
-                        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-                        event.preventDefault();
-                        setCurrentPage(pageNum);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
-                      }}
-                      className={`w-9 h-9 flex items-center justify-center text-xs transition-colors rounded-sm ${currentPage === pageNum
-                          ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950 font-semibold"
-                          : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white border border-neutral-200 dark:border-neutral-800"
-                        }`}
-                    >
-                      {pageNum}
-                    </a>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={currentPage >= totalPages}
-                  onClick={() => {
-                    setCurrentPage((p) => Math.min(totalPages, p + 1));
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
-                  className="w-full sm:w-auto px-5 py-2.5 border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-800 dark:text-neutral-200 disabled:opacity-30 disabled:cursor-not-allowed hover:border-neutral-900 dark:hover:border-white transition-colors"
-                >
-                  {c("Next →", "التالي →")}
-                </button>
-              </div>
+              <nav aria-label={c("Shop pages", "صفحات المتجر")} className="mt-10 flex flex-wrap items-center justify-center gap-2 border-t border-luxury-border pt-6">
+                {currentPage > 1 && (
+                  <Link prefetch={false} href={paginationHref(currentPage - 1)} className="inline-flex min-h-11 items-center rounded border border-luxury-border px-3 text-sm">
+                    {c("Previous", "السابق")}
+                  </Link>
+                )}
+                {pageNumbers.map((page, index) => (
+                  <React.Fragment key={page}>
+                    {index > 0 && page - (pageNumbers[index - 1] ?? page) > 1 && <span aria-hidden="true">…</span>}
+                    {page === currentPage ? (
+                      <span aria-current="page" className="grid size-11 place-items-center rounded bg-neutral-950 text-sm text-white dark:bg-white dark:text-neutral-950">{page}</span>
+                    ) : (
+                      <Link prefetch={false} href={paginationHref(page)} aria-label={c(`Page ${page}`, `الصفحة ${page}`)} className="grid size-11 place-items-center rounded border border-luxury-border text-sm">
+                        {page}
+                      </Link>
+                    )}
+                  </React.Fragment>
+                ))}
+                {currentPage < totalPages && (
+                  <Link prefetch={false} href={paginationHref(currentPage + 1)} className="inline-flex min-h-11 items-center rounded border border-luxury-border px-3 text-sm">
+                    {c("Next", "التالي")}
+                  </Link>
+                )}
+              </nav>
             )}
           </>
         )}
@@ -851,11 +656,12 @@ export function ShopClient({
 
       {/* 6. Mobile Bottom Sheet Filter (Talabat Style) */}
       <CatalogFilterBottomSheet
+        showOnDesktop
         open={mobileFilterOpen}
         onClose={() => setMobileFilterOpen(false)}
         locale={locale}
         activeCount={activeFilterCount}
-        resultCount={filtered.length}
+        resultCount={total}
         sort={sort}
         onSortChange={setSort}
         sortOptions={SHOP_SORT_OPTIONS}
@@ -863,10 +669,10 @@ export function ShopClient({
         onAvailabilityChange={setAvailability}
         inStockCount={inStockCount}
         outOfStockCount={outOfStockCount}
-        minPrice={minPrice}
-        maxPrice={maxPrice}
-        onMinPriceChange={setMinPrice}
-        onMaxPriceChange={setMaxPrice}
+        minPrice={priceInput.minPrice}
+        maxPrice={priceInput.maxPrice}
+        onMinPriceChange={(value) => changePrice("minPrice", value)}
+        onMaxPriceChange={(value) => changePrice("maxPrice", value)}
         highestPrice={highestPrice}
         brandType={selectedBrandType}
         onBrandTypeChange={setSelectedBrandType}

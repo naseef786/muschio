@@ -39,7 +39,7 @@ logs/
 *.njsproj
 *.sln
 *.sw?
-
+apps/storefront/public/brand/logos/
 .vercel
 .env*
 !.env.example

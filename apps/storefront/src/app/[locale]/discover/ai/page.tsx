@@ -435,7 +435,7 @@ export default function AIScentDiscoveryPage(
 
             <Button
               type="submit"
-              variant="accent"
+              variant="primary"
               size="lg"
               disabled={loading}
               className="w-full sm:w-auto px-8"
@@ -537,7 +537,7 @@ export default function AIScentDiscoveryPage(
                     <div className="grid grid-cols-2 gap-2">
                       <Button
                         onClick={() => handleAddToCart(rec)}
-                        variant="accent"
+                        variant="primary"
                         size="sm"
                         className="w-full flex items-center justify-center gap-1.5"
                       >

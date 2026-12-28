@@ -193,13 +193,8 @@ export function Footer({
               </Link>
             </li>
             <li>
-              <Link href="/shop?brandType=NICHE" className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block">
-                {c("Haute Niche Extraits", "عطور النيش الفاخرة")}
-              </Link>
-            </li>
-            <li>
-              <Link href="/shop?brandType=DESIGNER" className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block">
-                {c("Designer Privé", "ديزاينر برايفيت")}
+              <Link href="/collections" className="hover:translate-x-1 rtl:hover:-translate-x-1 transition-transform inline-block">
+                {c("Fragrance Collections", "مجموعات العطور")}
               </Link>
             </li>
             <li>

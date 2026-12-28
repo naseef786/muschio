@@ -230,16 +230,17 @@ export function BrandModal({ isOpen, onClose, brandToEdit, onSave }: BrandModalP
               value={formData.logoUrl}
               onChange={(url) => setFormData({ ...formData, logoUrl: url })}
               folder="muschio/brands/logos"
-              helperText="Upload transparent PNG/SVG maison crest"
-              placeholder="https://res.cloudinary.com/zwkad4sz/image/upload/..."
+              previewFit="contain"
+              helperText="Upload or pick a transparent PNG/WEBP logo in Cloudinary"
+              placeholder="https://res.cloudinary.com/..."
             />
             <MediaUploadField
               label="Brand Hero Banner / Product Photography"
               value={formData.heroImageUrl}
               onChange={(url) => setFormData({ ...formData, heroImageUrl: url })}
               folder="muschio/brands/heroes"
-              helperText="High-res banner for maison landing page"
-              placeholder="https://res.cloudinary.com/zwkad4sz/image/upload/..."
+              helperText="Upload or pick a brand banner in Cloudinary"
+              placeholder="https://res.cloudinary.com/..."
             />
           </div>
 
