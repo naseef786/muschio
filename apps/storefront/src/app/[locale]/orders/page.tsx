@@ -604,6 +604,7 @@ export default function MyOrdersPage(
                               src={item.image}
                               alt={isAr ? item.productNameAr : item.productNameEn}
                               fill
+                              sizes="(max-width: 640px) 56px, 64px"
                               className="object-contain p-1"
                             />
                           ) : (

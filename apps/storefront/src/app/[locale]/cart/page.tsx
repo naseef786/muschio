@@ -44,7 +44,13 @@ export default function CartPage(
               >
                 <div className="flex items-center gap-3.5 sm:gap-4 flex-1 min-w-0 w-full sm:w-auto">
                   <div className="relative h-24 w-20 sm:h-28 sm:w-24 bg-luxury-surface2 border border-luxury-border flex-shrink-0 overflow-hidden flex items-center justify-center">
-                    <Image src={item.image} alt={item.title} fill className="object-contain p-2" />
+                    <Image
+                      src={item.image}
+                      alt={item.title}
+                      fill
+                      sizes="(max-width: 640px) 80px, 96px"
+                      className="object-contain p-2"
+                    />
                   </div>
 
                   <div className="space-y-1 flex-1 min-w-0">
