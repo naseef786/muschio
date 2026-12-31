@@ -1544,7 +1544,7 @@ export default function OrderTrackingPage(
       {showReturnModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
           <div
-            className="w-full max-w-lg bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-lg shadow-2xl p-6 sm:p-7 space-y-5 text-start"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-lg shadow-2xl p-4 sm:p-7 space-y-5 text-start"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between border-b border-neutral-100 dark:border-neutral-800 pb-4">
@@ -1688,7 +1688,7 @@ export default function OrderTrackingPage(
                   <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-neutral-200">
                     {c("Preferred Action", "الإجراء المطلوب")}
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
                       { id: "REFUND", labelEn: "Refund to Card", labelAr: "استرداد للبطاقة" },
                       { id: "STORE_CREDIT", labelEn: "Store Credit", labelAr: "رصيد متجر" },

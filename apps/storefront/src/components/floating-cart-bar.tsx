@@ -48,7 +48,7 @@ export function FloatingCartBar({ locale = "en" }: FloatingCartBarProps) {
   return (
     <aside
       aria-label={c("Active shopping bag summary", "ملخص حقيبة التسوق الحالية")}
-      className="fixed bottom-3 sm:bottom-5 inset-x-0 z-30 pointer-events-none select-none px-3 sm:px-6"
+      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:bottom-5 inset-x-0 z-30 pointer-events-none select-none px-3 sm:px-6"
     >
       <div className="max-w-xl mx-auto pointer-events-none">
         {/* Minimized Floating Luxury Pill */}
@@ -85,7 +85,7 @@ export function FloatingCartBar({ locale = "en" }: FloatingCartBarProps) {
                 <button
                   type="button"
                   onClick={() => setCartDrawerOpen(true)}
-                  className="flex -space-x-2 rtl:space-x-reverse overflow-hidden shrink-0 hover:opacity-80 transition-opacity"
+                  className="hidden min-[360px]:flex -space-x-2 rtl:space-x-reverse overflow-hidden shrink-0 hover:opacity-80 transition-opacity"
                   title={c("Click to view bag items", "انقر لعرض المنتجات في الحقيبة")}
                 >
                   {items.slice(0, 3).map((item) => (

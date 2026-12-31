@@ -627,13 +627,13 @@ export function ProductExperience({
 
                         {/* Discount badge */}
                         {vPricing.hasDiscount && !isOutOfStock && (
-                          <span className="mt-1 inline-block text-[9px] font-medium text-accent uppercase tracking-wider">
+                          <span className="mt-1 inline-block text-[10px] font-medium text-accent uppercase tracking-wider">
                             {c(`Save ${vPricing.discountPercent}%`, `خصم ${vPricing.discountPercent}%`)}
                           </span>
                         )}
 
                         {isOutOfStock && (
-                          <span className="mt-1 text-[9px] uppercase tracking-wider text-rose-500 font-medium">
+                          <span className="mt-1 text-[10px] uppercase tracking-wider text-rose-500 font-medium">
                             {c("Sold Out", "نفد الحجم")}
                           </span>
                         )}
@@ -734,30 +734,30 @@ export function ProductExperience({
 
             {/* Service links / info */}
             <div className="grid grid-cols-3 gap-1.5 sm:gap-3 pt-6 border-t border-neutral-100 dark:border-neutral-800 text-center font-sans">
-              <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2">
-                <ShieldCheck size={18} className="text-neutral-900 dark:text-neutral-100" />
-                <span className="text-[10px] sm:text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight">
+              <div className="min-w-0 flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2">
+                <ShieldCheck size={18} className="text-neutral-900 dark:text-neutral-100 shrink-0" />
+                <span className="text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight break-words">
                   {c("Store Policies", "سياسات المتجر")}
                 </span>
-                <span className="text-[9px] sm:text-[10px] text-neutral-400 leading-tight">
+                <span className="text-[10px] text-neutral-500 dark:text-neutral-400 leading-tight break-words">
                   {c("See Terms", "راجع الشروط")}
                 </span>
               </div>
-              <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2 border-x border-neutral-100 dark:border-neutral-800">
-                <Truck size={18} className="text-neutral-900 dark:text-neutral-100" />
-                <span className="text-[10px] sm:text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight">
+              <div className="min-w-0 flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2 border-x border-neutral-100 dark:border-neutral-800">
+                <Truck size={18} className="text-neutral-900 dark:text-neutral-100 shrink-0" />
+                <span className="text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight break-words">
                   {c("UAE Delivery", "التوصيل داخل الإمارات")}
                 </span>
-                <span className="text-[9px] sm:text-[10px] text-neutral-400 leading-tight">
+                <span className="text-[10px] text-neutral-500 dark:text-neutral-400 leading-tight break-words">
                   {c("Shown at Checkout", "يظهر عند الدفع")}
                 </span>
               </div>
-              <div className="flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2">
-                <RotateCcw size={18} className="text-neutral-900 dark:text-neutral-100" />
-                <span className="text-[10px] sm:text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight">
+              <div className="min-w-0 flex flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-2">
+                <RotateCcw size={18} className="text-neutral-900 dark:text-neutral-100 shrink-0" />
+                <span className="text-[11px] font-medium text-neutral-900 dark:text-neutral-100 leading-tight break-words">
                   {c("Return Support", "دعم الإرجاع")}
                 </span>
-                <span className="text-[9px] sm:text-[10px] text-neutral-400 leading-tight">
+                <span className="text-[10px] text-neutral-500 dark:text-neutral-400 leading-tight break-words">
                   {c("Request Review", "مراجعة الطلب")}
                 </span>
               </div>

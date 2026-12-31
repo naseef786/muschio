@@ -864,10 +864,10 @@ export default function OrderStatusPage(
               </div>
 
               {/* Status badge */}
-              <div className="mt-4 pt-4 border-t border-neutral-100 dark:border-neutral-800 flex items-start justify-between gap-3 text-xs">
+              <div className="mt-4 pt-4 border-t border-neutral-100 dark:border-neutral-800 flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 text-xs">
                 <span className="text-neutral-400">{c("Payment Status", "حالة الدفع")}:</span>
                 <span
-                  className={`shrink-0 px-2.5 py-1 text-end text-[11px] font-sans uppercase tracking-wider font-semibold rounded-none border ${isPaid
+                  className={`min-w-0 max-w-full px-2.5 py-1 text-end text-[11px] font-sans uppercase tracking-wider font-semibold rounded-none border break-words ${isPaid
                       ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800"
                       : "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800"
                     }`}
@@ -893,9 +893,9 @@ export default function OrderStatusPage(
 
                 return (
                   <div className="mt-3 min-w-0 p-3 rounded-sm bg-[#FAFAFA] dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-2 break-words">
-                    <div className="flex items-start justify-between gap-3 text-[11px]">
+                    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-[11px]">
                       <span className="text-neutral-500 font-sans">{c("Settlement Method", "طريقة الدفع")}:</span>
-                      <span className="shrink-0 text-end font-mono text-neutral-900 dark:text-white font-medium">
+                      <span className="min-w-0 text-end font-mono text-neutral-900 dark:text-white font-medium break-words">
                         {isCod
                           ? c("Cash on Delivery (COD)", "الدفع عند الاستلام نقداً")
                           : isTabby
@@ -907,11 +907,11 @@ export default function OrderStatusPage(
                     </div>
 
                     {isPaid && !isCod && (cardBrand || cardLast4) && (
-                      <div className="flex items-start justify-between gap-3 text-[11px] pt-1.5 border-t border-neutral-200/60 dark:border-neutral-800">
+                      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-[11px] pt-1.5 border-t border-neutral-200/60 dark:border-neutral-800">
                         <span className="text-neutral-500 font-sans">{c("Card Acquired", "البطاقة المستخدمة")}:</span>
-                        <div className="flex shrink-0 items-center gap-1.5 font-mono">
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono">
                           {cardBrand && (
-                            <span className={`text-[9px] px-1 py-0.2 rounded text-white font-bold ${cardBrand === "VISA" ? "bg-blue-600" : cardBrand === "MASTERCARD" ? "bg-red-600" : "bg-neutral-700"
+                            <span className={`text-[10px] px-1 py-0.5 rounded text-white font-bold ${cardBrand === "VISA" ? "bg-blue-600" : cardBrand === "MASTERCARD" ? "bg-red-600" : "bg-neutral-700"
                               }`}>
                               {cardBrand}
                             </span>

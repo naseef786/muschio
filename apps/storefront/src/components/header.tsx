@@ -600,16 +600,16 @@ export function Header({
           aria-label={c("Main navigation", "القائمة الرئيسية")}
         >
           {/* Item 1: Shop Fragrance (Mega Dropdown) */}
-          <div className="relative group py-1">
+          <div className="static group py-1">
             <Link
               href="/shop"
               aria-current={pathname === "/shop" ? "page" : undefined}
-              className="inline-flex items-center gap-1 font-medium transition-colors hover:text-accent"
+              className="inline-flex items-center gap-1 whitespace-nowrap font-medium transition-colors hover:text-accent"
             >
               {c("Shop Fragrance", "تسوق العطور")}
               <ChevronDown size={12} className="opacity-60 transition-transform duration-200 group-hover:rotate-180" />
             </Link>
-            <div className="mega-menu-panel opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-all duration-200 w-[580px] grid grid-cols-2 gap-6 text-start normal-case">
+            <div className="mega-menu-panel opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-all duration-200 w-[min(580px,calc(100vw-2rem))] grid grid-cols-1 sm:grid-cols-2 gap-6 text-start normal-case">
               <div className="space-y-3">
                 <span className="eyebrow">{c("Browse fragrances", "تصفح العطور")}</span>
                 <Link href="/collections" className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors">
@@ -653,7 +653,7 @@ export function Header({
 
           {/* Item 2: The Houses (Mega Dropdown) */}
           <div
-            className="brand-nav relative group py-1"
+            className="brand-nav static group py-1"
             data-dismissed={brandMenuDismissed}
             onPointerEnter={() => setBrandMenuDismissed(false)}
             onBlur={(event) => {
@@ -669,12 +669,12 @@ export function Header({
               ref={brandNavLink}
               href="/brands"
               aria-current={pathname.startsWith("/brands") ? "page" : undefined}
-              className="brand-nav-trigger inline-flex items-center gap-1 font-medium"
+              className="brand-nav-trigger inline-flex items-center gap-1 whitespace-nowrap font-medium"
             >
               {c("The Houses", "دور العطور")}
               <ChevronDown size={12} aria-hidden="true" className="opacity-60 motion-safe:transition-transform group-hover:rotate-180 group-focus-within:rotate-180" />
             </Link>
-            <div className="mega-menu-panel brand-nav-panel w-[420px] space-y-3 text-start normal-case">
+            <div className="mega-menu-panel brand-nav-panel w-[min(420px,calc(100vw-2rem))] space-y-3 text-start normal-case">
               <span className="eyebrow">{c("Curated Haute Maisons", "دور العطور المعتمدة")}</span>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {navBrands.map((b) => (
@@ -708,11 +708,11 @@ export function Header({
 
           {/* Item 3: Scent Profiles (Interactive Editorial Mega Menu) */}
           {sortedProfiles.length > 0 && (
-          <div className="relative group py-1">
+          <div className="static group py-1">
             <Link
               href="/#discover-scent"
               aria-current={pathname.startsWith("/scent-profile") ? "page" : undefined}
-              className="inline-flex items-center gap-1 font-medium transition-colors hover:text-accent"
+              className="inline-flex items-center gap-1 whitespace-nowrap font-medium transition-colors hover:text-accent"
             >
               {c("Scent Profiles", "المجموعات العطرية")}
               <ChevronDown size={12} className="opacity-60 transition-transform duration-200 group-hover:rotate-180" />
@@ -885,7 +885,7 @@ export function Header({
             <Link
               href="/discover/sets"
               aria-current={pathname === "/discover/sets" ? "page" : undefined}
-              className="inline-flex items-center gap-1 font-medium transition-colors hover:text-accent"
+              className="inline-flex items-center gap-1 whitespace-nowrap font-medium transition-colors hover:text-accent"
             >
               {c("Discovery Sets", "مجموعات الاكتشاف")}
             </Link>
@@ -894,7 +894,7 @@ export function Header({
             <Link
               href="/guide"
               aria-current={pathname === "/guide" ? "page" : undefined}
-              className="inline-flex items-center gap-1 font-medium transition-colors hover:text-accent"
+              className="inline-flex items-center gap-1 whitespace-nowrap font-medium transition-colors hover:text-accent"
             >
               {c("The Guide", "دليل العطور")}
             </Link>
@@ -903,7 +903,7 @@ export function Header({
             <Link
               href="/journal"
               aria-current={pathname.startsWith("/journal") ? "page" : undefined}
-              className="inline-flex items-center gap-1 font-medium transition-colors hover:text-accent"
+              className="inline-flex items-center gap-1 whitespace-nowrap font-medium transition-colors hover:text-accent"
             >
               {c("Journal", "المجلة")}
             </Link>

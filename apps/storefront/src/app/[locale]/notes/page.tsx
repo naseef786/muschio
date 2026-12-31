@@ -193,7 +193,7 @@ export default function NotesIndexPage(
                     className="object-cover group-hover:scale-105 transition-transform duration-500"
                   />
                   {note.categoryEn && (
-                    <span className="absolute top-2 start-2 left-2 rtl:left-auto rtl:right-2 text-[8px] sm:text-[9px] font-sans font-medium uppercase tracking-[0.12em] px-1.5 sm:px-2 py-0.5 bg-luxury-surface/95 text-luxury-text border border-luxury-border truncate max-w-[120px]">
+                    <span className="absolute top-2 start-2 text-[10px] font-sans font-medium uppercase tracking-[0.1em] px-2 py-0.5 bg-luxury-surface/95 text-luxury-text border border-luxury-border truncate max-w-[130px]">
                       {isAr ? (note.categoryAr || note.categoryEn) : note.categoryEn}
                     </span>
                   )}
@@ -202,7 +202,7 @@ export default function NotesIndexPage(
 
                 <div className="p-3.5 sm:p-5 flex-1 flex flex-col justify-between space-y-3 sm:space-y-4">
                   <div>
-                    <span className="text-[9px] sm:text-[10px] font-sans uppercase tracking-[0.12em] text-luxury-muted block truncate">
+                    <span className="text-[10px] sm:text-[11px] font-sans uppercase tracking-[0.1em] text-luxury-muted block truncate">
                       {isAr ? (note.categoryAr || "") : (note.categoryEn || "")}
                     </span>
                     <h3 className="font-serif text-sm sm:text-lg text-luxury-text font-normal group-hover:underline mt-1 line-clamp-1">

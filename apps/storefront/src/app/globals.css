@@ -226,6 +226,7 @@
 }
 
 .site-nav {
+  position: relative;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -362,6 +363,7 @@
   top: calc(100% + 4px);
   inset-inline-start: 50%;
   transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
   box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.12);
@@ -999,12 +1001,42 @@
   color: #C8C5BC;
 }
 
+/* Tablet & Small Laptop Header/Nav Balance */
+@media (min-width: 861px) and (max-width: 1120px) {
+  .masthead {
+    padding: 14px 16px;
+    gap: 10px;
+  }
+
+  .masthead-logo img {
+    width: clamp(140px, 16vw, 190px);
+    height: auto;
+  }
+
+  .header-actions {
+    gap: 4px;
+  }
+
+  .site-nav {
+    gap: 20px;
+    padding: 0 16px 12px;
+    font-size: 12.5px;
+    letter-spacing: 0.05em;
+  }
+}
+
 /* Mobile Responsiveness */
 @media (max-width: 860px) {
   html, body {
-    overflow-x: hidden !important;
-    max-width: 100vw !important;
+    overflow-x: clip !important;
+    max-width: 100% !important;
     width: 100% !important;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
   }
 
   .site-nav,
@@ -1093,9 +1125,21 @@
 }
 
 @media (max-width: 640px) {
+  .site-footer {
+    padding: 48px 16px max(28px, env(safe-area-inset-bottom));
+  }
+
   .footer-grid {
     grid-template-columns: 1fr;
     gap: 36px;
+  }
+}
+
+@media (max-width: 420px) {
+  .footer-grid a.footer-contact-link {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

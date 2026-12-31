@@ -310,7 +310,7 @@ export default function DiscoverySetsClient({ locale, initialOffer, initialSampl
                       />
                     </div>
                     <div className="text-center pt-1 border-t border-luxury-border/60">
-                      <span className="text-[9px] uppercase tracking-wider text-luxury-muted block truncate font-sans">
+                      <span className="text-[10px] uppercase tracking-wider text-luxury-muted block truncate font-sans">
                         {sample.brand}
                       </span>
                       <span className="text-[11px] font-serif text-luxury-text line-clamp-1 leading-tight">
@@ -468,7 +468,7 @@ export default function DiscoverySetsClient({ locale, initialOffer, initialSampl
                       {sample.notes.slice(0, 2).map((note, idx) => (
                         <span
                           key={idx}
-                          className="text-[9px] font-sans px-1.5 py-0.5 bg-luxury-surface2 border border-luxury-border text-luxury-muted truncate max-w-[85px]"
+                          className="text-[10px] font-sans px-1.5 py-0.5 bg-luxury-surface2 border border-luxury-border text-luxury-muted truncate max-w-[85px]"
                         >
                           {note}
                         </span>
@@ -483,7 +483,7 @@ export default function DiscoverySetsClient({ locale, initialOffer, initialSampl
       </div>
 
       {/* Mobile Fixed Summary Bar */}
-      <div className="fixed bottom-0 inset-x-0 sm:hidden z-30 bg-luxury-surface/95 backdrop-blur-md border-t border-luxury-border p-3 px-4 flex items-center justify-between gap-3 shadow-2xl">
+      <div className="fixed bottom-0 inset-x-0 sm:hidden z-40 bg-luxury-surface/95 backdrop-blur-md border-t border-luxury-border px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3 shadow-2xl">
         <div className="flex flex-col">
           <span className="font-serif text-lg font-medium text-luxury-text">
             <PriceDisplay price={offer.variant.price} locale={locale} />

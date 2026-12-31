@@ -198,7 +198,7 @@ export default async function RootLayout(
           dangerouslySetInnerHTML={{ __html: safeJsonLd(websiteJsonLd) }}
         />
       </head>
-      <body className={`${figtree.className} ${figtree.variable} ${cairo.variable} font-sans min-h-screen flex flex-col bg-luxury-canvas text-luxury-text selection:bg-accent selection:text-white transition-colors duration-300 w-full max-w-full overflow-x-hidden`}>
+      <body className={`${figtree.className} ${figtree.variable} ${cairo.variable} font-sans min-h-screen flex flex-col bg-luxury-canvas text-luxury-text selection:bg-accent selection:text-white transition-colors duration-300 w-full max-w-full overflow-x-clip`}>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
             <StorefrontDesignProvider initialConfig={liveDesignConfig}>
@@ -210,7 +210,7 @@ export default async function RootLayout(
                         <SupportProvider>
                           <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:bg-luxury-surface focus:p-4">{locale === "ar" ? "انتقل إلى المحتوى" : "Skip to content"}</a>
                           <Header locale={locale as Locale} initialBrands={liveBrands} initialNotes={liveNotes} initialScentProfiles={liveScentProfiles} initialSettings={liveSettings} />
-                          <main id="main-content" className="flex-1 w-full max-w-full overflow-x-hidden">{children}</main>
+                          <main id="main-content" className="flex-1 w-full max-w-full overflow-x-clip">{children}</main>
                           <NewsletterSection locale={locale as Locale} footerDesign={liveDesignConfig?.footer} />
                           <Footer locale={locale as Locale} brands={liveBrands} settings={liveSettings} footerDesign={liveDesignConfig?.footer} />
                           <SupportChatWidget locale={locale as Locale} settings={liveSettings} />
