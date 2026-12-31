@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useTransition } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ShopCatalogPage, ShopFilters } from "@muschio/api";
 import { customerCopy } from "../../../lib/customer-copy";
+import { needsUnoptimizedImage } from "../../../lib/image-source";
 import { ProductCard } from "../../../components/product-card";
 import {
   CatalogFilterBottomSheet,
@@ -66,7 +68,7 @@ export function ShopClient({ locale, filters, catalog, pageSize }: ShopClientPro
   const selectedTag = filters.tag || null;
   const selectedCollection = filters.collection || null;
   const dealOnly = filters.deal;
-  const { brands, families, profiles, tags, products, total, highestPrice, inStockCount, outOfStockCount } = catalog;
+  const { brands, brandTypes, families, profiles, tags, products, total, highestPrice, inStockCount, outOfStockCount } = catalog;
   const brandOption = brands.find((brand) => brand.slug === selectedBrand || brand.name.toLowerCase() === selectedBrand?.toLowerCase());
 
   const updateFilters = (patch: Partial<ShopFilters>, replace = false) => {
@@ -235,26 +237,19 @@ export function ShopClient({ locale, filters, catalog, pageSize }: ShopClientPro
             >
               {c("All Maisons", "كل الدور")}
             </button>
-            <button
-              type="button"
-              onClick={() => setSelectedBrandType("NICHE")}
-              className={`px-3 py-1.5 border-s border-neutral-200 dark:border-neutral-800 transition-colors ${selectedBrandType === "NICHE"
-                  ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950 font-medium"
-                  : "text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
-                }`}
-            >
-              {c("Haute Niche", "نيش")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedBrandType("DESIGNER")}
-              className={`px-3 py-1.5 border-s border-neutral-200 dark:border-neutral-800 transition-colors ${selectedBrandType === "DESIGNER"
-                  ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950 font-medium"
-                  : "text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
-                }`}
-            >
-              {c("Designer Privé", "ديزاينر")}
-            </button>
+            {brandTypes.map(({ type }) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => setSelectedBrandType(type)}
+                className={`px-3 py-1.5 border-s border-neutral-200 dark:border-neutral-800 transition-colors ${selectedBrandType === type
+                    ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950 font-medium"
+                    : "text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+                  }`}
+              >
+                {type === "NICHE" ? c("Niche Fragrances", "عطور نيش") : c("Designer Fragrances", "عطور ديزاينر")}
+              </button>
+            ))}
           </div>
 
           {/* Scent Family Dropdown */}
@@ -340,11 +335,13 @@ export function ShopClient({ locale, filters, catalog, pageSize }: ShopClientPro
                       isSelected ? "border-white/25" : "border-luxury-border"
                     }`}
                   >
-                    <img
+                    <Image
                       src={prof.imageUrl}
                       alt=""
-                      loading="lazy"
-                      className="h-full w-full object-cover"
+                      fill
+                      sizes="20px"
+                      unoptimized={needsUnoptimizedImage(prof.imageUrl)}
+                      className="object-cover"
                     />
                   </span>
                 ) : (
@@ -458,7 +455,7 @@ export function ShopClient({ locale, filters, catalog, pageSize }: ShopClientPro
           <span className="text-luxury-muted me-1">{c("Active Filters:", "الفلاتر النشطة:")}</span>
           {selectedBrandType && (
             <span className="filter-chip">
-              {selectedBrandType === "NICHE" ? "Haute Niche" : "Designer Privé"}
+              {selectedBrandType === "NICHE" ? c("Niche Fragrances", "عطور نيش") : c("Designer Fragrances", "عطور ديزاينر")}
               <button
                 type="button"
                 onClick={() => setSelectedBrandType(null)}
@@ -676,6 +673,7 @@ export function ShopClient({ locale, filters, catalog, pageSize }: ShopClientPro
         highestPrice={highestPrice}
         brandType={selectedBrandType}
         onBrandTypeChange={setSelectedBrandType}
+        brandTypeOptions={brandTypes}
         families={families}
         selectedFamily={selectedFamily}
         onFamilyChange={setSelectedFamily}

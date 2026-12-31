@@ -3,11 +3,21 @@
 import { useCallback, useEffect, useRef, useState, use } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { StorefrontOrder, StorefrontPolicyConfig } from "@muschio/types";
+import {
+  StorefrontOrder,
+  StorefrontPolicyConfig,
+  computeOrderItemPricing,
+  computeOrderPricingSummary,
+  formatOrderDiscountLabel,
+  formatOrderMoney,
+  formatOrderVatLabel,
+  toCustomerPaymentError,
+} from "@muschio/types";
 import { PriceDisplay } from "@muschio/ui";
 import { Link } from "../../../../navigation";
 import { muschioApi } from "../../../../lib/api";
 import { OrderBillingDocuments } from "../../../../components/order-billing-documents";
+import { OrderReceiptActions } from "../../../../components/order-receipt-actions";
 import { OrderProgressTracker } from "../../../../components/order-progress-tracker";
 import { customerCopy } from "../../../../lib/customer-copy";
 import { useCart } from "../../../../context/cart-context";
@@ -26,11 +36,10 @@ import {
   Lock,
   AlertCircle,
   ExternalLink,
-  Printer,
-  Download,
   MapPin,
   Calendar,
   ShoppingBag,
+  X,
 } from "lucide-react";
 
 export default function OrderStatusPage(
@@ -61,9 +70,26 @@ export default function OrderStatusPage(
   const { isLoggedIn, openAuthModal } = useAuth();
 
   const [processingCard, setProcessingCard] = useState(false);
+  const [paymentErrorHighlight, setPaymentErrorHighlight] = useState(false);
+  const paymentErrorRef = useRef<HTMLDivElement | null>(null);
   const [paymentVerificationPending, setPaymentVerificationPending] = useState(Boolean(sessionId));
   const [paymentStillSettling, setPaymentStillSettling] = useState(false);
   const verifiedSessionRef = useRef<string | null>(null);
+
+  const revealPaymentError = useCallback((message: string) => {
+    setPaymentError(message);
+    setPaymentErrorHighlight(true);
+    window.setTimeout(() => {
+      const el = paymentErrorRef.current;
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.focus({ preventScroll: true });
+      }
+    }, 60);
+    window.setTimeout(() => {
+      setPaymentErrorHighlight(false);
+    }, 2600);
+  }, []);
 
   useEffect(() => {
     void muschioApi.getPolicies().then((p) => {
@@ -141,7 +167,7 @@ export default function OrderStatusPage(
         if (res?.paymentState === "EXPIRED" || res?.paymentState === "FAILED") {
           verifiedSessionRef.current = sessionId;
           setPaymentStillSettling(false);
-          setPaymentError(
+          revealPaymentError(
             c(
               "Your payment was not completed or expired. You can retry payment below.",
               "لم تكتمل عملية الدفع أو انتهت صلاحيتها. يمكنك إعادة المحاولة أدناه.",
@@ -170,12 +196,13 @@ export default function OrderStatusPage(
       isCancelled = true;
       if (pollTimer) clearTimeout(pollTimer);
     };
-  }, [sessionId, clearCart, c]);
+  }, [sessionId, clearCart, c, revealPaymentError]);
 
   const handleLaunchStripeCheckout = async () => {
     if (!order || processingCard) return;
     setProcessingCard(true);
     setPaymentError("");
+    setPaymentErrorHighlight(false);
     try {
       const origin = window.location.origin;
       const chosenMethod =
@@ -200,7 +227,13 @@ export default function OrderStatusPage(
       }
       throw new Error(c("Failed to launch secure payment session", "تعذر بدء جلسة الدفع الآمن"));
     } catch (err: any) {
-      setPaymentError(err?.message || c("Payment initialization failed", "فشل بدء الدفع"));
+      revealPaymentError(
+        toCustomerPaymentError({
+          code: err?.code,
+          message: err?.message,
+          locale,
+        }),
+      );
     } finally {
       setProcessingCard(false);
     }
@@ -298,15 +331,7 @@ export default function OrderStatusPage(
         : `Hello Muschio Concierge, I would like to inquire regarding my order #${order?.orderNumber || orderNumber}`,
     );
 
-  const subtotalAmount = order?.subtotal ?? order?.totalAmount ?? 0;
-  const discountAmount = order?.discountAmount ?? 0;
-  const shippingAmount = order?.shippingAmount ?? 0;
-  const codFeeAmount = order?.codFeeAmount ?? 0;
-  const vatAmount = order?.taxAmount !== undefined
-    ? Number(order.taxAmount).toFixed(2)
-    : order?.totalAmount
-      ? (Number(order.totalAmount) - Number(order.totalAmount) / 1.05).toFixed(2)
-      : "0.00";
+  const pricing = computeOrderPricingSummary(order || {});
   const emailNotifState = order?.notificationStatus?.state || "NOT_QUEUED";
   const emailSentOk = emailNotifState === "DELIVERED" || emailNotifState === "PROVIDER_ACCEPTED";
   const emailQueued = emailNotifState === "QUEUED" || emailNotifState === "SENDING";
@@ -616,6 +641,7 @@ export default function OrderStatusPage(
                 {order.items.map((item) => {
                   const itemImage = item.image || "/product-placeholder.svg";
                   const itemSlug = item.slug;
+                  const itemPricing = computeOrderItemPricing(item);
 
                   return (
                     <div key={item.id} className="py-4 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -653,13 +679,20 @@ export default function OrderStatusPage(
                             <span>{item.sizeLabel || "Standard Flacon"}</span>
                             <span>•</span>
                             <span className="font-mono text-neutral-600 dark:text-neutral-300">
-                              Qty: {item.quantity}
+                              Qty: {itemPricing.quantity}
                             </span>
-                            {item.unitPrice ? (
+                            {itemPricing.unitPriceNumber > 0 ? (
                               <>
                                 <span>•</span>
-                                <span className="font-mono text-neutral-500">
-                                  AED {Number(item.unitPrice).toLocaleString()} {c("each", "للقطعة")}
+                                <span className="font-mono text-neutral-500 inline-flex items-center gap-1.5 flex-wrap">
+                                  {itemPricing.isDiscounted && itemPricing.originalUnitPrice && (
+                                    <span className="line-through text-neutral-400">
+                                      {formatOrderMoney(itemPricing.originalUnitPrice, pricing.currency)}
+                                    </span>
+                                  )}
+                                  <span>
+                                    {formatOrderMoney(itemPricing.unitPrice, pricing.currency)} {c("each", "للقطعة")}
+                                  </span>
                                 </span>
                               </>
                             ) : null}
@@ -667,8 +700,13 @@ export default function OrderStatusPage(
                         </div>
                       </div>
 
-                      <div className="self-end text-end font-mono text-sm font-semibold text-neutral-900 dark:text-white shrink-0 sm:self-auto">
-                        <PriceDisplay price={item.totalPrice} locale={locale} size="sm" />
+                      <div className="self-end text-end font-mono text-sm font-semibold text-neutral-900 dark:text-white shrink-0 sm:self-auto flex flex-col items-end gap-0.5">
+                        {itemPricing.isDiscounted && itemPricing.originalTotalPrice && (
+                          <span className="text-xs font-normal line-through text-neutral-400">
+                            {formatOrderMoney(itemPricing.originalTotalPrice, pricing.currency)}
+                          </span>
+                        )}
+                        <PriceDisplay price={itemPricing.totalPriceNumber} locale={locale} size="sm" />
                       </div>
                     </div>
                   );
@@ -755,7 +793,13 @@ export default function OrderStatusPage(
 
           {/* Right Column (5 cols): Receipt Summary & VIP Concierge */}
           <div className="lg:col-span-5 space-y-6">
-            <div className="bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8 rounded-sm shadow-sm space-y-4">
+            <div
+              className={`bg-white dark:bg-neutral-950 border p-6 sm:p-8 rounded-sm shadow-sm space-y-4 transition-all duration-300 ${
+                paymentErrorHighlight
+                  ? "border-rose-500 ring-2 ring-rose-500/25"
+                  : "border-neutral-200 dark:border-neutral-800"
+              }`}
+            >
               <span className="text-xs uppercase tracking-[0.16em] font-semibold text-neutral-500 font-sans block border-b border-neutral-100 dark:border-neutral-800 pb-3">
                 {c("RECEIPT SUMMARY", "ملخص الإيصال")}
               </span>
@@ -763,37 +807,41 @@ export default function OrderStatusPage(
               <div className="space-y-3 break-words text-xs text-neutral-500">
                 <div className="flex items-start justify-between gap-3">
                   <span>{c("Subtotal", "المجموع الفرعي")}</span>
-                  <PriceDisplay price={subtotalAmount} locale={locale} size="sm" />
+                  <PriceDisplay price={pricing.subtotalNumber} locale={locale} size="sm" />
                 </div>
-                {discountAmount > 0 && (
-                  <div className="flex items-start justify-between gap-3 text-emerald-700 dark:text-emerald-400">
-                    <span>
-                      {c("Discount / Voucher", "الخصم / القسيمة")}
-                      {order.appliedPromotions && order.appliedPromotions[0]?.code
-                        ? ` (${order.appliedPromotions[0].code})`
-                        : ""}
-                    </span>
-                    <span className="font-mono font-medium">
-                      -AED {Number(discountAmount).toFixed(2)}
+                {pricing.hasDiscount && (
+                  <div
+                    data-testid="receipt-discount-row"
+                    className="flex items-start justify-between gap-3 text-emerald-700 dark:text-emerald-400"
+                  >
+                    <span>{formatOrderDiscountLabel(pricing, locale)}</span>
+                    <span className="font-mono font-medium shrink-0">
+                      {formatOrderMoney(pricing.discount, pricing.currency, { negative: true })}
                     </span>
                   </div>
                 )}
                 <div className="flex items-start justify-between gap-3">
                   <span>{c("Shipping", "الشحن")}</span>
-                  {shippingAmount === 0 ? (
+                  {pricing.isFreeShipping ? (
                     <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                       {c("Free", "مجاني")}
                     </span>
                   ) : (
-                    <PriceDisplay price={shippingAmount} locale={locale} size="sm" />
+                    <PriceDisplay price={pricing.shippingNumber} locale={locale} size="sm" />
                   )}
                 </div>
-                {codFeeAmount > 0 && (
+                {pricing.hasCodFee && (
                   <div className="flex items-start justify-between gap-3">
                     <span>{c("Cash on Delivery Fee", "رسوم الدفع عند الاستلام")}</span>
-                    <PriceDisplay price={codFeeAmount} locale={locale} size="sm" />
+                    <PriceDisplay price={pricing.codFeeNumber} locale={locale} size="sm" />
                   </div>
                 )}
+                <div className="flex items-start justify-between gap-3 text-[11px] text-neutral-400">
+                  <span>{formatOrderVatLabel(pricing, locale)}</span>
+                  <span className="font-mono shrink-0">
+                    {formatOrderMoney(pricing.tax, pricing.currency)}
+                  </span>
+                </div>
               </div>
 
               <div className="border-t border-neutral-100 dark:border-neutral-800 pt-4 flex items-end justify-between gap-3">
@@ -802,16 +850,17 @@ export default function OrderStatusPage(
                     {isPaid ? c("Total Settled", "المجموع المدفوع") : c("Total Due", "المجموع المطلوب")}
                   </span>
                   <span className="text-[10px] text-neutral-400 block">
-                    {c("VAT & Custom Duties Included", "شامل ضريبة القيمة المضافة والرسوم")}
+                    {pricing.taxInclusive
+                      ? c("VAT & Custom Duties Included", "شامل ضريبة القيمة المضافة والرسوم")
+                      : c("VAT shown separately", "تُضاف ضريبة القيمة المضافة")}
                   </span>
-                  <span className="text-[9px] font-mono text-neutral-400 block mt-0.5">
-                    {c(
-                      `Includes 5% UAE VAT (AED ${vatAmount})${policy?.companyTrn ? ` · TRN: ${policy.companyTrn}` : ""}`,
-                      `شامل 5% ضريبة القيمة المضافة (${vatAmount} د.إ)${policy?.companyTrn ? ` · الرقم الضريبي: ${policy.companyTrn}` : ""}`,
-                    )}
-                  </span>
+                  {policy?.companyTrn && (
+                    <span className="text-[9px] font-mono text-neutral-400 block mt-0.5">
+                      {c(`TRN: ${policy.companyTrn}`, `الرقم الضريبي: ${policy.companyTrn}`)}
+                    </span>
+                  )}
                 </div>
-                <PriceDisplay price={order.totalAmount} locale={locale} />
+                <PriceDisplay price={pricing.totalNumber} locale={locale} />
               </div>
 
               {/* Status badge */}
@@ -917,19 +966,92 @@ export default function OrderStatusPage(
 
               {/* Pay Now Button if Unpaid */}
               {order && !isPaid && !cancelled && (
-                <div className="pt-2 space-y-2">
+                <div className="pt-2 space-y-2.5">
                   <button
                     type="button"
                     disabled={processingCard}
                     onClick={handleLaunchStripeCheckout}
-                    className="w-full py-3 px-4 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-neutral-100 text-xs uppercase tracking-[0.16em] font-medium transition-all flex items-center justify-center gap-2 rounded-sm shadow-sm disabled:opacity-50"
+                    data-testid="pay-with-stripe-btn"
+                    className="w-full py-3 px-4 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-neutral-100 text-xs uppercase tracking-[0.16em] font-medium transition-all flex items-center justify-center gap-2 rounded-sm shadow-sm disabled:opacity-50 min-h-[44px]"
                   >
-                    <Lock size={14} className="text-accent" />
+                    <Lock size={14} className="text-accent shrink-0" />
                     <span>
                       {processingCard
                         ? c("Connecting to Stripe…", "جارٍ الاتصال بـ Stripe…")
                         : c("Pay with Card / Apple Pay (Stripe)", "الدفع بالبطاقة أو Apple Pay (عبر Stripe)")}
                     </span>
+                  </button>
+
+                  {paymentError && (
+                    <div
+                      ref={paymentErrorRef}
+                      role="alert"
+                      aria-live="assertive"
+                      tabIndex={-1}
+                      data-testid="payment-error-alert"
+                      className={`p-3.5 border rounded-sm bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 text-xs leading-relaxed space-y-2.5 outline-none transition-all duration-300 ${
+                        paymentErrorHighlight
+                          ? "border-rose-500 ring-2 ring-rose-500/30"
+                          : "border-rose-300 dark:border-rose-800"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                          <span className="break-words">{paymentError}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentError("");
+                            setPaymentErrorHighlight(false);
+                          }}
+                          aria-label={c("Dismiss payment error", "إغلاق تنبيه الدفع")}
+                          className="p-0.5 text-rose-600/80 hover:text-rose-900 dark:text-rose-300 dark:hover:text-white shrink-0"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 ps-6">
+                        <a
+                          href={whatsappInquiryUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="payment-error-whatsapp-link"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#128C7E] hover:bg-[#0c6b60] text-white text-[11px] font-medium rounded-sm transition-colors"
+                        >
+                          <MessageSquare size={12} />
+                          <span>{c("Contact WhatsApp Support", "تواصل مع دعم واتساب")}</span>
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {paymentError && (isPaid || cancelled) && (
+                <div
+                  ref={paymentErrorRef}
+                  role="alert"
+                  aria-live="assertive"
+                  tabIndex={-1}
+                  data-testid="payment-error-alert"
+                  className="p-3.5 border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 text-xs rounded-sm flex items-start justify-between gap-2.5 leading-relaxed outline-none"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                    <span className="break-words">{paymentError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentError("");
+                      setPaymentErrorHighlight(false);
+                    }}
+                    aria-label={c("Dismiss payment error", "إغلاق تنبيه الدفع")}
+                    className="p-0.5 text-rose-600/80 hover:text-rose-900 dark:text-rose-300 shrink-0"
+                  >
+                    <X size={14} />
                   </button>
                 </div>
               )}
@@ -961,40 +1083,25 @@ export default function OrderStatusPage(
             </div>
 
             {/* Download & Print Receipt Actions */}
-            <OrderBillingDocuments
-              orderNumber={order.orderNumber}
-              paymentStatus={order.paymentStatus}
-              orderStatus={order.status}
-              locale={locale}
-              accessToken={searchParams.get("access") || searchParams.get("token")}
-            />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <a
-                href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale, download: true })}
-                className="w-full py-2.5 px-3 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-xs text-neutral-700 dark:text-neutral-300 font-sans uppercase tracking-wider flex items-center justify-center gap-2 rounded-sm transition-colors"
-              >
-                <Download size={13} />
-                <span>{c("Download Receipt", "تنزيل الإيصال")}</span>
-              </a>
-              <a
-                href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale })}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2.5 px-3 bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-900 dark:hover:border-white text-xs text-neutral-700 dark:text-neutral-300 font-sans uppercase tracking-wider flex items-center justify-center gap-2 rounded-sm transition-colors"
-              >
-                <Printer size={13} />
-                <span>{c("View & Print Receipt", "عرض وطباعة الإيصال")}</span>
-              </a>
+            <div className="space-y-2.5">
+              <OrderBillingDocuments
+                orderNumber={order.orderNumber}
+                paymentStatus={order.paymentStatus}
+                orderStatus={order.status}
+                locale={locale}
+                accessToken={searchParams.get("access") || searchParams.get("token")}
+              />
+              <OrderReceiptActions
+                orderNumber={order.orderNumber}
+                paymentStatus={order.paymentStatus}
+                orderStatus={order.status}
+                paymentMethod={order.paymentMethod || ((order as any).payments?.[0]?.provider ?? null)}
+                locale={locale}
+                accessToken={searchParams.get("access") || searchParams.get("token")}
+                layout="grid"
+              />
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Error notification if any */}
-      {paymentError && (
-        <div className="p-4 border border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300 text-xs rounded-sm flex items-center gap-2.5">
-          <AlertCircle size={15} className="shrink-0" />
-          <span>{paymentError}</span>
         </div>
       )}
 

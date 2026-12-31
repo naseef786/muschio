@@ -683,7 +683,7 @@ export default function MyOrdersPage(
                     </Button>
 
                     <a
-                      href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale, download: true })}
+                      href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale, download: true, format: "pdf" })}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-luxury-border hover:border-luxury-text text-xs font-sans text-luxury-text rounded-sm transition-colors"
                     >
                       <Download size={13} />

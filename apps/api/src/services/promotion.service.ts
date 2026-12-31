@@ -241,6 +241,56 @@ export class PromotionService {
   }
 
   /**
+   * Helper: rounds monetary amounts to exact 2-decimal minor units (fils).
+   */
+  private static roundMoney(value: number): number {
+    if (!Number.isFinite(value)) return 0;
+    return Math.round((value + Number.EPSILON) * 100) / 100;
+  }
+
+  /**
+   * Helper: calculates the subtotal eligible for a promotion based on its
+   * product/brand inclusion and exclusion lists. Falls back to the provided
+   * cart subtotal when no targeting restrictions are configured.
+   */
+  private static computeEligibleSubtotal(
+    cartItems: CartEvaluationItem[],
+    promo: {
+      applicableProductIds?: string[] | null;
+      applicableBrandIds?: string[] | null;
+      excludedProductIds?: string[] | null;
+    },
+    fallbackSubtotal: number,
+  ): number {
+    const includeProducts = Array.isArray(promo.applicableProductIds)
+      ? promo.applicableProductIds.filter(Boolean)
+      : [];
+    const includeBrands = Array.isArray(promo.applicableBrandIds)
+      ? promo.applicableBrandIds.filter(Boolean)
+      : [];
+    const excludeProducts = Array.isArray(promo.excludedProductIds)
+      ? promo.excludedProductIds.filter(Boolean)
+      : [];
+
+    const hasTargeting =
+      includeProducts.length > 0 || includeBrands.length > 0 || excludeProducts.length > 0;
+    if (!hasTargeting || cartItems.length === 0) {
+      return Math.max(0, fallbackSubtotal);
+    }
+
+    const eligibleSum = cartItems.reduce((sum, item) => {
+      if (excludeProducts.includes(item.productId)) return sum;
+      if (includeProducts.length > 0 && !includeProducts.includes(item.productId)) return sum;
+      if (includeBrands.length > 0 && (!item.brandId || !includeBrands.includes(item.brandId))) {
+        return sum;
+      }
+      return sum + Number(item.price || 0) * Number(item.quantity || 0);
+    }, 0);
+
+    return Math.max(0, Math.min(fallbackSubtotal, this.roundMoney(eligibleSum)));
+  }
+
+  /**
    * Verify Coupon or Voucher Code
    */
   static async verifyCoupon(code: string, cartTotal?: number, customerId?: string) {
@@ -281,8 +331,23 @@ export class PromotionService {
     if (coupon.expiresAt && coupon.expiresAt < now) {
       return { valid: false, reason: "Coupon has expired" };
     }
+    if (coupon.promotion?.startsAt && coupon.promotion.startsAt > now) {
+      return { valid: false, reason: "Promotion has not started yet" };
+    }
+    if (coupon.promotion?.endsAt && coupon.promotion.endsAt < now) {
+      return { valid: false, reason: "Promotion campaign has ended" };
+    }
     if (coupon.maxUses && coupon.usedCount >= coupon.maxUses) {
       return { valid: false, reason: "Coupon has reached maximum usage limit" };
+    }
+    if (
+      coupon.promotion?.totalUsageLimit &&
+      coupon.promotion.usageCount >= coupon.promotion.totalUsageLimit
+    ) {
+      return { valid: false, reason: "Promotion redemption limit reached" };
+    }
+    if (coupon.assignedCustomerId && coupon.assignedCustomerId !== customerId) {
+      return { valid: false, reason: "This coupon is private to another client account" };
     }
     const isFirstOnly = coupon.promotion?.firstOrderOnly ?? (coupon as any).firstOrderOnly;
     if (isFirstOnly && customerId) {
@@ -291,6 +356,14 @@ export class PromotionService {
       });
       if (priorOrders > 0) {
         return { valid: false, reason: "This coupon is valid for first order only" };
+      }
+    }
+    if (customerId && coupon.promotion?.customerUsageLimit) {
+      const customerUses = await prisma.promotionRedemption.count({
+        where: { promotionId: coupon.promotion.id, customerId },
+      });
+      if (customerUses >= coupon.promotion.customerUsageLimit) {
+        return { valid: false, reason: "You have already reached the redemption limit for this promotion" };
       }
     }
     const minSpend = coupon.promotion?.minOrderAmount ?? (coupon.promotion as any)?.minSpend;
@@ -309,16 +382,18 @@ export class PromotionService {
     const pVal = coupon.promotion?.value ?? (coupon as any).value ?? 0;
 
     if (pType === "FIXED_AMOUNT") {
-      discountAmount = Number(pVal);
+      discountAmount = this.roundMoney(
+        cartTotal !== undefined ? Math.min(Math.max(0, cartTotal), Number(pVal)) : Number(pVal),
+      );
     } else if (pType === "PERCENTAGE") {
       discountPercent = Number(pVal);
       if (cartTotal !== undefined) {
-        discountAmount = Math.round((cartTotal * discountPercent) / 100);
+        discountAmount = this.roundMoney((Math.max(0, cartTotal) * discountPercent) / 100);
       }
     }
 
     const maxCap = coupon.promotion?.maxDiscountAmount ?? (coupon.promotion as any)?.maxDiscount;
-    if (maxCap && discountAmount) {
+    if (maxCap && discountAmount !== null) {
       discountAmount = Math.min(discountAmount, Number(maxCap));
     }
 
@@ -328,7 +403,12 @@ export class PromotionService {
       type: pType,
       discountAmount,
       discountPercent,
+      maxDiscountAmount: maxCap ? Number(maxCap) : null,
       minOrderAmount: minSpend ? Number(minSpend) : null,
+      nameEn: coupon.promotion?.nameEn || null,
+      nameAr: coupon.promotion?.nameAr || null,
+      freeShipping: pType === "FREE_SHIPPING",
+      isDiscoveryVoucher: false,
     };
   }
 
@@ -436,27 +516,31 @@ export class PromotionService {
           }
         }
 
-        // Calculate discount
+        // Calculate discount against eligible items (respects product/brand targeting)
+        const eligibleSubtotal = this.computeEligibleSubtotal(cartItems, coupon.promotion, subtotal);
         let discount = 0;
         if (coupon.promotion.type === "PERCENTAGE") {
-          discount = (subtotal * Number(coupon.promotion.value)) / 100;
+          discount = (eligibleSubtotal * Number(coupon.promotion.value)) / 100;
         } else if (coupon.promotion.type === "FIXED_AMOUNT") {
-          discount = Math.min(subtotal, Number(coupon.promotion.value));
+          discount = Math.min(eligibleSubtotal, Number(coupon.promotion.value));
+        } else if (coupon.promotion.type === "FREE_SHIPPING") {
+          freeShippingQualified = true;
         }
 
         // Apply maximum discount cap if set
-        if (coupon.promotion.maxDiscountAmount) {
+        if (coupon.promotion.maxDiscountAmount && discount > 0) {
           discount = Math.min(discount, Number(coupon.promotion.maxDiscountAmount));
         }
 
-        if (discount > 0) {
-          totalDiscount += discount;
+        const roundedDiscount = this.roundMoney(discount);
+        if (roundedDiscount > 0 || coupon.promotion.type === "FREE_SHIPPING") {
+          totalDiscount += roundedDiscount;
           appliedDiscounts.push({
             id: coupon.promotion.id,
             code: coupon.code,
             nameEn: coupon.promotion.nameEn,
             nameAr: coupon.promotion.nameAr,
-            discountAmount: Math.round(discount * 100) / 100,
+            discountAmount: roundedDiscount,
             type: coupon.promotion.type,
           });
         }
@@ -498,11 +582,12 @@ export class PromotionService {
       }
     }
 
-    // 2. Evaluate Automatic Promotions (if no exclusive coupon applied or if stackable)
+    // 2. Evaluate Automatic Promotions (ONLY promotions flagged isAutomatic: true)
     if (appliedDiscounts.length === 0) {
       const automaticPromotions = await prisma.promotion.findMany({
         where: {
           isActive: true,
+          isAutomatic: true,
           OR: [{ startsAt: null }, { startsAt: { lte: now } }],
           AND: [{ OR: [{ endsAt: null }, { endsAt: { gte: now } }] }],
         },
@@ -511,14 +596,24 @@ export class PromotionService {
 
       for (const promo of automaticPromotions) {
         if (promo.firstOrderOnly && !isFirstOrder) continue;
+        if (promo.totalUsageLimit && promo.usageCount >= promo.totalUsageLimit) continue;
+        if (customerId && promo.customerUsageLimit) {
+          const customerUses = await prisma.promotionRedemption.count({
+            where: { promotionId: promo.id, customerId },
+          });
+          if (customerUses >= promo.customerUsageLimit) continue;
+        }
         const minSpend = promo.minOrderAmount ?? (promo as any).minSpend;
         if (minSpend && new Prisma.Decimal(subtotal).lessThan(minSpend)) continue;
 
+        const eligibleSubtotal = this.computeEligibleSubtotal(cartItems, promo, subtotal);
+        if (promo.type !== "FREE_SHIPPING" && eligibleSubtotal <= 0) continue;
+
         let discount = 0;
         if (promo.type === "PERCENTAGE") {
-          discount = (subtotal * Number(promo.value)) / 100;
+          discount = (eligibleSubtotal * Number(promo.value)) / 100;
         } else if (promo.type === "FIXED_AMOUNT") {
-          discount = Math.min(subtotal, Number(promo.value));
+          discount = Math.min(eligibleSubtotal, Number(promo.value));
         } else if (promo.type === "FREE_SHIPPING") {
           freeShippingQualified = true;
         }
@@ -528,14 +623,15 @@ export class PromotionService {
           discount = Math.min(discount, Number(maxCap));
         }
 
-        if (discount > 0 || promo.type === "FREE_SHIPPING") {
-          totalDiscount += discount;
-          automaticDiscount += discount;
+        const roundedDiscount = this.roundMoney(discount);
+        if (roundedDiscount > 0 || promo.type === "FREE_SHIPPING") {
+          totalDiscount += roundedDiscount;
+          automaticDiscount += roundedDiscount;
           appliedDiscounts.push({
             id: promo.id,
             nameEn: promo.nameEn,
             nameAr: promo.nameAr,
-            discountAmount: Math.round(discount * 100) / 100,
+            discountAmount: roundedDiscount,
             type: promo.type,
           });
 
@@ -546,13 +642,17 @@ export class PromotionService {
       }
     }
 
+    const clampedTotalDiscount = Math.min(subtotal, this.roundMoney(totalDiscount));
+    const clampedAutoDiscount = Math.min(subtotal, this.roundMoney(automaticDiscount));
+    const payableSubtotal = Math.max(0, this.roundMoney(subtotal - clampedTotalDiscount));
+
     return {
-      originalSubtotal: subtotal,
-      subtotal,
-      totalDiscount: Math.min(subtotal, Math.round(totalDiscount * 100) / 100),
-      automaticDiscountTotal: Math.round(automaticDiscount * 100) / 100,
-      payableSubtotal: Math.max(0, subtotal - totalDiscount),
-      finalTotal: Math.max(0, subtotal - totalDiscount),
+      originalSubtotal: this.roundMoney(subtotal),
+      subtotal: this.roundMoney(subtotal),
+      totalDiscount: clampedTotalDiscount,
+      automaticDiscountTotal: clampedAutoDiscount,
+      payableSubtotal,
+      finalTotal: payableSubtotal,
       appliedDiscounts,
       appliedPromotions: appliedDiscounts,
       freeShippingQualified,
@@ -579,15 +679,36 @@ export class PromotionService {
         });
 
         if (coupon) {
-          await client.coupon.update({
-            where: { id: coupon.id },
-            data: { usedCount: { increment: 1 } },
-          });
+          // Enforce usage caps atomically inside the checkout transaction
+          if (coupon.maxUses !== null && coupon.maxUses !== undefined) {
+            const couponGuard = await client.coupon.updateMany({
+              where: { id: coupon.id, usedCount: { lt: coupon.maxUses } },
+              data: { usedCount: { increment: 1 } },
+            });
+            if (couponGuard.count === 0) {
+              throw new ApiError(409, "COUPON_DEPLETED", "Coupon usage limit reached");
+            }
+          } else {
+            await client.coupon.update({
+              where: { id: coupon.id },
+              data: { usedCount: { increment: 1 } },
+            });
+          }
 
-          await client.promotion.update({
-            where: { id: coupon.promotionId },
-            data: { usageCount: { increment: 1 } },
-          });
+          if (coupon.promotion.totalUsageLimit !== null && coupon.promotion.totalUsageLimit !== undefined) {
+            const promoGuard = await client.promotion.updateMany({
+              where: { id: coupon.promotionId, usageCount: { lt: coupon.promotion.totalUsageLimit } },
+              data: { usageCount: { increment: 1 } },
+            });
+            if (promoGuard.count === 0) {
+              throw new ApiError(409, "PROMOTION_DEPLETED", "Promotion redemption limit reached");
+            }
+          } else {
+            await client.promotion.update({
+              where: { id: coupon.promotionId },
+              data: { usageCount: { increment: 1 } },
+            });
+          }
 
           await client.promotionRedemption.create({
             data: {
@@ -595,13 +716,19 @@ export class PromotionService {
               couponId: coupon.id,
               orderId,
               customerId,
-              discountAmount: new Prisma.Decimal(item.discountAmount),
+              discountAmount: new Prisma.Decimal(this.roundMoney(item.discountAmount)),
             },
           });
         } else {
-          // Record legacy voucher redemption
-          const voucher = await client.voucher.findUnique({ where: { code: item.code } });
+          // Record legacy voucher redemption with single-use guard inside tx
+          const voucher = await client.voucher.findUnique({
+            where: { code: item.code },
+            include: { redemptions: true },
+          });
           if (voucher) {
+            if (voucher.redemptions && voucher.redemptions.length > 0) {
+              throw new ApiError(409, "VOUCHER_USED", "This voucher code has already been redeemed");
+            }
             await client.voucherRedemption.create({
               data: {
                 voucherId: voucher.id,
@@ -611,22 +738,115 @@ export class PromotionService {
           }
         }
       } else {
-        // Automatic promotion redemption
-        await client.promotion.update({
-          where: { id: item.id },
-          data: { usageCount: { increment: 1 } },
-        });
+        // Automatic promotion redemption with atomic usage cap check
+        const promoRow = await client.promotion.findUnique({ where: { id: item.id } });
+        if (promoRow && promoRow.totalUsageLimit !== null && promoRow.totalUsageLimit !== undefined) {
+          const promoGuard = await client.promotion.updateMany({
+            where: { id: item.id, usageCount: { lt: promoRow.totalUsageLimit } },
+            data: { usageCount: { increment: 1 } },
+          });
+          if (promoGuard.count === 0) {
+            throw new ApiError(409, "PROMOTION_DEPLETED", "Promotion redemption limit reached");
+          }
+        } else {
+          await client.promotion.update({
+            where: { id: item.id },
+            data: { usageCount: { increment: 1 } },
+          });
+        }
 
         await client.promotionRedemption.create({
           data: {
             promotionId: item.id,
             orderId,
             customerId,
-            discountAmount: new Prisma.Decimal(item.discountAmount),
+            discountAmount: new Prisma.Decimal(this.roundMoney(item.discountAmount)),
           },
         });
       }
     }
+  }
+
+  /**
+   * Idempotently releases coupon, promotion, and legacy voucher usage counts
+   * when an order is cancelled before dispatch or its payment session expires.
+   * Never alters the order's immutable ORDER_PRICING_SNAPSHOT record.
+   */
+  static async releaseOrderRedemptions(orderId: string, tx?: Prisma.TransactionClient) {
+    const client = tx || prisma;
+
+    if ((client as any).businessEvent?.findFirst) {
+      const alreadyReleased = await client.businessEvent
+        .findFirst({
+          where: {
+            aggregateType: "ORDER",
+            aggregateId: orderId,
+            eventName: "ORDER_PROMOTIONS_RELEASED",
+          },
+          select: { id: true },
+        })
+        .catch(() => null);
+      if (alreadyReleased) return { releasedCount: 0, alreadyReleased: true };
+    }
+
+    const promoRedemptions = (client as any).promotionRedemption?.findMany
+      ? await client.promotionRedemption.findMany({
+          where: { orderId },
+          select: { id: true, promotionId: true, couponId: true },
+        })
+      : [];
+
+    const voucherRedemptions = (client as any).voucherRedemption?.findMany
+      ? await client.voucherRedemption.findMany({
+          where: { orderId },
+          select: { id: true, voucherId: true },
+        })
+      : [];
+
+    if (promoRedemptions.length === 0 && voucherRedemptions.length === 0) {
+      return { releasedCount: 0, alreadyReleased: false };
+    }
+
+    for (const r of promoRedemptions) {
+      if (r.couponId && (client as any).coupon?.updateMany) {
+        await client.coupon.updateMany({
+          where: { id: r.couponId, usedCount: { gt: 0 } },
+          data: { usedCount: { decrement: 1 } },
+        });
+      }
+      if (r.promotionId && (client as any).promotion?.updateMany) {
+        await client.promotion.updateMany({
+          where: { id: r.promotionId, usageCount: { gt: 0 } },
+          data: { usageCount: { decrement: 1 } },
+        });
+      }
+    }
+
+    if (promoRedemptions.length > 0 && (client as any).promotionRedemption?.deleteMany) {
+      await client.promotionRedemption.deleteMany({ where: { orderId } });
+    }
+    if (voucherRedemptions.length > 0 && (client as any).voucherRedemption?.deleteMany) {
+      await client.voucherRedemption.deleteMany({ where: { orderId } });
+    }
+
+    if ((client as any).businessEvent?.create) {
+      await client.businessEvent.create({
+        data: {
+          eventName: "ORDER_PROMOTIONS_RELEASED",
+          aggregateType: "ORDER",
+          aggregateId: orderId,
+          payload: {
+            releasedPromotionRedemptions: promoRedemptions.length,
+            releasedVoucherRedemptions: voucherRedemptions.length,
+          },
+        },
+      });
+    }
+
+    return {
+      releasedCount: promoRedemptions.length + voucherRedemptions.length,
+      alreadyReleased: false,
+    };
   }
 
   /**

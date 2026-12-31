@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { homepageCopy } from "./customer-copy";
 import { SITE_URL } from "./site-url";
 
 export type StorefrontLocale = "en" | "ar";
@@ -16,6 +17,16 @@ export const privateRouteMetadata: Metadata = {
     },
   },
 };
+
+export function buildHomeMetadata(locale: StorefrontLocale): Metadata {
+  const { heading, description } = homepageCopy[locale];
+  return buildLocalizedMetadata({
+    locale,
+    path: "/",
+    title: `${heading} | ${locale === "ar" ? "موسكيو" : "Muschio"}`,
+    description,
+  });
+}
 
 export function buildShopMetadata(locale: StorefrontLocale, query: Record<string, string | string[] | undefined>) {
   const pageValue = Number(query.page);
@@ -45,7 +56,23 @@ type LocalizedMetadataOptions = {
   description: string;
   image?: string | SocialImage | null;
   index?: boolean;
+  type?: "website" | "article";
+  publishedTime?: string;
+  modifiedTime?: string;
+  authors?: string[];
 };
+
+export function sanitizeMetaText(value: string | null | undefined, maxLength = 160): string {
+  const plain = String(value ?? "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain || plain.length <= maxLength) return plain;
+  const sliced = plain.slice(0, maxLength - 1);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return `${(lastSpace > maxLength * 0.6 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
+}
 
 function normalizePath(path: string) {
   if (!path || path === "/") return "";
@@ -75,9 +102,14 @@ export function buildLocalizedMetadata({
   description,
   image,
   index = true,
+  type = "website",
+  publishedTime,
+  modifiedTime,
+  authors,
 }: LocalizedMetadataOptions): Metadata {
   const routePath = normalizePath(path);
   const canonical = `${SITE_URL}/${locale}${routePath}`;
+  const cleanDescription = sanitizeMetaText(description, 160);
   const imageDetails: SocialImage | null | undefined = typeof image === "string" ? { url: image } : image;
   const customImage = imageDetails?.url && !imageDetails.url.includes("placeholder") ? imageDetails : undefined;
   const socialImage = customImage
@@ -89,9 +121,19 @@ export function buildLocalizedMetadata({
         alt: locale === "ar" ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
       };
 
+  const openGraphBase = {
+    title,
+    description: cleanDescription,
+    url: canonical,
+    siteName: locale === "ar" ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
+    locale: locale === "ar" ? "ar_AE" : "en_AE",
+    alternateLocale: locale === "ar" ? ["en_AE"] : ["ar_AE"],
+    images: [socialImage],
+  };
+
   return {
     title: { absolute: title },
-    description,
+    description: cleanDescription,
     alternates: {
       canonical,
       languages: index ? languageAlternates(routePath) : {},
@@ -100,20 +142,23 @@ export function buildLocalizedMetadata({
       index,
       follow: index,
     },
-    openGraph: {
-      title,
-      description,
-      url: canonical,
-      siteName: locale === "ar" ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
-      locale: locale === "ar" ? "ar_AE" : "en_AE",
-      alternateLocale: locale === "ar" ? ["en_AE"] : ["ar_AE"],
-      type: "website",
-      images: [socialImage],
-    },
+    openGraph:
+      type === "article"
+        ? {
+            ...openGraphBase,
+            type: "article",
+            ...(publishedTime ? { publishedTime } : {}),
+            ...(modifiedTime ? { modifiedTime } : {}),
+            ...(authors?.length ? { authors } : {}),
+          }
+        : {
+            ...openGraphBase,
+            type: "website",
+          },
     twitter: {
       card: customImage ? "summary_large_image" : "summary",
       title,
-      description,
+      description: cleanDescription,
       images: [socialImage.alt ? { url: socialImage.url, alt: socialImage.alt } : socialImage.url],
     },
   };

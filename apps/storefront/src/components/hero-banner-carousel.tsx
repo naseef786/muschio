@@ -10,7 +10,6 @@ function BannerSlideTrack({
   slides,
   variant,
   locale,
-  usePrimaryHeading,
   matchSlideHeights,
   className,
   autoplay,
@@ -25,15 +24,14 @@ function BannerSlideTrack({
   slides: HeroSlideBanner[];
   variant: "desktop" | "mobile";
   locale: "en" | "ar";
-  usePrimaryHeading: boolean;
   matchSlideHeights: boolean;
   className: string;
   autoplay: boolean;
   intervalMs: number;
   carouselMode?: "PEEK_CARDS" | "FULL_SLIDE";
-  defaultCtaEn: string;
-  defaultCtaAr: string;
-  defaultCtaUrl: string;
+  defaultCtaEn?: string;
+  defaultCtaAr?: string;
+  defaultCtaUrl?: string;
   fallbackEyebrowEn?: string;
   fallbackEyebrowAr?: string;
 }) {
@@ -297,7 +295,7 @@ function BannerSlideTrack({
               banner={slide}
               variant={variant}
               locale={locale}
-              usePrimaryHeading={usePrimaryHeading && idx === 0}
+              priorityImage={variant === "desktop" && matchSlideHeights && idx === 0}
               fillSlide={stretchSlides}
               defaultCtaEn={defaultCtaEn}
               defaultCtaAr={defaultCtaAr}
@@ -351,9 +349,9 @@ export function HeroBannerCarousel({
   intervalMs = 5000,
   carouselMode = "PEEK_CARDS",
   isPrimaryHero = true,
-  defaultCtaEn = "Explore Now",
-  defaultCtaAr = "استكشف الآن",
-  defaultCtaUrl = "/shop",
+  defaultCtaEn,
+  defaultCtaAr,
+  defaultCtaUrl,
   fallbackEyebrowEn = "",
   fallbackEyebrowAr = "",
   sectionClassName,
@@ -410,7 +408,6 @@ export function HeroBannerCarousel({
         slides={desktopSlides}
         variant="desktop"
         locale={locale}
-        usePrimaryHeading={isPrimaryHero && desktopSlides.length > 0}
         matchSlideHeights={isPrimaryHero}
         autoplay={autoplay}
         intervalMs={intervalMs}
@@ -426,7 +423,6 @@ export function HeroBannerCarousel({
         slides={mobileSlides}
         variant="mobile"
         locale={locale}
-        usePrimaryHeading={isPrimaryHero && desktopSlides.length === 0}
         matchSlideHeights={isPrimaryHero}
         autoplay={autoplay}
         intervalMs={intervalMs}

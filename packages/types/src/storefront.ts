@@ -46,6 +46,81 @@ export const BannerContentLayoutSchema = z.object({
 
 export type BannerContentLayout = z.infer<typeof BannerContentLayoutSchema>;
 
+export const BannerSlotSchema = z.enum([
+  "HERO_SLIDER",
+  "CAMPAIGN_MID",
+  "PROMO_STRIP",
+  "ANNOUNCEMENT_BAR",
+]);
+export type BannerSlot = z.infer<typeof BannerSlotSchema>;
+
+export const HomepageSectionTypeSchema = z.enum([
+  "HERO_BANNER",
+  "DISCOVERY_STRIP",
+  "FEATURED_PRODUCTS",
+  "HOUSES_GRID",
+  "NOTES_GRID",
+  "DISCOVERY_SETS",
+  "JOURNAL_FEATURE",
+  "TRUST_INDICATORS",
+  "CUSTOM_BANNER",
+]);
+export type HomepageSectionType = z.infer<typeof HomepageSectionTypeSchema>;
+
+const BannerAdminFieldsSchema = BannerContentLayoutSchema.partial().extend({
+  slot: BannerSlotSchema.optional(),
+  eyebrowEn: z.string().trim().max(120).optional(),
+  eyebrowAr: z.string().trim().max(120).optional(),
+  titleEn: z.string().trim().max(240).optional(),
+  titleAr: z.string().trim().max(240).optional(),
+  subtitleEn: z.string().trim().max(1000).optional(),
+  subtitleAr: z.string().trim().max(1000).optional(),
+  ctaTextEn: z.string().trim().max(120).optional(),
+  ctaTextAr: z.string().trim().max(120).optional(),
+  ctaUrl: z.string().trim().max(500).optional(),
+  secondaryCtaTextEn: z.string().trim().max(120).optional(),
+  secondaryCtaTextAr: z.string().trim().max(120).optional(),
+  secondaryCtaUrl: z.string().trim().max(500).optional(),
+  imageUrl: z.string().trim().max(1000).optional(),
+  mobileImageUrl: z.string().trim().max(1000).optional(),
+  overlayLabelEn: z.string().trim().max(120).optional(),
+  overlayLabelAr: z.string().trim().max(120).optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+  isActive: z.boolean().optional(),
+  startsAt: z.string().trim().max(50).nullable().optional(),
+  endsAt: z.string().trim().max(50).nullable().optional(),
+  mobileImagePosition: z.enum(["TOP", "BOTTOM"]).optional(),
+  desktopImagePosition: z.enum(["LEFT", "RIGHT"]).optional(),
+  showOnMobile: z.boolean().optional(),
+  showOnDesktop: z.boolean().optional(),
+});
+
+export const BannerAdminInputSchema = BannerAdminFieldsSchema;
+export const BannerCreateInputSchema = BannerAdminFieldsSchema.extend({
+  slot: BannerSlotSchema,
+  titleEn: z.string().trim().min(1).max(240),
+  titleAr: z.string().trim().min(1).max(240),
+  imageUrl: z.string().trim().max(1000),
+});
+
+export const HomepageSectionUpsertSchema = z.object({
+  sectionType: HomepageSectionTypeSchema,
+  titleEn: z.string().trim().max(240).optional(),
+  titleAr: z.string().trim().max(240).optional(),
+  subtitleEn: z.string().trim().max(1000).optional(),
+  subtitleAr: z.string().trim().max(1000).optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+  isVisible: z.boolean().optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const HomepageSectionReorderSchema = z.object({
+  ordering: z.array(z.object({
+    sectionType: HomepageSectionTypeSchema,
+    sortOrder: z.number().int().min(0).max(1000),
+  })).min(1).max(20),
+});
+
 // Campaign copy, links, scheduling and device visibility remain slide-specific.
 export const GlobalHeroDesignSchema = BannerContentLayoutSchema.omit({ bannerLinkUrl: true }).extend({
   mobileImagePosition: z.enum(["TOP", "BOTTOM"]),
@@ -218,7 +293,13 @@ export const StorefrontOrderSchema = z.object({
   currency: z.literal("AED"),
   subtotal: z.number().nonnegative().optional(),
   discountAmount: z.number().nonnegative().optional(),
+  discountCode: z.string().nullable().optional(),
+  discountLabelEn: z.string().nullable().optional(),
+  discountLabelAr: z.string().nullable().optional(),
+  discountType: z.string().nullable().optional(),
   taxAmount: z.number().nonnegative().optional(),
+  taxRatePercent: z.number().nonnegative().optional(),
+  taxInclusive: z.boolean().optional(),
   shippingAmount: z.number().nonnegative().optional(),
   codFeeAmount: z.number().nonnegative().optional(),
   totalAmount: z.number().nonnegative(),
@@ -228,6 +309,7 @@ export const StorefrontOrderSchema = z.object({
         code: z.string().nullable().optional(),
         nameEn: z.string().nullable().optional(),
         nameAr: z.string().nullable().optional(),
+        type: z.string().nullable().optional(),
         discountAmount: z.number().nonnegative(),
       }),
     )
@@ -304,6 +386,8 @@ export const StorefrontOrderSchema = z.object({
       slug: z.string().nullable().optional(),
       brandName: z.string().nullable().optional(),
       unitPrice: z.number().nullable().optional(),
+      originalUnitPrice: z.number().nullable().optional(),
+      originalTotalPrice: z.number().nullable().optional(),
     }),
   ),
 });

@@ -3,6 +3,7 @@ import { prisma } from "../prisma";
 import { ApiError } from "../middleware/error-handler";
 import { InventoryService } from "./inventory.service";
 import { LoyaltyService } from "./loyalty.service";
+import { PromotionService } from "./promotion.service";
 
 const ALLOWED_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   PENDING: ["PAYMENT_PENDING", "AUTHORIZED", "PAID", "FULFILLING", "PAYMENT_FAILED", "CANCELLED"],
@@ -174,8 +175,9 @@ export class OrderLifecycleService {
     order: { id: string; orderNumber: string; items: Array<{ variantId: string; quantity: number }> },
     reason: string,
   ) {
-    // 1. Release any still-uncommitted holds
+    // 1. Release any still-uncommitted holds (inventory + promotion/coupon/voucher redemptions)
     await InventoryService.releaseOrderReservations(order.id, tx);
+    await PromotionService.releaseOrderRedemptions(order.id, tx);
 
     // 2. Check if inventory was previously committed via FULFILLMENT_DISPATCH
     const dispatchedEntries = await tx.stockLedger.findMany({

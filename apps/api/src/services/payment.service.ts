@@ -14,6 +14,7 @@ import { prisma } from "../prisma";
 import { ApiError } from "../middleware/error-handler";
 import { InventoryService } from "./inventory.service";
 import { LoyaltyService } from "./loyalty.service";
+import { PromotionService } from "./promotion.service";
 import { SettingsService } from "./settings.service";
 import { applicationEnvironment } from "../config/runtime-env";
 
@@ -398,7 +399,11 @@ export class PaymentService {
     const availability = await this.getEffectiveAvailability(context);
     const manageable = method as ManageablePaymentMethod;
     if (!availability.effective[manageable]) {
-      const reason =
+      const internalReason =
+        availability.internalReasons?.[manageable] ||
+        availability.reasons[manageable] ||
+        "This payment method is currently unavailable.";
+      const publicReason =
         availability.reasons[manageable] || "This payment method is currently unavailable.";
       const status =
         manageable !== "CASH_ON_DELIVERY" && !availability.stripeCredentialsConfigured
@@ -407,7 +412,10 @@ export class PaymentService {
             ? 503
             : 400;
       const code = status === 503 ? "PAYMENTS_UNAVAILABLE" : "PAYMENT_METHOD_DISABLED";
-      throw new ApiError(status, code, reason);
+      console.warn(
+        `[PaymentService] Payment method ${manageable} unavailable (${code}): ${internalReason}`,
+      );
+      throw new ApiError(status, code, publicReason);
     }
     return availability;
   }
@@ -847,6 +855,7 @@ export class PaymentService {
         });
         await InventoryService.releaseOrderReservations(order.id, tx);
         await LoyaltyService.releaseOrderRedemption(order.id, tx);
+        await PromotionService.releaseOrderRedemptions(order.id, tx);
       }
 
       return {
@@ -1111,6 +1120,7 @@ export class PaymentService {
       } else if (payment.status !== "CAPTURED") {
         await InventoryService.releaseOrderReservations(payment.orderId, tx);
         await LoyaltyService.releaseOrderRedemption(payment.orderId, tx);
+        await PromotionService.releaseOrderRedemptions(payment.orderId, tx);
         await tx.payment.update({
           where: { id: payment.id },
           data: { status: "CANCELLED" },

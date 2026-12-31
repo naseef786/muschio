@@ -5,16 +5,19 @@ import { ArrowRight, ArrowUpRight, ShieldCheck, Truck, RotateCcw, Sparkles } fro
 import { BrandHouseCarousel } from "../../components/BrandHouseCarousel";
 import { CollectionGrid } from "../../components/collection-grid";
 import { getCollectionDirectory } from "../../lib/collections";
-import { additionalCuratedCollections, getCuratedDirectory } from "../../lib/curated-collections";
-import { getCatalogHero } from "../../lib/catalog-hero";
-import { CatalogHero } from "../../components/catalog-hero";
 import { DiscoverScentSection } from "../../components/discover-scent-section";
 import { HeroBannerCarousel } from "../../components/hero-banner-carousel";
 import { PromoStripBanner } from "../../components/PromoStripBanner";
-import { customerCopy } from "../../lib/customer-copy";
+import { customerCopy, homepageCopy } from "../../lib/customer-copy";
+import { buildHomeMetadata, type StorefrontLocale } from "../../lib/page-metadata";
 import { BannerService, CatalogService, DiscoverySetService, SettingsService, prisma } from "@muschio/api";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }: { params: Promise<{ locale: StorefrontLocale }> }) {
+  const { locale } = await params;
+  return buildHomeMetadata(locale === "ar" ? "ar" : "en");
+}
 
 export default async function HomePage(
   props: {
@@ -29,9 +32,11 @@ export default async function HomePage(
 
   const ar = locale === "ar";
   const c = (en: string, arabic: string) => customerCopy(en, arabic, ar);
+  const intro = homepageCopy[ar ? "ar" : "en"];
 
   // Fetch live CMS banners, sections & catalog data directly from backend services (no fallback content)
   let midCampaignBanners: any[] | null = null;
+  let heroBanners: any[] | null = null;
   let promoStripBanners: any[] | null = null;
   let liveSections: any[] | null = null;
   let liveBrands: any[] | null = null;
@@ -39,12 +44,12 @@ export default async function HomePage(
   let liveJournalPost: any = null;
   let liveScentProfiles: any[] | null = null;
   let liveDesignConfig: any = null;
-  let catalogHero: Awaited<ReturnType<typeof getCatalogHero>> = null;
   let discoveryOffer: Awaited<ReturnType<typeof DiscoverySetService.getDiscoverySetOffer>> | null = null;
   let sectionsUnavailable = false;
 
   try {
     [
+      heroBanners,
       midCampaignBanners,
       promoStripBanners,
       liveSections,
@@ -53,9 +58,9 @@ export default async function HomePage(
       liveJournalPost,
       liveScentProfiles,
       liveDesignConfig,
-      catalogHero,
       discoveryOffer,
     ] = await Promise.all([
+      BannerService.getActiveBanners("HERO_SLIDER").catch(() => null),
       BannerService.getActiveBanners("CAMPAIGN_MID").catch(() => null),
       BannerService.getActiveBanners("PROMO_STRIP").catch(() => null),
       BannerService.getVisibleSections().catch((err) => {
@@ -72,7 +77,6 @@ export default async function HomePage(
       }).catch(() => null),
       CatalogService.getScentProfiles().catch(() => null),
       SettingsService.getPublishedDesignConfig().catch(() => null),
-      getCatalogHero().catch(() => null),
       DiscoverySetService.getDiscoverySetOffer().catch(() => null),
     ]);
   } catch (err) {
@@ -85,10 +89,6 @@ export default async function HomePage(
     ? [...liveSections]
         .filter((s: any) => s && s.isVisible === true)
         .sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-    : [];
-
-  const curatedCollections = !liveDesignConfig?.homepageCollections?.isConfigured
-    ? additionalCuratedCollections(liveCollections || [], await getCuratedDirectory().catch(() => []))
     : [];
 
   // Resolve promotional offer banners (CAMPAIGN_MID) — never substitute hardcoded fallback banners
@@ -197,30 +197,23 @@ export default async function HomePage(
 
   const renderHeroBanner = (sec?: any) => {
     const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
-    return catalogHero ? (
-      <CatalogHero
-        product={catalogHero}
+    const slides = (Array.isArray(heroBanners) ? heroBanners : []).map((banner) => {
+      const eyebrow = c(banner.eyebrowEn || "", banner.eyebrowAr || "").trim().replace(/\s+/g, " ");
+      return /^(?:muschio\.?(?: uae)?|موسكيو(?: الإمارات)?)$/i.test(eyebrow)
+        ? { ...banner, showEyebrow: false }
+        : banner;
+    });
+    if (slides.length === 0) return null;
+    return (
+      <HeroBannerCarousel
+        banners={slides}
         locale={locale}
-        config={{
-          eyebrowEn: cfg.eyebrowEn,
-          eyebrowAr: cfg.eyebrowAr,
-          titleEn: sec?.titleEn || undefined,
-          titleAr: sec?.titleAr || undefined,
-          subtitleEn: sec?.subtitleEn || undefined,
-          subtitleAr: sec?.subtitleAr || undefined,
-          ctaTextEn: cfg.ctaTextEn,
-          ctaTextAr: cfg.ctaTextAr,
-          ctaUrl: cfg.ctaUrl,
-          secondaryCtaTextEn: cfg.secondaryCtaTextEn,
-          secondaryCtaTextAr: cfg.secondaryCtaTextAr,
-          secondaryCtaUrl: cfg.secondaryCtaUrl,
-          surfaceTone: cfg.surfaceTone,
-          borderRadius: cfg.borderRadius,
-          showBorder: cfg.showBorder,
-          imagePosition: cfg.imagePosition,
-        }}
+        isPrimaryHero
+        autoplay={cfg.autoplay !== false}
+        intervalMs={typeof cfg.intervalMs === "number" ? cfg.intervalMs : 6000}
+        carouselMode={cfg.carouselMode === "FULL_SLIDE" ? "FULL_SLIDE" : "PEEK_CARDS"}
       />
-    ) : null;
+    );
   };
 
   const renderDiscoveryStrip = (sec?: any) => {
@@ -255,26 +248,21 @@ export default async function HomePage(
     const cfg = (sec?.config && typeof sec.config === "object" ? sec.config : {}) as Record<string, any>;
     const directory = Array.isArray(liveCollections) ? liveCollections : [];
     const config = liveDesignConfig?.homepageCollections;
+    if (!config?.isConfigured) return null;
     const byId = new Map(directory.map((col: any) => [col.id, col]));
-    const eligible = directory.filter((col: any) =>
-      liveDesignConfig?.collectionOverrides?.[col.id]?.showOnHomepage !== false);
-    const featured = eligible.filter((col: any) => col.isFeatured);
     const maxItems = typeof cfg.maxItems === "number" && cfg.maxItems > 0 ? cfg.maxItems : 6;
-    const collections = config?.isConfigured
-      ? (config.sections || []).filter((entry: any) => entry.isVisible !== false)
-          .map((entry: any) => byId.get(entry.collectionId)).filter(Boolean)
-      : [...(featured.length ? featured : eligible), ...curatedCollections].slice(0, maxItems);
-    const visibleCollections = collections;
+    const visibleCollections = (config.sections || [])
+      .filter((entry: any) => entry.isVisible !== false)
+      .map((entry: any) => byId.get(entry.collectionId))
+      .filter(Boolean)
+      .slice(0, maxItems);
     if (!visibleCollections.length) return null;
 
     const eyebrow = cfg.eyebrowEn || cfg.eyebrowAr ? c(cfg.eyebrowEn || "", cfg.eyebrowAr || "") : "";
     const title = sec?.titleEn || sec?.titleAr ? c(sec.titleEn || "", sec.titleAr || "") : "";
     const subtitle = sec?.subtitleEn || sec?.subtitleAr ? c(sec.subtitleEn || "", sec.subtitleAr || "") : "";
-    const ctaText =
-      cfg.ctaTextEn || cfg.ctaTextAr
-        ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "")
-        : c("View all collections", "عرض جميع المجموعات");
-    const ctaUrl = cfg.ctaUrl || "/collections";
+    const ctaText = cfg.ctaTextEn || cfg.ctaTextAr ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "") : "";
+    const ctaUrl = cfg.ctaUrl || "";
 
     return (
       <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
@@ -412,8 +400,8 @@ export default async function HomePage(
     const ctaLabel =
       cfg.ctaTextEn || cfg.ctaTextAr
         ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "")
-        : c("Build Discovery Set", "صمّم مجموعة العينات");
-    const ctaUrl = cfg.ctaUrl || "/discover/sets";
+        : "";
+    const ctaUrl = cfg.ctaUrl || "";
 
     const surfaceTone = cfg.surfaceTone || "MUTED";
     const borderRadius = cfg.borderRadius || "LG";
@@ -434,10 +422,7 @@ export default async function HomePage(
 
     const voucherNote =
       showVoucherNote && discoveryOffer.voucher?.active
-        ? c(
-            discoveryOffer.voucher.descriptionEn || `Includes ${discoveryOffer.voucher.value} ${discoveryOffer.voucher.currency} voucher.`,
-            discoveryOffer.voucher.descriptionAr || `تشمل قسيمة بقيمة ${discoveryOffer.voucher.value} ${discoveryOffer.voucher.currency}.`,
-          )
+        ? c(discoveryOffer.voucher.descriptionEn || "", discoveryOffer.voucher.descriptionAr || "")
         : null;
 
     return (
@@ -532,7 +517,7 @@ export default async function HomePage(
     const postSlug = post.slug;
     const postCategory = post.category
       ? c(post.category.nameEn, post.category.nameAr)
-      : c("Journal", "المجلة");
+      : "";
     const postImage = post.coverImageUrl || null;
 
     const eyebrow = cfg.eyebrowEn || cfg.eyebrowAr ? c(cfg.eyebrowEn || "", cfg.eyebrowAr || "") : "";
@@ -541,12 +526,12 @@ export default async function HomePage(
     const viewAllLabel =
       cfg.ctaTextEn || cfg.ctaTextAr
         ? c(cfg.ctaTextEn || "", cfg.ctaTextAr || "")
-        : c("Visit Journal", "تصفح المجلة");
-    const viewAllUrl = cfg.ctaUrl || "/journal";
+        : "";
+    const viewAllUrl = cfg.ctaUrl || "";
     const essayLabel =
       cfg.essayCtaTextEn || cfg.essayCtaTextAr
         ? c(cfg.essayCtaTextEn || "", cfg.essayCtaTextAr || "")
-        : c("Read Article", "اقرأ المقال");
+        : "";
 
     const surfaceTone = cfg.surfaceTone || "MUTED";
     const borderRadius = cfg.borderRadius || "LG";
@@ -698,14 +683,26 @@ export default async function HomePage(
 
   return (
     <div className="pb-16">
-      <h1 className="sr-only">
-        {c(
-          "Muschio — Luxury Niche & Designer Fragrances in Dubai & UAE",
-          "موسكيو — عطور النيش والعطور الفاخرة في دبي والإمارات",
-        )}
-      </h1>
       {/* Top Promotional Announcement Strip (configurable end-to-end from Admin) */}
       <PromoStripBanner banner={promoStrip} locale={locale} />
+
+      <div className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 lg:px-10">
+        <div className="space-y-4 rounded-3xl border border-luxury-border bg-luxury-surface2 p-6 sm:p-10 lg:p-12">
+          <h1 className="max-w-4xl font-serif text-3xl font-normal leading-tight text-luxury-text sm:text-4xl lg:text-5xl">
+            {intro.heading}
+          </h1>
+          <p className="max-w-2xl text-base leading-relaxed text-luxury-muted">{intro.description}</p>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
+            <Link href="/shop" className="editorial-button inline-flex min-h-12 items-center gap-2.5">
+              {intro.shop}
+              <ArrowRight size={16} className="shrink-0 rtl:rotate-180" aria-hidden="true" />
+            </Link>
+            <Link href="/discover/ai" className="editorial-text-link inline-flex min-h-12 items-center">
+              {intro.findYourScent}
+            </Link>
+          </div>
+        </div>
+      </div>
 
       <div className="space-y-12 sm:space-y-16 md:space-y-20">
 

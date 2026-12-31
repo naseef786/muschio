@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from "react";
-import { GlobalHeroDesignSchema, type GlobalHeroDesign } from "@muschio/types";
+import { GlobalHeroDesignSchema, normalizeProductImageUrls, type GlobalHeroDesign } from "@muschio/types";
 import {
   LayoutDashboard,
   LayoutList,
@@ -672,6 +672,7 @@ export function App() {
       },
     ] as ProductVariantItem[],
   });
+  const openedProductForm = useRef<typeof productForm | null>(null);
 
   // 1.5. COLLECTIONS & PREFERENCE CURATIONS
   const [collections, setCollections] = usePersistentState<CollectionItem[]>("admin_collections", []);
@@ -891,8 +892,8 @@ export function App() {
             descriptionAr: p.descriptionAr || "",
             metaTitle: p.metaTitleEn || "",
             metaDescription: p.metaDescriptionEn || "",
-            imageUrl: p.images?.[0] || p.imageUrl || "/product-placeholder.svg",
-            images: Array.isArray(p.images) && p.images.length > 0 ? p.images : (p.imageUrl ? [p.imageUrl] : []),
+            imageUrl: normalizeProductImageUrls(p.images?.length ? p.images : p.imageUrl)[0],
+            images: normalizeProductImageUrls(p.images?.length ? p.images : p.imageUrl),
             imageAlt: p.nameEn,
             status: p.isPublished ? "PUBLISHED" : "DRAFT",
             isFeatured: Boolean(p.isFeatured),
@@ -1873,9 +1874,7 @@ export function App() {
     }
 
     setIsSavingBanner(true);
-    const hidePrimary = (bannerForm.primaryButtonPlacement ?? bannerForm.buttonPlacement) === "HIDDEN";
-    const resolvedImageUrl =
-      bannerForm.imageUrl?.trim() || "/product-placeholder.svg";
+    const resolvedImageUrl = bannerForm.imageUrl?.trim() || "";
     const payload = {
       ...bannerForm,
       titleEn: bannerForm.titleEn.trim(),
@@ -1884,9 +1883,9 @@ export function App() {
       subtitleAr: bannerForm.subtitleAr?.trim() || bannerForm.subtitleEn?.trim() || "",
       eyebrowEn: bannerForm.eyebrowEn?.trim() || "",
       eyebrowAr: bannerForm.eyebrowAr?.trim() || bannerForm.eyebrowEn?.trim() || "",
-      ctaTextEn: hidePrimary ? bannerForm.ctaTextEn.trim() : bannerForm.ctaTextEn?.trim() || "Explore Now",
-      ctaTextAr: hidePrimary ? bannerForm.ctaTextAr.trim() : bannerForm.ctaTextAr?.trim() || "استكشف الآن",
-      ctaUrl: bannerForm.ctaUrl?.trim() || "/shop",
+      ctaTextEn: bannerForm.ctaTextEn?.trim() || "",
+      ctaTextAr: bannerForm.ctaTextAr?.trim() || "",
+      ctaUrl: bannerForm.ctaUrl?.trim() || "",
       secondaryCtaTextEn: bannerForm.secondaryCtaTextEn.trim(),
       secondaryCtaTextAr: bannerForm.secondaryCtaTextAr.trim(),
       secondaryCtaUrl: bannerForm.secondaryCtaUrl.trim(),
@@ -2359,7 +2358,7 @@ export function App() {
         },
       ];
 
-    setProductForm({
+    const initialForm: typeof productForm = {
       sku: pSku,
       name: pName,
       nameAr: pNameAr,
@@ -2389,11 +2388,55 @@ export function App() {
       tagIds: p.tags?.map((t: any) => t.id) || p.tagIds || [],
       scentProfileIds: p.scentProfiles?.map((sp: any) => sp.id) || p.scentProfileIds || [],
       variants: initialVariants,
-    });
+    };
+    openedProductForm.current = initialForm;
+    setProductForm(initialForm);
     setShowProductModal(true);
   };
 
   const handleSaveProduct = async () => {
+    const initialForm = openedProductForm.current;
+    if (editingProductId && initialForm) {
+      const { images, imageUrl, ...otherFields } = productForm;
+      const { images: initialImages, imageUrl: initialImageUrl, ...initialOtherFields } = initialForm;
+      const galleryChanged = JSON.stringify(images) !== JSON.stringify(initialImages) || imageUrl !== initialImageUrl;
+      if (galleryChanged && JSON.stringify(otherFields) === JSON.stringify(initialOtherFields)) {
+        setIsSavingProduct(true);
+        try {
+          const token = authSession?.token;
+          const response = await fetch("/api/products", {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ id: editingProductId, images, previousImages: initialImages }),
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Unable to save the product gallery.");
+
+          const savedImages = normalizeProductImageUrls(result.images);
+          setProducts((previous) => previous.map((item) => item.id === editingProductId
+            ? { ...item, images: savedImages, imageUrl: savedImages[0] }
+            : item));
+          try {
+            localStorage.setItem("muschio:catalog-updated", `${editingProductId}:${Date.now()}`);
+          } catch {
+            // Storefront polling still syncs when browser storage is unavailable.
+          }
+          addAuditLog("PRODUCT_UPDATED", `${productForm.sku} (${productForm.name}) gallery`);
+          addToast("system", "Gallery Updated", "The product gallery was saved.");
+          setShowProductModal(false);
+          setEditingProductId(null);
+        } catch (error) {
+          addToast("cancel", "Gallery Save Failed", error instanceof Error ? error.message : "Unable to save the product gallery.");
+        } finally {
+          setIsSavingProduct(false);
+        }
+        return;
+      }
+    }
+
     if (!productForm.name || !productForm.name.trim()) {
       addToast("cancel", "Validation Error", "Product name (English) is required.");
       return;

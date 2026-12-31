@@ -93,8 +93,8 @@ export function OrderBillingDocuments({
                 "جاري تجهيز الفاتورة والإيصال بصيغة PDF. يمكنك تنزيلهما هنا أو من صفحة تتبع الطلب فور جاهزيتهما، كما سنرسلهما عبر البريد الإلكتروني.",
               )
             : c(
-                "Your paid receipt will be issued after payment is confirmed. You can always find your invoice and receipt later in Track Order or in your email.",
-                "سيتم إصدار إيصال الدفع بعد تأكيد السداد. يمكنك دائماً العثور على الفاتورة والإيصال لاحقاً في صفحة تتبع الطلب أو في بريدك الإلكتروني.",
+                "Official paid receipts are issued after payment is confirmed. You can view or download your Order Summary below anytime.",
+                "يتم إصدار إيصالات الدفع الرسمية بعد تأكيد السداد. يمكنك عرض أو تنزيل ملخص الطلب أدناه في أي وقت.",
               )}
         </p>
       </div>
@@ -124,16 +124,29 @@ export function OrderBillingDocuments({
               {Number(doc.totalAmount).toFixed(2)} {doc.currency}
             </p>
           </div>
-          <a
-            href={muschioApi.getOrderDocumentPdfUrl(orderNumber, doc.id, {
-              download: true,
-              token: accessToken,
-            })}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-foreground bg-foreground text-background text-[11px] font-medium hover:opacity-90 transition-opacity"
-          >
-            <Download size={12} />
-            <span>{labelForDoc(doc.documentType)}</span>
-          </a>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={muschioApi.getOrderDocumentPdfUrl(orderNumber, doc.id, {
+                token: accessToken,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-border text-foreground text-[11px] font-medium hover:border-foreground transition-colors"
+            >
+              <FileText size={12} />
+              <span>{c("View", "عرض")}</span>
+            </a>
+            <a
+              href={muschioApi.getOrderDocumentPdfUrl(orderNumber, doc.id, {
+                download: true,
+                token: accessToken,
+              })}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-foreground bg-foreground text-background text-[11px] font-medium hover:opacity-90 transition-opacity"
+            >
+              <Download size={12} />
+              <span>{labelForDoc(doc.documentType)}</span>
+            </a>
+          </div>
         </div>
       ))}
     </div>

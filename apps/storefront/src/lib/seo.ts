@@ -17,6 +17,9 @@ export interface ProductJsonLdParams {
   images: string[];
   sku: string;
   price: number;
+  lowPrice?: number;
+  highPrice?: number;
+  offerCount?: number;
   currency?: string;
   ratingValue?: number;
   reviewCount?: number;
@@ -25,21 +28,30 @@ export interface ProductJsonLdParams {
   inStock?: boolean;
 }
 
+function cleanStructuredText(value: string | null | undefined, maxLength = 500): string {
+  const plain = String(value ?? "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > maxLength ? `${plain.slice(0, maxLength - 1).trim()}…` : plain;
+}
+
 export function generateProductJsonLd(
   params: ProductJsonLdParams,
   locale = "en",
 ) {
   const currency = params.currency || "AED";
-  const url = `${SITE_URL}/${locale}/product/${params.slug}`;
+  const url = `${SITE_URL}/${locale}/product/${encodeURIComponent(params.slug)}`;
   const product: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "Product",
     "@id": `${url}#product`,
     url,
     name: params.name,
-    description: params.description,
+    description: cleanStructuredText(params.description, 500),
     image: params.images.filter(Boolean).map((image) => new URL(image, SITE_URL).href),
     sku: params.sku,
+    itemCondition: "https://schema.org/NewCondition",
     brand: {
       "@type": "Brand",
       name: params.brand,
@@ -61,12 +73,44 @@ export function generateProductJsonLd(
     };
   }
 
-  if (Number.isFinite(params.price) && params.price > 0) {
+  const hasRange =
+    typeof params.lowPrice === "number" &&
+    typeof params.highPrice === "number" &&
+    Number.isFinite(params.lowPrice) &&
+    Number.isFinite(params.highPrice) &&
+    params.lowPrice > 0 &&
+    params.highPrice > params.lowPrice &&
+    typeof params.offerCount === "number" &&
+    params.offerCount > 1;
+
+  if (hasRange) {
+    product.offers = {
+      "@type": "AggregateOffer",
+      url,
+      priceCurrency: currency,
+      lowPrice: params.lowPrice!.toFixed(2),
+      highPrice: params.highPrice!.toFixed(2),
+      offerCount: params.offerCount,
+      ...(typeof params.inStock === "boolean"
+        ? {
+            availability: params.inStock
+              ? "https://schema.org/InStock"
+              : "https://schema.org/OutOfStock",
+          }
+        : {}),
+      seller: {
+        "@type": "Organization",
+        "@id": `${SITE_URL}/#organization`,
+        name: "Muschio",
+      },
+    };
+  } else if (Number.isFinite(params.price) && params.price > 0) {
     const offer: Record<string, unknown> = {
       "@type": "Offer",
       url,
       priceCurrency: currency,
       price: params.price.toFixed(2),
+      itemCondition: "https://schema.org/NewCondition",
       seller: {
         "@type": "Organization",
         "@id": `${SITE_URL}/#organization`,
@@ -172,7 +216,7 @@ export function generateWebSiteJsonLd(locale = "en") {
   return {
     "@context": "https://schema.org",
     "@type": "WebSite",
-    "@id": `${SITE_URL}/#website`,
+    "@id": `${SITE_URL}/${locale}#website`,
     url: `${SITE_URL}/${locale}`,
     inLanguage: locale === "ar" ? "ar-AE" : "en-AE",
     name: locale === "ar" ? "موسكيو للعطور الفاخرة" : "Muschio Haute Parfumerie",
@@ -209,14 +253,14 @@ export interface ArticleJsonLdParams {
 
 export function generateArticleJsonLd(params: ArticleJsonLdParams) {
   const locale = params.locale || "en";
-  const url = `${SITE_URL}/${locale}/journal/${params.slug}`;
+  const url = `${SITE_URL}/${locale}/journal/${encodeURIComponent(params.slug)}`;
   return {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
     "@id": `${url}#article`,
     inLanguage: locale === "ar" ? "ar-AE" : "en-AE",
     headline: params.title,
-    description: params.description,
+    description: cleanStructuredText(params.description, 320),
     url,
     ...(params.imageUrl ? { image: [new URL(params.imageUrl, SITE_URL).href] } : {}),
     ...(params.datePublished ? { datePublished: new Date(params.datePublished).toISOString() } : {}),

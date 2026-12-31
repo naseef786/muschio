@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
 import { ApiError } from "../middleware/error-handler";
+import { PromotionService } from "./promotion.service";
 
 const include = {
   items: {
@@ -73,7 +74,7 @@ export class CartService {
       throw new ApiError(404, "CART_NOT_FOUND", "Cart not found");
     }
 
-    return this.calculateCartTotals(cart);
+    return this.calculateCartTotalsWithPromotions(cart, validCustomerId);
   }
 
   static async addItem(params: {
@@ -141,8 +142,9 @@ export class CartService {
         update: { quantity },
       });
 
-      return this.calculateCartTotals(
+      return this.calculateCartTotalsWithPromotions(
         await tx.cart.findUniqueOrThrow({ where: { id: cart.id }, include }),
+        params.customerId && !params.customerId.startsWith("guest-") ? params.customerId : undefined,
       );
     }, { maxWait: 15000, timeout: 30000 });
   }
@@ -206,6 +208,68 @@ export class CartService {
 
       return { success: true };
     });
+  }
+
+  static async calculateCartTotalsWithPromotions(cart: any, customerId?: string) {
+    const base = this.calculateCartTotals(cart);
+    if (!cart.items || cart.items.length === 0 || base.subtotal <= 0) {
+      return {
+        ...base,
+        appliedPromotions: [] as any[],
+        freeShippingQualified: false,
+      };
+    }
+
+    const promoItems = cart.items.map((item: any) => {
+      const unit =
+        item.variant.discountPrice &&
+        new Prisma.Decimal(item.variant.discountPrice).greaterThan(0) &&
+        new Prisma.Decimal(item.variant.discountPrice).lessThan(item.variant.price)
+          ? Number(item.variant.discountPrice)
+          : Number(item.variant.price);
+      return {
+        variantId: item.variantId,
+        productId: item.variant.productId,
+        brandId: item.variant.product?.brandId || undefined,
+        price: unit,
+        quantity: item.quantity,
+      };
+    });
+
+    const promoQuote = await PromotionService.evaluateCartPromotions(
+      promoItems,
+      base.subtotal,
+      customerId || undefined,
+    ).catch(() => null);
+
+    if (!promoQuote) {
+      return {
+        ...base,
+        appliedPromotions: [] as any[],
+        freeShippingQualified: false,
+      };
+    }
+
+    const discountTotal = Math.min(
+      base.subtotal,
+      Math.max(0, Number(promoQuote.totalDiscount || 0)),
+    );
+    const shippingTotal = promoQuote.freeShippingQualified ? 0 : base.shippingTotal;
+    const netSubtotal = new Prisma.Decimal(base.subtotal).minus(discountTotal);
+    const taxTotal = netSubtotal.greaterThan(0)
+      ? netSubtotal.minus(netSubtotal.dividedBy(1.05)).toDecimalPlaces(2).toNumber()
+      : 0;
+    const grandTotal = netSubtotal.plus(shippingTotal).toDecimalPlaces(2).toNumber();
+
+    return {
+      ...base,
+      discountTotal: Number(discountTotal.toFixed(2)),
+      shippingTotal,
+      taxTotal,
+      grandTotal,
+      appliedPromotions: promoQuote.appliedPromotions || [],
+      freeShippingQualified: Boolean(promoQuote.freeShippingQualified),
+    };
   }
 
   static calculateCartTotals(cart: any) {

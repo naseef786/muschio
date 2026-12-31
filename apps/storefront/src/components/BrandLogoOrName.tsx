@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import { isValidBrandLogoUrl } from "../lib/brand-logos";
+import { needsUnoptimizedImage } from "../lib/image-source";
 
 interface BrandLogoOrNameProps {
   name: string;
@@ -22,10 +24,13 @@ export function BrandLogoOrName({
 
   if (isValidBrandLogoUrl(logoUrl) && !failed) {
     return (
-      <img
+      <Image
         src={logoUrl}
         alt={decorative ? "" : name}
-        loading="lazy"
+        width={160}
+        height={64}
+        sizes="160px"
+        unoptimized={needsUnoptimizedImage(logoUrl)}
         onError={() => setFailed(true)}
         className={imgClassName}
       />

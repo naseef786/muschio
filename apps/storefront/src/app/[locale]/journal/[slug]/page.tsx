@@ -59,6 +59,10 @@ export async function generateMetadata({
     title,
     description,
     image: post.coverImageUrl,
+    type: "article",
+    publishedTime: post.publishedAt ? new Date(post.publishedAt).toISOString() : undefined,
+    modifiedTime: post.updatedAt ? new Date(post.updatedAt).toISOString() : undefined,
+    authors: [post.authorName || (locale === "ar" ? "تحرير موسكيو" : "Muschio Editorial Board")],
   });
 }
 
@@ -121,7 +125,7 @@ export default async function JournalDetailPage(
   ]);
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 md:py-14 space-y-10">
+    <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLd(articleJsonLd) }}
@@ -130,17 +134,18 @@ export default async function JournalDetailPage(
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumbJsonLd) }}
       />
-      {/* 1. Back link */}
-      <Link
-        href="/journal"
-        className="inline-flex items-center gap-1.5 text-xs font-sans uppercase tracking-widest text-luxury-muted hover:text-luxury-text transition-colors"
-      >
-        <ArrowLeft size={14} className="rtl:rotate-180" />
-        <span>{c("Back to Journal", "العودة للمجلة")}</span>
-      </Link>
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-10 sm:py-8 md:py-12 space-y-5 sm:space-y-7">
+        {/* 1. Back link */}
+        <Link
+          href="/journal"
+          className="inline-flex items-center gap-1.5 py-1 text-xs font-sans uppercase tracking-widest text-luxury-muted hover:text-luxury-text transition-colors"
+        >
+          <ArrowLeft size={14} className="rtl:rotate-180" />
+          <span>{c("Back to Journal", "العودة للمجلة")}</span>
+        </Link>
 
-      {/* 2. Article Header */}
-      <div className="space-y-4">
+        {/* 2. Article Header */}
+        <div className="space-y-3 sm:space-y-4">
         {post.category && (
           <span className="eyebrow text-accent">
             {c(post.category.nameEn, post.category.nameAr)}
@@ -212,6 +217,7 @@ export default async function JournalDetailPage(
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }

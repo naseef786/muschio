@@ -25,3 +25,15 @@ test("the public Vercel deployment keeps all current routes on the storefront", 
     assert.ok(existsSync(resolve(root, routeFile)), `${routeFile} must exist`);
   }
 });
+
+test("gallery-only edits use the authorized image update without saving other product fields", () => {
+  const route = readFileSync(resolve(root, "apps/storefront/src/app/api/products/route.ts"), "utf8");
+  const editor = readFileSync(resolve(root, "apps/admin/src/App.tsx"), "utf8");
+  const galleryUpdate = route.split("export async function PATCH(req: NextRequest)")[1]?.split("\nfunction serializeVariant")[0];
+
+  assert.ok(galleryUpdate);
+  assert.match(galleryUpdate, /authorizeProductWrite\(req\)/);
+  assert.match(galleryUpdate, /prisma\.product\.updateMany\(\{\s*where: \{ id, images: \{ equals: product\.images \} \},\s*data: \{ images: nextImages \}/);
+  assert.match(editor, /galleryChanged && JSON\.stringify\(otherFields\) === JSON\.stringify\(initialOtherFields\)/);
+  assert.match(editor, /method: "PATCH",[\s\S]*?JSON\.stringify\(\{ id: editingProductId, images, previousImages: initialImages \}\)/);
+});

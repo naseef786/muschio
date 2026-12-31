@@ -37,12 +37,25 @@ export function storefrontProduct(product: any) {
         (variant.inventory?.sealedQuantity || 0) -
           (variant.inventory?.reservedQuantity || 0),
       );
-      const regPrice = variant.compareAtPrice ? Number(variant.compareAtPrice) : Number(variant.price);
-      const discPrice = variant.discountPrice
-        ? Number(variant.discountPrice)
-        : (variant.compareAtPrice ? Number(variant.price) : null);
-      const effectiveSellingPrice = (discPrice && discPrice < regPrice) ? discPrice : Number(variant.price);
-      const effectiveCompareAt = (discPrice && discPrice < regPrice) ? regPrice : (variant.compareAtPrice ? Number(variant.compareAtPrice) : null);
+      const basePriceNum = Number(variant.price);
+      const rawCompareAt = variant.compareAtPrice ? Number(variant.compareAtPrice) : null;
+      const rawDiscount = variant.discountPrice ? Number(variant.discountPrice) : null;
+      const hasValidDiscountPrice = rawDiscount !== null && rawDiscount > 0 && rawDiscount < basePriceNum;
+      // Always match checkout.service.ts effectiveVariantPrice() so displayed price === charged price
+      const effectiveSellingPrice = hasValidDiscountPrice ? rawDiscount : basePriceNum;
+      const regPrice =
+        rawCompareAt !== null && rawCompareAt > effectiveSellingPrice ? rawCompareAt : basePriceNum;
+      const discPrice = hasValidDiscountPrice
+        ? rawDiscount
+        : rawCompareAt !== null && rawCompareAt > basePriceNum
+          ? basePriceNum
+          : null;
+      const effectiveCompareAt =
+        rawCompareAt !== null && rawCompareAt > effectiveSellingPrice
+          ? rawCompareAt
+          : hasValidDiscountPrice
+            ? basePriceNum
+            : null;
 
       return {
         id: variant.id,

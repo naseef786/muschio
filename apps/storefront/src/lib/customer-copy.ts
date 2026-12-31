@@ -3,6 +3,21 @@ export const productCardCopy = {
   ar: { viewProduct: "عرض المنتج", gallery: "صور المنتج", previousImage: "الصورة السابقة", nextImage: "الصورة التالية", image: "الصورة", of: "من" },
 } as const;
 
+export const homepageCopy = {
+  en: {
+    heading: "Niche & Designer Perfumes in the UAE",
+    description: "Browse perfume brands, explore scent notes, and find a fragrance that suits you. See prices in AED as you shop.",
+    shop: "Shop Perfumes",
+    findYourScent: "Find Your Scent",
+  },
+  ar: {
+    heading: "عطور النيش وعطور المصممين في الإمارات",
+    description: "تصفّح علامات العطور، وتعرّف على مكوّناتها، واعثر على العطر الذي يناسبك. جميع الأسعار بالدرهم الإماراتي.",
+    shop: "تسوّق العطور",
+    findYourScent: "اعثر على عطرك",
+  },
+} as const;
+
 const PLAIN_ENGLISH: Record<string, string> = {
   "Shop Fragrance": "Shop",
   "The Collection": "Shop",
@@ -11,7 +26,6 @@ const PLAIN_ENGLISH: Record<string, string> = {
   "Olfactory Tiers": "Fragrance Types",
   "Haute Niche Extraits": "Niche Fragrances",
   "Pure Extrait": "Highly Concentrated",
-  "Designer Privé": "Designer Fragrances",
   "Bespoke Discovery": "Find Your Scent",
   "AI Scent Sommelier": "Scent Finder",
   "Discovery Sets": "Sample Sets",

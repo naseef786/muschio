@@ -44,7 +44,9 @@ export interface BillingDocumentLineItem {
   sizeLabel: string;
   quantity: number;
   unitPrice: string;
+  originalUnitPrice?: string | null;
   totalPrice: string;
+  originalTotalPrice?: string | null;
   taxRatePercent: string;
   taxAmount: string;
 }
@@ -96,9 +98,21 @@ export interface BillingDocumentSnapshot {
   totals: {
     subtotal: string;
     discount: string;
+    discountCode?: string | null;
+    discountLabelEn?: string | null;
+    discountLabelAr?: string | null;
+    discountType?: string | null;
+    appliedDiscounts?: Array<{
+      code?: string | null;
+      labelEn?: string | null;
+      labelAr?: string | null;
+      type?: string | null;
+      amount: string;
+    }>;
     shipping: string;
     codFee: string;
     taxRatePercent: string;
+    taxInclusive?: boolean;
     tax: string;
     total: string;
   };

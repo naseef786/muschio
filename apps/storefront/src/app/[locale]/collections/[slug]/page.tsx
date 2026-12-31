@@ -2,25 +2,29 @@ import Image from "next/image";
 import { notFound, permanentRedirect } from "next/navigation";
 import { prisma } from "@muschio/api";
 import { resolveBrandSlug } from "../../../../lib/seo-redirects";
-import { getCollectionBySlug, getCollectionProducts, safeCollectionImage } from "../../../../lib/collections";
+import { getCollectionBySlug, getFilteredCollectionProducts, safeCollectionImage } from "../../../../lib/collections";
 import { buildLocalizedMetadata, languageAlternates, type StorefrontLocale } from "../../../../lib/page-metadata";
 import { generateBreadcrumbJsonLd, safeJsonLd } from "../../../../lib/seo";
 import { SITE_URL } from "../../../../lib/site-url";
 import { needsUnoptimizedImage } from "../../../../lib/image-source";
-import { collectionPageNumber } from "../../../../lib/collection-pagination";
-import { ProductCard } from "../../../../components/product-card";
+import {
+  hasActiveCollectionFilters,
+  parseCollectionFilters,
+} from "../../../../lib/collection-filters";
+import { CollectionProductsExplorer } from "../../../../components/CollectionProductsExplorer";
 import { Link } from "../../../../navigation";
 
 export const dynamic = "force-dynamic";
 const PAGE_SIZE = 24;
 type Props = {
   params: Promise<{ locale: StorefrontLocale; slug: string }>;
-  searchParams: Promise<{ page?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
 export async function generateMetadata({ params, searchParams }: Props) {
   const { locale, slug } = await params;
-  const page = collectionPageNumber((await searchParams).page);
+  const filters = parseCollectionFilters(await searchParams);
+  const page = filters.page;
   const collection = await getCollectionBySlug(slug);
   const ar = locale === "ar";
   if (!collection || !collection._count.products || !page) return buildLocalizedMetadata({
@@ -32,10 +36,12 @@ export async function generateMetadata({ params, searchParams }: Props) {
   const name = ar ? collection.nameAr : collection.nameEn;
   const description = (ar ? collection.descriptionAr : collection.descriptionEn) ||
     (ar ? `تصفح عطور مجموعة ${name} لدى موسكيو.` : `Browse the ${name} fragrance collection at Muschio.`);
+  const filtered = hasActiveCollectionFilters(filters);
   const metadata = buildLocalizedMetadata({
     locale, path, title: `${name} | Muschio`, description, image: safeCollectionImage(collection.heroImageUrl),
+    ...(filtered ? { index: false } : {}),
   });
-  if (page > 1) {
+  if (!filtered && page > 1) {
     const suffix = `?page=${page}`;
     metadata.title = { absolute: `${name} — ${ar ? "صفحة" : "Page"} ${page} | Muschio` };
     metadata.alternates = {
@@ -49,7 +55,8 @@ export async function generateMetadata({ params, searchParams }: Props) {
 
 export default async function CollectionPage({ params, searchParams }: Props) {
   const { locale, slug } = await params;
-  const page = collectionPageNumber((await searchParams).page);
+  const filters = parseCollectionFilters(await searchParams);
+  const page = filters.page;
   if (!page) notFound();
   const collection = await getCollectionBySlug(slug);
   if (!collection) {
@@ -59,9 +66,10 @@ export default async function CollectionPage({ params, searchParams }: Props) {
     if (brand) permanentRedirect(`/${locale}/brands/${brand.slug}`);
     notFound();
   }
-  const { total, products } = await getCollectionProducts(collection.id, page, PAGE_SIZE);
-  const pages = Math.ceil(total / PAGE_SIZE);
-  if (!total || page > pages) notFound();
+  const result = await getFilteredCollectionProducts(collection.id, filters, PAGE_SIZE);
+  const { total, totalUnfiltered, products } = result;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (!totalUnfiltered || (page > pages && total > 0)) notFound();
   const ar = locale === "ar";
   const name = ar ? collection.nameAr : collection.nameEn;
   const description = ar ? collection.descriptionAr : collection.descriptionEn;
@@ -87,24 +95,32 @@ export default async function CollectionPage({ params, searchParams }: Props) {
         <Link href="/collections" className="hover:text-accent">{ar ? "المجموعات" : "Collections"}</Link><span aria-hidden="true">/</span>
         <span aria-current="page">{name}</span>
       </nav>
-      <header className="mb-8 overflow-hidden rounded-xl border border-luxury-border bg-luxury-surface">
-        {image && page === 1 && <div className="relative aspect-[5/2] max-h-[420px] bg-luxury-surface2">
+      <header className="mb-6 overflow-hidden rounded-xl border border-luxury-border bg-luxury-surface">
+        {image && page === 1 && !hasActiveCollectionFilters(filters) && <div className="relative aspect-[5/2] max-h-[420px] bg-luxury-surface2">
           <Image src={image} alt="" fill unoptimized={needsUnoptimizedImage(image)} sizes="100vw" className="object-cover" />
         </div>}
-        <div className="space-y-3 p-5 sm:p-8">
+        <div className="space-y-2.5 p-5 sm:p-8">
           <h1 className="font-serif text-3xl text-luxury-text sm:text-5xl">{name}</h1>
           {description && <p className="max-w-3xl text-base leading-relaxed text-luxury-muted">{description}</p>}
-          <p className="text-sm text-luxury-muted">{ar ? `عدد العطور: ${total}` : `${total} fragrances`}</p>
+          <p className="text-sm text-luxury-muted">{ar ? `عدد العطور: ${totalUnfiltered}` : `${totalUnfiltered} fragrances`}</p>
         </div>
       </header>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
-        {products.map((product) => <ProductCard key={product.slug} {...product} locale={locale} />)}
-      </div>
-      {pages > 1 && <nav aria-label={ar ? "صفحات المجموعة" : "Collection pages"} className="mt-8 flex flex-wrap items-center justify-between gap-4">
-        {page > 1 ? <Link className="underline" href={page === 2 ? path : `${path}?page=${page - 1}`}>{ar ? "السابق" : "Previous"}</Link> : <span />}
-        <span className="text-sm text-luxury-muted">{ar ? `صفحة ${page} من ${pages}` : `Page ${page} of ${pages}`}</span>
-        {page < pages ? <Link className="underline" href={`${path}?page=${page + 1}`}>{ar ? "التالي" : "Next"}</Link> : <span />}
-      </nav>}
+      <CollectionProductsExplorer
+        locale={locale}
+        basePath={path}
+        collectionName={name}
+        filters={filters}
+        pageSize={PAGE_SIZE}
+        total={result.total}
+        totalUnfiltered={result.totalUnfiltered}
+        products={result.products}
+        brands={result.brands}
+        brandTypes={result.brandTypes}
+        families={result.families}
+        inStockCount={result.inStockCount}
+        outOfStockCount={result.outOfStockCount}
+        highestPrice={result.highestPrice}
+      />
     </div>
   );
 }

@@ -238,7 +238,7 @@
   margin: 0 auto;
 }
 
-.site-nav a {
+.site-nav a:not(.mega-menu-panel a) {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -248,11 +248,11 @@
   transition: color 0.15s;
 }
 
-.site-nav a:hover {
+.site-nav a:not(.mega-menu-panel a):hover {
   color: var(--accent-olive);
 }
 
-.site-nav a[aria-current="page"]::after {
+.site-nav a:not(.mega-menu-panel a)[aria-current="page"]::after {
   content: '';
   position: absolute;
   bottom: -2px;

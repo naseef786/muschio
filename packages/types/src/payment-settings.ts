@@ -137,6 +137,7 @@ export interface EffectivePaymentAvailability {
   stripeOperational: boolean;
   effective: Record<ManageablePaymentMethod, boolean>;
   reasons: Partial<Record<ManageablePaymentMethod, string>>;
+  internalReasons?: Partial<Record<ManageablePaymentMethod, string>>;
   methodConfigs: Record<ManageablePaymentMethod, PaymentMethodPresentation>;
   codRules: CodRules;
   suspendCheckoutReasonEn: string;
@@ -165,37 +166,57 @@ export function resolvePaymentAvailability(params: {
     deploymentPaymentsEnabled && stripeCredentialsConfigured && settings.stripeEnabled;
 
   const reasons: Partial<Record<ManageablePaymentMethod, string>> = {};
+  const internalReasons: Partial<Record<ManageablePaymentMethod, string>> = {};
 
   if (!stripeCredentialsConfigured) {
-    const reason = "Stripe credentials are not configured on the server.";
-    reasons.CREDIT_CARD = reason;
-    reasons.APPLE_PAY = reason;
-    reasons.GOOGLE_PAY = reason;
+    const publicReason =
+      "Online card payments are temporarily unavailable. Please try again shortly or contact WhatsApp Support with your order reference.";
+    const internalReason = "Stripe credentials are not configured on the server.";
+    reasons.CREDIT_CARD = publicReason;
+    reasons.APPLE_PAY = publicReason;
+    reasons.GOOGLE_PAY = publicReason;
+    internalReasons.CREDIT_CARD = internalReason;
+    internalReasons.APPLE_PAY = internalReason;
+    internalReasons.GOOGLE_PAY = internalReason;
   } else if (!deploymentPaymentsEnabled) {
-    const reason = "Online payments are paused at deployment safeguard level (PAYMENTS_ENABLED=false).";
-    reasons.CREDIT_CARD = reason;
-    reasons.APPLE_PAY = reason;
-    reasons.GOOGLE_PAY = reason;
+    const publicReason =
+      "Online card payments are temporarily unavailable. Please try again shortly or contact WhatsApp Support with your order reference.";
+    const internalReason =
+      "Online payments are paused at deployment safeguard level (PAYMENTS_ENABLED=false).";
+    reasons.CREDIT_CARD = publicReason;
+    reasons.APPLE_PAY = publicReason;
+    reasons.GOOGLE_PAY = publicReason;
+    internalReasons.CREDIT_CARD = internalReason;
+    internalReasons.APPLE_PAY = internalReason;
+    internalReasons.GOOGLE_PAY = internalReason;
   } else if (!settings.stripeEnabled) {
-    const reason = "Stripe online payments are currently disabled by store administration.";
-    reasons.CREDIT_CARD = reason;
-    reasons.APPLE_PAY = reason;
-    reasons.GOOGLE_PAY = reason;
+    const publicReason =
+      "Online card payments are temporarily unavailable. Please try again shortly or contact WhatsApp Support with your order reference.";
+    const internalReason = "Stripe online payments are currently disabled by store administration.";
+    reasons.CREDIT_CARD = publicReason;
+    reasons.APPLE_PAY = publicReason;
+    reasons.GOOGLE_PAY = publicReason;
+    internalReasons.CREDIT_CARD = internalReason;
+    internalReasons.APPLE_PAY = internalReason;
+    internalReasons.GOOGLE_PAY = internalReason;
   }
 
   const cardAvailable = stripeReady && settings.cardEnabled;
   if (stripeReady && !settings.cardEnabled) {
-    reasons.CREDIT_CARD = "Credit and debit card payments are currently disabled by administration.";
+    reasons.CREDIT_CARD = "Card payments are temporarily unavailable. Please choose another payment method or contact WhatsApp Support.";
+    internalReasons.CREDIT_CARD = "Credit and debit card payments are currently disabled by administration.";
   }
 
   const applePayAvailable = stripeReady && settings.applePayEnabled;
   if (stripeReady && !settings.applePayEnabled) {
-    reasons.APPLE_PAY = "Apple Pay is currently disabled by administration.";
+    reasons.APPLE_PAY = "Apple Pay is temporarily unavailable. Please choose another payment method.";
+    internalReasons.APPLE_PAY = "Apple Pay is currently disabled by administration.";
   }
 
   const googlePayAvailable = stripeReady && settings.googlePayEnabled;
   if (stripeReady && !settings.googlePayEnabled) {
-    reasons.GOOGLE_PAY = "Google Pay is currently disabled by administration.";
+    reasons.GOOGLE_PAY = "Google Pay is temporarily unavailable. Please choose another payment method.";
+    internalReasons.GOOGLE_PAY = "Google Pay is currently disabled by administration.";
   }
 
   let codAvailable = settings.codEnabled;
@@ -282,11 +303,78 @@ export function resolvePaymentAvailability(params: {
     stripeOperational: stripeReady && (cardAvailable || applePayAvailable || googlePayAvailable),
     effective,
     reasons,
+    internalReasons,
     methodConfigs: settings.methods,
     codRules: settings.codRules,
     suspendCheckoutReasonEn: settings.suspendCheckoutReasonEn,
     suspendCheckoutReasonAr: settings.suspendCheckoutReasonAr,
     version: settings.version,
   };
+}
+
+const INTERNAL_PAYMENT_MESSAGE_RE =
+  /PAYMENTS_ENABLED|STRIPE_SECRET|STRIPE_WEBHOOK|PAYMENT_PROVIDER|deployment safeguard|environment variable|env\s+var|not configured on the server/i;
+
+export function isInternalPaymentErrorText(message?: string | null): boolean {
+  if (!message) return false;
+  return INTERNAL_PAYMENT_MESSAGE_RE.test(message);
+}
+
+export function toCustomerPaymentError(input: {
+  code?: string | null;
+  message?: string | null;
+  locale?: "en" | "ar";
+}): string {
+  const isAr = input.locale === "ar";
+  const code = String(input.code || "").toUpperCase();
+  const rawMessage = String(input.message || "").trim();
+
+  if (
+    code === "PAYMENTS_UNAVAILABLE" ||
+    code === "PAYMENT_METHOD_DISABLED" ||
+    isInternalPaymentErrorText(rawMessage)
+  ) {
+    return isAr
+      ? "الدفع الإلكتروني بالبطاقة غير متاح مؤقتاً. يرجى المحاولة بعد قليل أو التواصل مع دعم واتساب مع إرفاق رقم طلبك."
+      : "Online card payments are temporarily unavailable. Please try again shortly or contact WhatsApp Support with your order reference.";
+  }
+
+  if (code === "PAYMENT_PROVIDER_UNAVAILABLE" || code === "INVALID_PAYMENT_REDIRECT") {
+    return isAr
+      ? "تعذر الاتصال بمزود الدفع حالياً. طلبك محفوظ — يرجى المحاولة بعد قليل أو التواصل مع دعم واتساب."
+      : "We couldn't reach our payment provider right now. Your order is saved — please try again shortly or contact WhatsApp Support.";
+  }
+
+  if (code === "PAYMENT_SESSION_CLOSED") {
+    return isAr
+      ? "انتهت صلاحية جلسة الدفع. يرجى المحاولة مرة أخرى لفتح رابط دفع آمن جديد."
+      : "This payment session has expired. Please try again to open a new secure payment link.";
+  }
+
+  if (code === "ORDER_NOT_PAYABLE") {
+    return isAr
+      ? "لا يمكن دفع هذا الطلب عبر الإنترنت حالياً. يرجى تحديث الصفحة أو التواصل مع دعم واتساب."
+      : "This order cannot be paid online right now. Please refresh the page or contact WhatsApp Support.";
+  }
+
+  if (code === "AMOUNT_MISMATCH") {
+    return isAr
+      ? "تغير إجمالي الطلب ويحتاج إلى التحديث قبل الدفع. يرجى إعادة تحميل الصفحة أو التواصل مع دعم واتساب."
+      : "The order total changed and needs to be refreshed before payment. Please reload this page or contact WhatsApp Support.";
+  }
+
+  if (code === "PAYMENT_EXPIRED" || code === "RESERVATION_EXPIRED") {
+    return isAr
+      ? "انتهت مهلة حجز هذا الطلب. يرجى التواصل مع دعم واتساب لإتمام طلبك."
+      : "The reservation for this order has expired. Please contact WhatsApp Support to complete your order.";
+  }
+
+  if (rawMessage && !isInternalPaymentErrorText(rawMessage)) {
+    return rawMessage;
+  }
+
+  return isAr
+    ? "تعذر بدء عملية الدفع الإلكتروني حالياً. يرجى المحاولة بعد قليل أو التواصل مع دعم واتساب مع رقم طلبك."
+    : "We couldn't start your online payment right now. Please try again shortly or contact WhatsApp Support with your order reference.";
 }
 

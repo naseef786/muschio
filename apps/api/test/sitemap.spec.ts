@@ -7,6 +7,8 @@ beforeEach(() => {
   for (const model of [prisma.product, prisma.brand, prisma.note, prisma.scentProfile, prisma.blogPost]) {
     vi.spyOn(model, "findMany").mockResolvedValue([]);
   }
+  vi.spyOn(prisma.product, "count").mockResolvedValue(0);
+  vi.spyOn(prisma.collection, "findMany").mockResolvedValue([]);
 });
 describe("sitemap integrity", () => {
   it("includes non-featured profile pages and consistent language alternates", async () => {

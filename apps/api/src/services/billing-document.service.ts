@@ -1,9 +1,12 @@
 import { BillingDocumentStatus, BillingDocumentType, Prisma } from "@prisma/client";
-import type {
-  BillingComplianceBlocker,
-  BillingDocumentLineItem,
-  BillingDocumentSnapshot,
-  BillingDocumentSummary,
+import {
+  computeOrderItemPricing,
+  computeOrderPricingSummary,
+  type BillingComplianceBlocker,
+  type BillingDocumentLineItem,
+  type BillingDocumentSnapshot,
+  type BillingDocumentSummary,
+  type StorefrontPolicyConfig,
 } from "@muschio/types";
 import { prisma } from "../prisma";
 import { ApiError } from "../middleware/error-handler";
@@ -155,7 +158,7 @@ export class BillingDocumentService {
   }
 
   private static async loadOrderForBilling(orderId: string) {
-    return prisma.order.findUnique({
+    const order = await prisma.order.findUnique({
       where: { id: orderId },
       include: {
         items: true,
@@ -168,6 +171,41 @@ export class BillingDocumentService {
         },
       },
     });
+    if (!order) return null;
+
+    const [snapshotEvent, redemptions] = await Promise.all([
+      (prisma as any).businessEvent?.findFirst
+        ? prisma.businessEvent
+            .findFirst({
+              where: {
+                aggregateType: "ORDER",
+                aggregateId: order.id,
+                eventName: "ORDER_PRICING_SNAPSHOT",
+              },
+              orderBy: { createdAt: "desc" },
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
+      (prisma as any).promotionRedemption?.findMany
+        ? prisma.promotionRedemption
+            .findMany({
+              where: { orderId: order.id },
+              include: { promotion: true, coupon: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const pricingSnapshot =
+      snapshotEvent?.payload && typeof snapshotEvent.payload === "object"
+        ? (snapshotEvent.payload as any)
+        : null;
+
+    return {
+      ...order,
+      _pricingSnapshot: pricingSnapshot,
+      _redemptions: redemptions,
+    };
   }
 
   private static buildSnapshot(params: {
@@ -222,21 +260,63 @@ export class BillingDocumentService {
       };
     }
 
-    const subtotalMinor = toMinor(order.subtotal);
-    const discountMinor = toMinor(order.discountAmount);
-    const shippingMinor = toMinor(order.shippingAmount);
-    const taxMinor = toMinor(order.taxAmount);
-    const totalMinor = toMinor(order.totalAmount);
+    const pricingSnapshot = order._pricingSnapshot || null;
+    const redemptions = Array.isArray(order._redemptions) ? order._redemptions : [];
+    const fallbackDiscounts = redemptions.map((r: any) => ({
+      code: r.coupon?.code || null,
+      nameEn: r.promotion?.nameEn || null,
+      nameAr: r.promotion?.nameAr || null,
+      type: r.promotion?.type || null,
+      discountAmount: Number(r.discountAmount || 0),
+    }));
+    const appliedDiscountsRaw = Array.isArray(pricingSnapshot?.appliedDiscounts) && pricingSnapshot.appliedDiscounts.length > 0
+      ? pricingSnapshot.appliedDiscounts
+      : Array.isArray(order.appliedPromotions) && order.appliedPromotions.length > 0
+        ? order.appliedPromotions
+        : fallbackDiscounts;
 
     const payment =
       params.payment ||
       (order.payments || []).find((p: any) => p.status === "CAPTURED") ||
       (order.payments || [])[0] ||
       null;
-    const paymentMethod = String(payment?.provider || "CASH_ON_DELIVERY");
-    const rawCodDiff = totalMinor - (subtotalMinor - discountMinor + shippingMinor);
-    const codFeeMinor =
-      paymentMethod === "CASH_ON_DELIVERY" && rawCodDiff > 1 ? rawCodDiff : 0;
+    const paymentMethod = String(payment?.provider || order.paymentMethod || "CASH_ON_DELIVERY");
+
+    const pricing = computeOrderPricingSummary({
+      currency,
+      subtotal: order.subtotal,
+      discountAmount: order.discountAmount,
+      discountCode: pricingSnapshot?.discountCode ?? order.discountCode ?? null,
+      discountLabelEn: pricingSnapshot?.discountLabelEn ?? order.discountLabelEn ?? null,
+      discountLabelAr: pricingSnapshot?.discountLabelAr ?? order.discountLabelAr ?? null,
+      discountType: pricingSnapshot?.discountType ?? order.discountType ?? null,
+      shippingAmount: order.shippingAmount,
+      taxAmount: order.taxAmount,
+      taxRatePercent: pricingSnapshot?.taxRatePercent ?? order.taxRatePercent ?? configuredTaxRate,
+      taxInclusive: pricingSnapshot?.taxInclusive ?? order.taxInclusive ?? true,
+      totalAmount: order.totalAmount,
+      paymentMethod,
+      paymentStatus: payment?.status || order.paymentStatus,
+      status: order.status,
+      appliedDiscounts: appliedDiscountsRaw,
+      shippingAddress: order.shippingAddress,
+      market: order.market,
+    });
+
+    const subtotalMinor = pricing.subtotalMinor;
+    const discountMinor = pricing.discountMinor;
+    const shippingMinor = pricing.shippingMinor;
+    const taxMinor = pricing.taxMinor;
+    const totalMinor = pricing.totalMinor;
+    const codFeeMinor = pricing.codFeeMinor;
+
+    const snapshotItemMap = new Map<string, any>();
+    if (Array.isArray(pricingSnapshot?.items)) {
+      for (const si of pricingSnapshot.items) {
+        if (si?.variantId) snapshotItemMap.set(String(si.variantId), si);
+        if (si?.sku) snapshotItemMap.set(`sku:${si.sku}`, si);
+      }
+    }
 
     if (totalMinor < 0 || subtotalMinor < 0) {
       return {
@@ -281,17 +361,20 @@ export class BillingDocumentService {
           },
         ]
       : items.map((it: any) => {
-          const lineTotalMinor =
-            it.totalPrice != null
-              ? toMinor(it.totalPrice)
-              : toMinor(it.unitPrice) * Math.max(1, Number(it.quantity || 1));
-          const unitMinor =
-            it.unitPrice != null
-              ? toMinor(it.unitPrice)
-              : Math.round(lineTotalMinor / Math.max(1, Number(it.quantity || 1)));
+          const snapItem =
+            snapshotItemMap.get(String(it.variantId || "")) ||
+            snapshotItemMap.get(`sku:${it.sku || ""}`) ||
+            null;
+          const ip = computeOrderItemPricing({
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            totalPrice: it.totalPrice,
+            originalUnitPrice: it.originalUnitPrice ?? snapItem?.originalUnitPrice ?? null,
+            originalTotalPrice: it.originalTotalPrice ?? snapItem?.originalTotalPrice ?? null,
+          });
           const lineTaxMinor =
             subtotalMinor > 0
-              ? Math.round((taxMinor * lineTotalMinor) / subtotalMinor)
+              ? Math.round((taxMinor * ip.totalPriceMinor) / subtotalMinor)
               : 0;
           return {
             sku: String(it.sku || ""),
@@ -299,10 +382,12 @@ export class BillingDocumentService {
             productNameAr: String(it.productNameAr || it.productNameEn || "منتج"),
             brandName: String(it.brandName || ""),
             sizeLabel: String(it.sizeLabel || ""),
-            quantity: Math.max(1, Number(it.quantity || 1)),
-            unitPrice: fromMinor(unitMinor),
-            totalPrice: fromMinor(lineTotalMinor),
-            taxRatePercent: configuredTaxRate.toFixed(2),
+            quantity: ip.quantity,
+            unitPrice: ip.unitPrice,
+            originalUnitPrice: ip.originalUnitPrice,
+            totalPrice: ip.totalPrice,
+            originalTotalPrice: ip.originalTotalPrice,
+            taxRatePercent: pricing.taxRatePercent,
             taxAmount: fromMinor(lineTaxMinor),
           };
         });
@@ -387,9 +472,23 @@ export class BillingDocumentService {
       totals: {
         subtotal: fromMinor(isCreditNote ? effectiveTotalMinor : subtotalMinor),
         discount: fromMinor(isCreditNote ? 0 : discountMinor),
+        discountCode: isCreditNote ? null : pricing.discountCode,
+        discountLabelEn: isCreditNote ? null : pricing.discountLabelEn,
+        discountLabelAr: isCreditNote ? null : pricing.discountLabelAr,
+        discountType: isCreditNote ? null : pricing.discountType,
+        appliedDiscounts: isCreditNote
+          ? []
+          : pricing.discounts.map((d) => ({
+              code: d.code,
+              labelEn: d.labelEn,
+              labelAr: d.labelAr,
+              type: d.type,
+              amount: d.amount,
+            })),
         shipping: fromMinor(isCreditNote ? 0 : shippingMinor),
         codFee: fromMinor(isCreditNote ? 0 : codFeeMinor),
-        taxRatePercent: configuredTaxRate.toFixed(2),
+        taxRatePercent: pricing.taxRatePercent,
+        taxInclusive: pricing.taxInclusive,
         tax: fromMinor(effectiveTaxMinor),
         total: fromMinor(effectiveTotalMinor),
       },
@@ -694,6 +793,59 @@ export class BillingDocumentService {
       doc,
       buffer: rendered.buffer,
       filename: `Muschio-${doc.documentNumber.replace(/[^A-Za-z0-9_-]/g, "")}.pdf`,
+    };
+  }
+
+  /**
+   * Renders a real, WebView-compatible PDF directly from an enriched order record
+   * (used by /orders/:orderNumber/receipt). Never falsely labels an unpaid/COD order as PAID.
+   */
+  static async renderOrderReceiptPdf(params: {
+    order: any;
+    policy: StorefrontPolicyConfig;
+    locale?: "en" | "ar";
+  }): Promise<{ buffer: Buffer; sha256: string; filename: string; isPaid: boolean }> {
+    const { order, policy } = params;
+    const locale: "en" | "ar" = params.locale === "ar" ? "ar" : "en";
+    const paymentStatus = String(
+      order.paymentStatus || order.payments?.[0]?.status || "INITIATED",
+    ).toUpperCase();
+    const isPaid =
+      paymentStatus === "CAPTURED" ||
+      paymentStatus === "PARTIALLY_REFUNDED" ||
+      paymentStatus === "REFUNDED" ||
+      ["PAID", "FULFILLING", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "REFUNDED"].includes(
+        String(order.status || "").toUpperCase(),
+      );
+    const trnValid = isValidUaeTrn(policy?.companyTrn);
+    const docType: BillingDocumentType = isPaid
+      ? "PAYMENT_RECEIPT"
+      : trnValid
+        ? "TAX_INVOICE"
+        : "ORDER_INVOICE";
+    const cleanNum = String(order.orderNumber || "ORDER").replace(/[^A-Za-z0-9_-]/g, "");
+    const built = this.buildSnapshot({
+      documentType: docType,
+      documentNumber: isPaid ? `RCP-${cleanNum}` : `SUM-${cleanNum}`,
+      order,
+      policy,
+      locale,
+      isTaxCompliantInvoice: trnValid && docType === "TAX_INVOICE",
+      issuedAt: new Date(),
+    });
+    if (built.missingDataReason || !built.snapshot) {
+      throw new ApiError(
+        409,
+        "RECEIPT_UNAVAILABLE",
+        built.missingDataReason || "Order document cannot be generated.",
+      );
+    }
+    const rendered = await renderBillingDocumentPdf(built.snapshot);
+    return {
+      buffer: rendered.buffer,
+      sha256: rendered.sha256,
+      filename: isPaid ? `Muschio-Receipt-${cleanNum}.pdf` : `Muschio-Order-Summary-${cleanNum}.pdf`,
+      isPaid,
     };
   }
 }

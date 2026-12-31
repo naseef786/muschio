@@ -3,9 +3,17 @@
 import React, { useState, useEffect, useCallback, use, useRef } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { StorefrontPolicyConfig } from "@muschio/types";
+import {
+  StorefrontPolicyConfig,
+  computeOrderItemPricing,
+  computeOrderPricingSummary,
+  formatOrderDiscountLabel,
+  formatOrderMoney,
+  formatOrderVatLabel,
+} from "@muschio/types";
 import { muschioApi } from "../../../lib/api";
 import { OrderBillingDocuments } from "../../../components/order-billing-documents";
+import { OrderReceiptActions } from "../../../components/order-receipt-actions";
 import { OrderProgressTracker } from "../../../components/order-progress-tracker";
 import { customerCopy } from "../../../lib/customer-copy";
 import { useSupportChat } from "../../../context/support-context";
@@ -24,8 +32,6 @@ import {
   AlertCircle,
   HelpCircle,
   Activity,
-  Printer,
-  Download,
   RotateCcw,
   X,
   CheckCircle2,
@@ -1127,6 +1133,8 @@ export default function OrderTrackingPage(
                 {orderData.items.map((item: any) => {
                   const itemImage = item.image || "/product-placeholder.svg";
                   const itemSlug = item.slug;
+                  const itemPricing = computeOrderItemPricing(item);
+                  const itemCurrency = String(orderData.currency || "AED").toUpperCase();
 
                   return (
                     <div key={item.id} className="py-4 flex items-center justify-between gap-4">
@@ -1160,43 +1168,115 @@ export default function OrderTrackingPage(
                               c(item.productNameEn, item.productNameAr)
                             )}
                           </h3>
-                          <div className="flex items-center gap-2 text-xs text-neutral-400 mt-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-400 mt-1">
                             <span>{item.sizeLabel || "Standard Flacon"}</span>
                             <span>•</span>
                             <span className="font-mono text-neutral-600 dark:text-neutral-300">
-                              Qty: {item.quantity}
+                              Qty: {itemPricing.quantity}
                             </span>
+                            {itemPricing.unitPriceNumber > 0 && (
+                              <>
+                                <span>•</span>
+                                <span className="font-mono inline-flex items-center gap-1.5 flex-wrap text-neutral-500">
+                                  {itemPricing.isDiscounted && itemPricing.originalUnitPrice && (
+                                    <span className="line-through text-neutral-400">
+                                      {formatOrderMoney(itemPricing.originalUnitPrice, itemCurrency)}
+                                    </span>
+                                  )}
+                                  <span>
+                                    {formatOrderMoney(itemPricing.unitPrice, itemCurrency)} {c("each", "للقطعة")}
+                                  </span>
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
 
-                      <div className="text-end font-mono text-xs sm:text-sm font-semibold text-neutral-900 dark:text-white shrink-0">
-                        <PriceDisplay price={item.totalPrice} locale={locale} size="sm" />
+                      <div className="text-end font-mono text-xs sm:text-sm font-semibold text-neutral-900 dark:text-white shrink-0 flex flex-col items-end gap-0.5">
+                        {itemPricing.isDiscounted && itemPricing.originalTotalPrice && (
+                          <span className="text-xs font-normal line-through text-neutral-400">
+                            {formatOrderMoney(itemPricing.originalTotalPrice, itemCurrency)}
+                          </span>
+                        )}
+                        <PriceDisplay price={itemPricing.totalPriceNumber} locale={locale} size="sm" />
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Support & Total Row */}
-              <div className="pt-4 border-t border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-4 text-xs">
-                <div className="flex items-center gap-2 text-neutral-500">
-                  <ShieldCheck size={16} className="text-neutral-900 dark:text-white shrink-0" />
-                  <span>
-                    {c(
-                      "Order support and return requests are reviewed by our team",
-                      "تتم مراجعة دعم الطلبات وطلبات الإرجاع من قبل فريقنا",
+              {/* Receipt Summary Breakdown */}
+              {(() => {
+                const trackPricing = computeOrderPricingSummary(orderData);
+                return (
+                  <div
+                    data-testid="track-receipt-summary"
+                    className="pt-4 border-t border-neutral-100 dark:border-neutral-800 space-y-2.5 text-xs text-neutral-500"
+                  >
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500 block pb-1">
+                      {c("RECEIPT SUMMARY", "ملخص الإيصال")}
+                    </span>
+                    <div className="flex items-start justify-between gap-3">
+                      <span>{c("Subtotal", "المجموع الفرعي")}</span>
+                      <PriceDisplay price={trackPricing.subtotalNumber} locale={locale} size="sm" />
+                    </div>
+                    {trackPricing.hasDiscount && (
+                      <div
+                        data-testid="track-discount-row"
+                        className="flex items-start justify-between gap-3 text-emerald-700 dark:text-emerald-400"
+                      >
+                        <span>{formatOrderDiscountLabel(trackPricing, locale)}</span>
+                        <span className="font-mono font-medium shrink-0">
+                          {formatOrderMoney(trackPricing.discount, trackPricing.currency, { negative: true })}
+                        </span>
+                      </div>
                     )}
-                  </span>
-                </div>
+                    <div className="flex items-start justify-between gap-3">
+                      <span>{c("Shipping", "الشحن")}</span>
+                      {trackPricing.isFreeShipping ? (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                          {c("Free", "مجاني")}
+                        </span>
+                      ) : (
+                        <PriceDisplay price={trackPricing.shippingNumber} locale={locale} size="sm" />
+                      )}
+                    </div>
+                    {trackPricing.hasCodFee && (
+                      <div className="flex items-start justify-between gap-3">
+                        <span>{c("Cash on Delivery Fee", "رسوم الدفع عند الاستلام")}</span>
+                        <PriceDisplay price={trackPricing.codFeeNumber} locale={locale} size="sm" />
+                      </div>
+                    )}
+                    <div className="flex items-start justify-between gap-3 text-[11px] text-neutral-400">
+                      <span>{formatOrderVatLabel(trackPricing, locale)}</span>
+                      <span className="font-mono shrink-0">
+                        {formatOrderMoney(trackPricing.tax, trackPricing.currency)}
+                      </span>
+                    </div>
+                    <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-2 text-neutral-500">
+                        <ShieldCheck size={16} className="text-neutral-900 dark:text-white shrink-0" />
+                        <span>
+                          {c(
+                            "Order support and return requests are reviewed by our team",
+                            "تتم مراجعة دعم الطلبات وطلبات الإرجاع من قبل فريقنا",
+                          )}
+                        </span>
+                      </div>
 
-                <div className="flex items-baseline gap-2 font-sans">
-                  <span className="text-xs uppercase text-neutral-400 tracking-wider">
-                    {c("Order Total:", "إجمالي الطلب:")}
-                  </span>
-                  <PriceDisplay price={orderData.totalAmount} locale={locale} size="lg" />
-                </div>
-              </div>
+                      <div className="flex items-baseline gap-2 font-sans">
+                        <span className="text-xs uppercase text-neutral-400 tracking-wider">
+                          {trackPricing.isPaid
+                            ? c("Total Paid:", "المجموع المدفوع:")
+                            : c("Order Total:", "إجمالي الطلب:")}
+                        </span>
+                        <PriceDisplay price={trackPricing.totalNumber} locale={locale} size="lg" />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1385,7 +1465,7 @@ export default function OrderTrackingPage(
                   </button>
                 )}
 
-                <div className="w-full">
+                <div className="w-full space-y-2.5">
                   <OrderBillingDocuments
                     orderNumber={orderData.orderNumber}
                     paymentStatus={orderData.paymentStatus}
@@ -1393,26 +1473,16 @@ export default function OrderTrackingPage(
                     locale={locale}
                     accessToken={searchParams.get("access") || searchParams.get("token")}
                   />
+                  <OrderReceiptActions
+                    orderNumber={orderData.orderNumber}
+                    paymentStatus={orderData.paymentStatus}
+                    orderStatus={orderData.status}
+                    paymentMethod={orderData.paymentMethod || (orderData.payments?.[0]?.provider ?? null)}
+                    locale={locale}
+                    accessToken={searchParams.get("access") || searchParams.get("token")}
+                    layout="inline"
+                  />
                 </div>
-
-                <a
-                  href={muschioApi.getOrderReceiptUrl(orderData.orderNumber, { locale, download: true })}
-                  data-testid="track-download-receipt-link"
-                  className="py-2.5 px-4 border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:border-neutral-900 dark:hover:border-white text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
-                >
-                  <Download size={13} />
-                  <span>{c("Download Receipt", "تنزيل الإيصال")}</span>
-                </a>
-
-                <a
-                  href={muschioApi.getOrderReceiptUrl(orderData.orderNumber, { locale })}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-2.5 px-4 border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:border-neutral-900 dark:hover:border-white text-xs font-medium rounded-sm flex items-center gap-2 transition-colors"
-                >
-                  <Printer size={13} />
-                  <span>{c("View & Print Receipt", "عرض وطباعة الإيصال")}</span>
-                </a>
 
                 <button
                   type="button"

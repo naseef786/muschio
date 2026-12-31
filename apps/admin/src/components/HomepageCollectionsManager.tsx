@@ -584,7 +584,7 @@ export function HomepageCollectionsManager({
               </>
             ) : (
               <>
-                <strong>Not configured yet:</strong> Currently the homepage uses legacy featured-collection display. Save this layout to switch to full manual control where new collections stay hidden until you add them here.
+                <strong>Not configured yet:</strong> No collection sections are published on the homepage. Save this layout to enable manual control; new collections stay hidden until you add them here.
               </>
             )}
           </p>

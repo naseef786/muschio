@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Image from "next/image";
 import { ArrowRight, Search } from "lucide-react";
 import { BrandDirectoryConfig } from "@muschio/types";
 import { Link } from "../navigation";
 import { useStorefrontDesign } from "../context/storefront-design-context";
 import { customerCopy } from "../lib/customer-copy";
+import { needsUnoptimizedImage } from "../lib/image-source";
 import { resolveBrandLogo } from "../lib/brand-logos";
 import { getBrandStory } from "../lib/brand-stories";
 import {
@@ -118,26 +120,30 @@ function BrandDirectoryCard({
     >
       {hasValidImage && (
         <div className={`relative w-full ${imageRatioClass} bg-luxury-surface2 overflow-hidden rounded-sm mb-1`}>
-          <img
+          <Image
             src={brand.heroImageUrl!.trim()}
             alt=""
-            loading="lazy"
+            fill
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+            unoptimized={needsUnoptimizedImage(brand.heroImageUrl!.trim())}
             onError={() => setImageFailed(true)}
-            className="w-full h-full object-cover object-center motion-safe:transition-transform motion-safe:group-hover:scale-[1.03]"
+            className="object-cover object-center motion-safe:transition-transform motion-safe:group-hover:scale-[1.03]"
           />
         </div>
       )}
 
       <div className={`flex items-center justify-between gap-3 w-full ${config.nameAlignment === "center" ? "flex-col" : ""}`}>
         <div className={`flex flex-1 items-center gap-3 min-w-0 ${config.nameAlignment === "center" ? "justify-center flex-col w-full" : ""}`}>
-          {hasValidLogo && (
+          {hasValidLogo && logo && (
             <span className={`flex shrink-0 items-center ${logoSlotClass} ${showName && config.nameAlignment !== "center" ? "max-w-[38%]" : "max-w-full justify-center"}`}>
-              <img
+              <Image
                 key={logo}
                 src={logo}
                 alt=""
-                loading="lazy"
-                decoding="async"
+                width={160}
+                height={64}
+                sizes="160px"
+                unoptimized={needsUnoptimizedImage(logo)}
                 onError={() => logoFailed || !brand.logoUrl ? setBundledLogoFailed(true) : setLogoFailed(true)}
                 className="brand-directory-logo max-h-full w-auto object-contain"
               />

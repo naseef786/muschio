@@ -591,7 +591,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
     try {
       const token = getStoredAdminToken();
       if (!token) throw new Error("Sign in again to view the receipt.");
-      const response = await fetch(`/api/v1/orders/${encodeURIComponent(orderNum)}/receipt?locale=en`, {
+      const response = await fetch(`/api/v1/orders/${encodeURIComponent(orderNum)}/receipt?locale=en&format=html`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       });

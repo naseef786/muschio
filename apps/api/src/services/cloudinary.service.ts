@@ -48,6 +48,24 @@ const ARABIC_TRANSLIT: Record<string, string> = {
 export class CloudinaryService {
   private static uploadLocks = new Map<string, Promise<unknown>>();
 
+  /** Normalize operator-provided folder names into safe Cloudinary path segments. */
+  static normalizeFolder(rawFolder = "muschio/general"): string {
+    const normalized = rawFolder
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/&/g, " and ")
+      .split(/[\\/]+/)
+      .map((segment) => segment
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/-+/g, "-")
+        .replace(/^-+|-+$/g, ""))
+      .filter(Boolean)
+      .join("/");
+    return normalized || "muschio/general";
+  }
+
   private static assertWritesAllowed() {
     if (applicationEnvironment() !== "production" && process.env.CLOUDINARY_WRITES_ENABLED !== "true") {
       throw new ApiError(403, "MEDIA_WRITES_DISABLED", "Media writes are disabled outside production");
@@ -119,7 +137,7 @@ export class CloudinaryService {
 
   static async uploadImage(options: CloudinaryUploadOptions): Promise<CloudinaryUploadResult> {
     this.assertWritesAllowed();
-    const folder = options.folder || "muschio/general";
+    const folder = this.normalizeFolder(options.folder || "muschio/general");
     const derivedPublicId =
       options.publicId || (options.fileName ? this.sanitizePublicId(options.fileName) : undefined);
     const shouldSerialize = Boolean(derivedPublicId && !options.publicId && options.overwrite !== true);
@@ -257,7 +275,7 @@ export class CloudinaryService {
       type: "upload",
       max_results: String(Math.min(Math.max(options.maxResults || 40, 1), 100)),
     });
-    if (options.prefix) params.set("prefix", options.prefix);
+    if (options.prefix) params.set("prefix", this.normalizeFolder(options.prefix));
     if (options.nextCursor) params.set("next_cursor", options.nextCursor);
 
     const auth = Buffer.from(`${apiKey}:${apiSecret}`).toString("base64");
@@ -289,6 +307,7 @@ export class CloudinaryService {
   static generateSignature(folder = "muschio/uploads") {
     this.assertWritesAllowed();
     const { cloudName, apiKey, apiSecret } = this.getCredentials();
+    folder = this.normalizeFolder(folder);
     const timestamp = Math.round(Date.now() / 1000);
 
     const paramsToSign = `folder=${folder}&timestamp=${timestamp}${apiSecret}`;

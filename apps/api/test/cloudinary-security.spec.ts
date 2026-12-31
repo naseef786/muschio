@@ -31,6 +31,13 @@ describe("Cloudinary credential security", () => {
     expect(result.signature).toMatch(/^[a-f0-9]{40}$/);
   });
 
+  it("normalizes special characters in operator-provided brand folders", () => {
+    expect(CloudinaryService.normalizeFolder("combined images for muschio/D&G")).toBe(
+      "combined-images-for-muschio/d-and-g",
+    );
+    expect(CloudinaryService.normalizeFolder("Goldfield & Banks")).toBe("goldfield-and-banks");
+  });
+
   it("blocks media writes in local mode by default", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("CLOUDINARY_WRITES_ENABLED", "false");

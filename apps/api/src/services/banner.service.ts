@@ -7,6 +7,10 @@ import {
   GlobalHeroDesignSchema,
   HeroSectionConfigSchema,
   HomepageSectionBaseConfigSchema,
+  BannerAdminInputSchema,
+  BannerCreateInputSchema,
+  HomepageSectionReorderSchema,
+  HomepageSectionUpsertSchema,
   HousesSectionConfigSchema,
   TrustSectionConfigSchema,
   type BannerContentLayout,
@@ -19,6 +23,14 @@ function validateBannerContent(data: unknown) {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new ApiError(400, "VALIDATION_ERROR", issue?.message || "Invalid banner content layout.");
+  }
+}
+
+function validateBannerInput(data: unknown, mode: "create" | "update") {
+  const parsed = (mode === "create" ? BannerCreateInputSchema : BannerAdminInputSchema).safeParse(data);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new ApiError(400, "VALIDATION_ERROR", issue?.message || "Invalid banner input.");
   }
 }
 
@@ -357,6 +369,7 @@ export class BannerService {
     showOnMobile?: boolean;
     showOnDesktop?: boolean;
   }) {
+    validateBannerInput(data, "create");
     const layoutFields = pickLayoutFields(data as Record<string, any>);
     validateBannerContent(layoutFields);
     return prisma.$transaction(async (tx) => {
@@ -423,6 +436,7 @@ export class BannerService {
       showOnDesktop: boolean;
     }>,
   ) {
+    validateBannerInput(data, "update");
     const layoutFields = pickLayoutFields(data as Record<string, any>);
     validateBannerContent(layoutFields);
     const updateData = pickBannerColumns(data as Record<string, any>);
@@ -493,6 +507,12 @@ export class BannerService {
     isVisible?: boolean;
     config?: any;
   }) {
+    const parsedInput = HomepageSectionUpsertSchema.safeParse(data);
+    if (!parsedInput.success) {
+      const issue = parsedInput.error.issues[0];
+      throw new ApiError(400, "VALIDATION_ERROR", issue?.message || "Invalid homepage section input.");
+    }
+    data = parsedInput.data as typeof data;
     if (data.config !== undefined) {
       const schema =
         data.sectionType === "HERO_BANNER"
@@ -553,6 +573,11 @@ export class BannerService {
   static async reorderSections(
     ordering: { sectionType: HomepageSectionType; sortOrder: number }[],
   ) {
+    const parsed = HomepageSectionReorderSchema.safeParse({ ordering });
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new ApiError(400, "VALIDATION_ERROR", issue?.message || "Invalid homepage section ordering.");
+    }
     await prisma.$transaction(
       ordering.map(({ sectionType, sortOrder }) =>
         prisma.homepageSection.updateMany({

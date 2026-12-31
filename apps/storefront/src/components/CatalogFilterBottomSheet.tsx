@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useEffect, useMemo, useState, useRef } from "react";
+import Image from "next/image";
 import { Check, ChevronDown, RotateCcw, Search, X } from "lucide-react";
 import { customerCopy } from "../lib/customer-copy";
+import { needsUnoptimizedImage } from "../lib/image-source";
 
 export type CatalogAvailabilityFilter = "all" | "in_stock" | "out_of_stock";
 
@@ -21,6 +23,12 @@ export interface CatalogSortOption {
   value: string;
   labelEn: string;
   labelAr: string;
+}
+
+export interface CatalogBrandTypeOption {
+  type: "NICHE" | "DESIGNER";
+  brandCount?: number;
+  productCount?: number;
 }
 
 interface CatalogFilterBottomSheetProps {
@@ -48,6 +56,7 @@ interface CatalogFilterBottomSheetProps {
   // House Type
   brandType?: string | null;
   onBrandTypeChange?: (value: string | null) => void;
+  brandTypeOptions?: CatalogBrandTypeOption[];
   // Family
   families: CatalogFilterOption[];
   selectedFamily: string;
@@ -175,11 +184,13 @@ function ScentProfileFilterSection({
                       active ? "border-white/25" : "border-luxury-border"
                     }`}
                   >
-                    <img
+                    <Image
                       src={prof.imageUrl}
                       alt=""
-                      loading="lazy"
-                      className="h-full w-full object-cover"
+                      fill
+                      sizes="24px"
+                      unoptimized={needsUnoptimizedImage(prof.imageUrl)}
+                      className="object-cover"
                     />
                   </span>
                 ) : (
@@ -284,6 +295,7 @@ export function CatalogFilterBottomSheet({
   highestPrice,
   brandType,
   onBrandTypeChange,
+  brandTypeOptions = [{ type: "NICHE" }, { type: "DESIGNER" }],
   families,
   selectedFamily,
   onFamilyChange,
@@ -552,8 +564,10 @@ export function CatalogFilterBottomSheet({
               <div className="flex flex-wrap gap-2">
                 {[
                   { label: c("All Brands", "كل الدور"), value: null },
-                  { label: c("Niche Fragrances", "عطور نيش"), value: "NICHE" },
-                  { label: c("Designer Fragrances", "عطور ديزاينر"), value: "DESIGNER" },
+                  ...brandTypeOptions.map((option) => ({
+                    label: option.type === "NICHE" ? c("Niche Fragrances", "عطور نيش") : c("Designer Fragrances", "عطور ديزاينر"),
+                    value: option.type,
+                  })),
                 ].map((opt) => {
                   const active = brandType === opt.value;
                   return (

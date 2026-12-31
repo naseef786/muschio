@@ -129,11 +129,11 @@ export function CampaignBannerView({
   banner,
   variant,
   locale,
-  usePrimaryHeading = false,
+  priorityImage = false,
   fillSlide = false,
-  defaultCtaEn = "Explore Now",
-  defaultCtaAr = "استكشف الآن",
-  defaultCtaUrl = "/shop",
+  defaultCtaEn,
+  defaultCtaAr,
+  defaultCtaUrl,
   fallbackEyebrowEn = "",
   fallbackEyebrowAr = "",
   outerClassName = "",
@@ -143,7 +143,7 @@ export function CampaignBannerView({
   banner: CampaignBannerData;
   variant: "desktop" | "mobile";
   locale: "en" | "ar";
-  usePrimaryHeading?: boolean;
+  priorityImage?: boolean;
   fillSlide?: boolean;
   defaultCtaEn?: string;
   defaultCtaAr?: string;
@@ -179,10 +179,10 @@ export function CampaignBannerView({
     ? c(banner.overlayLabelEn || "", banner.overlayLabelAr || "")
     : "";
 
-  const ctaText = c(banner.ctaTextEn || defaultCtaEn, banner.ctaTextAr || defaultCtaAr);
-  const ctaUrl = banner.ctaUrl || defaultCtaUrl;
+  const ctaText = c(banner.ctaTextEn || defaultCtaEn || "", banner.ctaTextAr || defaultCtaAr || "");
+  const ctaUrl = banner.ctaUrl || defaultCtaUrl || "";
   const secCtaText = c(banner.secondaryCtaTextEn || "", banner.secondaryCtaTextAr || "");
-  const secCtaUrl = banner.secondaryCtaUrl || "/discover/ai";
+  const secCtaUrl = banner.secondaryCtaUrl || "";
   const bannerLinkUrl = (banner.bannerLinkUrl || "").trim();
 
   const layoutMode = banner.contentLayout ?? "SPLIT";
@@ -193,7 +193,6 @@ export function CampaignBannerView({
   const mobileImgPos = banner.mobileImagePosition === "TOP" ? "TOP" : "BOTTOM";
   const desktopImgPos = banner.desktopImagePosition === "LEFT" ? "LEFT" : "RIGHT";
   const trackImage = variant === "mobile" ? banner.mobileImageUrl || banner.imageUrl : banner.imageUrl;
-  const HeadingTag = usePrimaryHeading ? "h1" : "h2";
 
   const borderRadius = banner.borderRadius ?? "NONE";
   const surfaceTone = banner.surfaceTone ?? "DEFAULT";
@@ -216,17 +215,17 @@ export function CampaignBannerView({
 
   const primaryPlacement = resolveBannerButtonPlacement(banner, "primary");
   const secondaryPlacement = resolveBannerButtonPlacement(banner, "secondary");
-  const hasVisiblePrimary = primaryPlacement !== "HIDDEN" && Boolean(ctaText);
-  const hasVisibleSecondary = secondaryPlacement !== "HIDDEN" && Boolean(secCtaText);
+  const hasVisiblePrimary = primaryPlacement !== "HIDDEN" && Boolean(ctaText && ctaUrl);
+  const hasVisibleSecondary = secondaryPlacement !== "HIDDEN" && Boolean(secCtaText && secCtaUrl);
   const hasAnyVisibleButton = hasVisiblePrimary || hasVisibleSecondary;
 
   const hasCopy = Boolean(
     eyebrow ||
-    showHeadline ||
+    (showHeadline && Boolean(titleMain || titleEm)) ||
     subtitle ||
     (stacked && overlayLabel) ||
-    primaryPlacement === "COPY" ||
-    (secCtaText && secondaryPlacement === "COPY"),
+    (primaryPlacement === "COPY" && hasVisiblePrimary) ||
+    (hasVisibleSecondary && secondaryPlacement === "COPY"),
   );
 
   const isDarkCopyContext = stacked
@@ -404,9 +403,6 @@ export function CampaignBannerView({
       )}
 
       <div className={fillSlide ? `${gridClass} grow` : gridClass}>
-        {!showHeadline && usePrimaryHeading && (
-          <h1 className="sr-only">{rawTitle.replace("|", " ")}</h1>
-        )}
         {hasCopy && (
           <div className={`flex flex-col justify-center ${stacked ? copyColumnClass : `relative z-20 ${copyColumnClass}`}`}>
             {eyebrow && (
@@ -421,7 +417,7 @@ export function CampaignBannerView({
               </span>
             )}
             {showHeadline && (
-              <HeadingTag
+              <h2
                 className={`font-serif font-normal leading-[1.06] ${HEADLINE_CLASSES[headlineSize]} ${
                   stacked || surfaceTone === "DARK" ? "text-inherit" : "text-luxury-text"
                 }`}
@@ -429,7 +425,7 @@ export function CampaignBannerView({
                 {titleMain}
                 {titleEm ? " " : ""}
                 {titleEm && <em className="italic font-serif">{titleEm}</em>}
-              </HeadingTag>
+              </h2>
             )}
             {subtitle && (
               <p
@@ -460,7 +456,7 @@ export function CampaignBannerView({
               src={trackImage}
               alt={rawTitle.replace("|", " ")}
               fill
-              priority={variant === "desktop" && usePrimaryHeading}
+              priority={priorityImage}
               unoptimized={unoptimized}
               draggable={false}
               sizes={variant === "mobile" || stacked || textAbove || textBelow || !hasCopy ? "100vw" : "60vw"}

@@ -201,7 +201,12 @@ export default async function ProductPage(
   const commercial = bottles.length ? bottles : product.variants;
   const defaultVariant = selectInitialProductVariant(commercial);
   const firstVariantPrice = defaultVariant?.price || 0;
-  const inStock = Boolean(defaultVariant && defaultVariant.stockQuantity > 0);
+  const commercialPrices = commercial
+    .map((v) => Number(v.price || 0))
+    .filter((p) => Number.isFinite(p) && p > 0);
+  const lowPrice = commercialPrices.length ? Math.min(...commercialPrices) : undefined;
+  const highPrice = commercialPrices.length ? Math.max(...commercialPrices) : undefined;
+  const inStock = commercial.some((v) => (v.stockQuantity ?? 0) > 0);
 
   const productJsonLd = generateProductJsonLd(
     {
@@ -212,6 +217,9 @@ export default async function ProductPage(
       images: images.filter((img: string) => !img.includes("placeholder")),
       sku: defaultVariant?.sku || product.slug,
       price: firstVariantPrice,
+      lowPrice,
+      highPrice,
+      offerCount: commercialPrices.length,
       currency: "AED",
       concentration: product.concentration,
       countryOfOrigin: product.origin,

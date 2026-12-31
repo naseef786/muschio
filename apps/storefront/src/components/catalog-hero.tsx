@@ -89,13 +89,13 @@ export function CatalogHero({ product, locale, config }: {
   const ctaText =
     config?.ctaTextEn || config?.ctaTextAr
       ? c(config.ctaTextEn || "", config.ctaTextAr || "")
-      : c("View fragrance", "عرض العطر");
-  const ctaUrl = config?.ctaUrl?.trim() || `/product/${product.slug}`;
+      : "";
+  const ctaUrl = config?.ctaUrl?.trim() || "";
   const secondaryCtaText =
     config?.secondaryCtaTextEn || config?.secondaryCtaTextAr
       ? c(config.secondaryCtaTextEn || "", config.secondaryCtaTextAr || "")
-      : c("Shop all fragrances", "تسوق جميع العطور");
-  const secondaryCtaUrl = config?.secondaryCtaUrl?.trim() || "/shop";
+      : "";
+  const secondaryCtaUrl = config?.secondaryCtaUrl?.trim() || "";
   const primaryExternal = /^(https?:)?\/\//i.test(ctaUrl);
   const btnRadius = BUTTON_RADIUS_CLASSES[borderRadius];
 
@@ -122,8 +122,8 @@ export function CatalogHero({ product, locale, config }: {
               {subtitle}
             </p>
           )}
-          <div className="mt-2 flex flex-wrap items-center gap-4">
-            <Link
+          {((ctaText && ctaUrl) || (secondaryCtaText && secondaryCtaUrl)) && <div className="mt-2 flex flex-wrap items-center gap-4">
+            {ctaText && ctaUrl && <Link
               href={ctaUrl}
               className={`inline-flex min-h-12 items-center justify-center gap-2.5 px-7 py-3 text-xs font-medium uppercase tracking-[0.12em] transition-colors ${btnRadius} ${
                 isDark
@@ -137,7 +137,7 @@ export function CatalogHero({ product, locale, config }: {
               ) : (
                 <ArrowRight size={16} className="shrink-0 rtl:-scale-x-100" aria-hidden="true" />
               )}
-            </Link>
+            </Link>}
             {secondaryCtaText && secondaryCtaUrl && (
               <Link
                 href={secondaryCtaUrl}
@@ -146,7 +146,7 @@ export function CatalogHero({ product, locale, config }: {
                 {secondaryCtaText}
               </Link>
             )}
-          </div>
+          </div>}
         </div>
         {product.image && (
           <div

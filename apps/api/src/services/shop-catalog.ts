@@ -3,17 +3,20 @@ import { prisma } from "../prisma";
 
 export const SHOP_PAGE_SIZE = 12;
 export type ShopParams = Record<string, string | string[] | undefined>;
+export type CatalogBrandType = "NICHE" | "DESIGNER";
 
 export function readShopFilters(params: ShopParams) {
   const value = (key: string) =>
     typeof params[key] === "string" ? params[key].trim().slice(0, 160) : "";
   const money = (key: string) => /^\d{1,8}(\.\d{1,2})?$/.test(value(key)) ? value(key) : "";
   const sort = value("sort");
+  const requestedBrandType = value("brandType");
   const requestedAvailability = value("availability");
   const availability: "all" | "in_stock" | "out_of_stock" =
     requestedAvailability === "in_stock" || requestedAvailability === "out_of_stock" ? requestedAvailability : "all";
   return {
-    search: value("search"), brand: value("brand"), brandType: value("brandType"),
+    search: value("search"), brand: value("brand"),
+    brandType: requestedBrandType === "NICHE" || requestedBrandType === "DESIGNER" ? requestedBrandType : "",
     family: value("family"), profile: value("profile") || value("scentProfile"),
     tag: value("tag") || value("tagSlug"), collection: value("collection"),
     deal: ["1", "true"].includes(value("deal")),
@@ -44,6 +47,7 @@ export type ShopCatalogPage = {
   outOfStockCount: number;
   highestPrice: number;
   brands: { slug: string; name: string }[];
+  brandTypes: { type: CatalogBrandType; brandCount: number; productCount: number }[];
   families: Option[];
   profiles: Option[];
   tags: Option[];
@@ -133,6 +137,19 @@ export async function getShopCatalogPage(filters: ShopFilters, locale: "ar" | "e
       (SELECT COALESCE(jsonb_agg(to_jsonb(cards) ORDER BY ${order}), '[]'::jsonb) FROM cards) AS products,
       (SELECT COALESCE(jsonb_agg(jsonb_build_object('slug', b.slug, 'name', b.name) ORDER BY b.name), '[]'::jsonb)
         FROM "Brand" b WHERE EXISTS (SELECT 1 FROM "Product" p WHERE p."brandId" = b.id AND p."isPublished")) AS brands,
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+          'type', brand_type.type,
+          'brandCount', brand_type."brandCount",
+          'productCount', brand_type."productCount"
+        ) ORDER BY brand_type.type), '[]'::jsonb)
+        FROM (
+          SELECT b.type,
+            count(DISTINCT b.id)::int AS "brandCount",
+            count(p.id)::int AS "productCount"
+          FROM "Brand" b
+          JOIN "Product" p ON p."brandId" = b.id AND p."isPublished"
+          GROUP BY b.type
+        ) brand_type) AS "brandTypes",
       (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'slug', slug, 'nameEn', "nameEn", 'nameAr', "nameAr")
         ORDER BY "nameEn"), '[]'::jsonb) FROM "ScentFamily") AS families,
       (SELECT COALESCE(jsonb_agg(jsonb_build_object(

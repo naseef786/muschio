@@ -30,7 +30,6 @@ export function Footer({
         "Haute Parfumerie": "Luxury Fragrance",
         "All Fragrances": "Shop All Fragrances",
         "Haute Niche Extraits": "Niche Fragrances",
-        "Designer Privé": "Designer Fragrances",
         "5 x 2ml Discovery Sets": "Sample Sets",
         "Olfactory Notes Library": "Scent Notes",
         "AI Scent Sommelier": "Scent Finder",

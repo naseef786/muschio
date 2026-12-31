@@ -11,6 +11,13 @@
  */
 
 import nodemailer, { Transporter } from "nodemailer";
+import {
+  computeOrderItemPricing,
+  computeOrderPricingSummary,
+  formatOrderDiscountLabel,
+  formatOrderMoney,
+  formatOrderVatLabel,
+} from "@muschio/types";
 import { applicationEnvironment } from "../config/runtime-env";
 import { renderBrandedEmail, escapeEmailHtml, emailLogoUrl, emailSiteUrl, emailDetails, emailParagraph, emailButton, type BrandedEmailOptions } from "./email-template";
 
@@ -360,28 +367,69 @@ export class EmailService {
     if (!items?.length) return "";
     const e = this.escapeHtml;
     return `<table width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:8px 0 24px;table-layout:fixed;">
-      <thead><tr><th scope="col" style="padding:12px 0;text-align:left;border-bottom:1px solid #dedede;font-size:13px;color:#666;">Items</th><th scope="col" style="width:30%;padding:12px 0;text-align:right;border-bottom:1px solid #dedede;font-size:13px;color:#666;">Amount</th></tr></thead><tbody>${items.map((item: any) => `<tr>
+      <thead><tr><th scope="col" style="padding:12px 0;text-align:left;border-bottom:1px solid #dedede;font-size:13px;color:#666;">Items</th><th scope="col" style="width:34%;padding:12px 0;text-align:right;border-bottom:1px solid #dedede;font-size:13px;color:#666;">Amount</th></tr></thead><tbody>${items.map((item: any) => {
+      const ip = computeOrderItemPricing(item);
+      const origHtml = ip.isDiscounted && ip.originalTotalPrice
+        ? `<p style="margin:0 0 2px;font-size:12px;color:#737373;text-decoration:line-through;">${e(formatOrderMoney(ip.originalTotalPrice, currency))}</p>`
+        : "";
+      return `<tr>
       <td style="padding:16px 12px 16px 0;border-bottom:1px solid #ededed;vertical-align:top;overflow-wrap:anywhere;">
       ${item.brandName ? `<p style="margin:0 0 4px;font-size:12px;color:#666;">${e(item.brandName)}</p>` : ""}
       <p style="margin:0;font-size:15px;line-height:1.5;font-weight:600;color:#171717;">${e(item.productNameEn || item.nameEn || "Item")}</p>
-      <p style="margin:5px 0 0;font-size:13px;line-height:1.5;color:#666;">${e(item.sizeLabel || item.sizeLabelEn || "")} · Qty ${e(item.quantity ?? 1)}</p></td>
-      <td style="padding:16px 0;text-align:right;vertical-align:top;border-bottom:1px solid #ededed;font-size:14px;line-height:1.5;overflow-wrap:anywhere;">${e(item.totalPrice != null ? this.money(item.totalPrice, currency) : `${this.money(item.unitPrice, currency)} each`)}</td></tr>`).join("")}</tbody></table>`;
+      <p style="margin:5px 0 0;font-size:13px;line-height:1.5;color:#666;">${e(item.sizeLabel || item.sizeLabelEn || "")} · Qty ${e(ip.quantity)}</p></td>
+      <td style="padding:16px 0;text-align:right;vertical-align:top;border-bottom:1px solid #ededed;font-size:14px;line-height:1.5;overflow-wrap:anywhere;">${origHtml}${e(formatOrderMoney(ip.totalPrice, currency))}</td></tr>`;
+    }).join("")}</tbody></table>`;
   }
 
   public static async sendOrderConfirmation(order: any) {
     const recipient = order.guestEmail || order.customer?.email || order.shippingAddress?.email;
     if (!recipient) return { success: false, error: "No recipient email" };
-    const currency = order.currency || "AED";
+    const pricing = computeOrderPricingSummary(order);
+    const currency = pricing.currency;
     const name = order.shippingAddress?.fullName || order.customer?.name || "there";
     const address = order.shippingAddress || {};
     const deliveryAddress = [address.fullName, address.addressLine1, address.addressLine2,
       address.city, address.emirateState, address.countryCode, address.phone].filter(Boolean).join("\n");
-    const totals: Array<[string, unknown]> = [];
-    if (order.subtotal != null) totals.push(["Subtotal", this.money(order.subtotal, currency)]);
-    if (Number(order.discountAmount) > 0) totals.push(["Discount", this.money(order.discountAmount, currency)]);
-    if (order.shippingAmount != null) totals.push(["Shipping", Number(order.shippingAmount) === 0 ? "Free" : this.money(order.shippingAmount, currency)]);
-    if (order.taxAmount != null) totals.push(["VAT (included)", this.money(order.taxAmount, currency)]);
-    totals.push(["Total", this.money(order.totalAmount, currency)]);
+    const totals: Array<[string, unknown]> = [
+      ["Subtotal", this.money(pricing.subtotal, currency)],
+    ];
+    if (pricing.hasDiscount) {
+      if (pricing.discounts.length > 1) {
+        for (const d of pricing.discounts) {
+          if (d.amountMinor > 0) {
+            totals.push([
+              formatOrderDiscountLabel(
+                {
+                  discountCode: d.code,
+                  discountLabelEn: d.labelEn,
+                  discountLabelAr: d.labelAr,
+                  discountType: d.type,
+                },
+                "en",
+              ),
+              `-${this.money(d.amount, currency)}`,
+            ]);
+          }
+        }
+      } else {
+        totals.push([
+          formatOrderDiscountLabel(pricing, "en"),
+          `-${this.money(pricing.discount, currency)}`,
+        ]);
+      }
+    }
+    totals.push([
+      "Shipping",
+      pricing.isFreeShipping ? "Free" : this.money(pricing.shipping, currency),
+    ]);
+    if (pricing.hasCodFee) {
+      totals.push(["COD Service Fee", this.money(pricing.codFee, currency)]);
+    }
+    totals.push([formatOrderVatLabel(pricing, "en"), this.money(pricing.tax, currency)]);
+    totals.push([
+      pricing.isPaid ? "Total Paid" : pricing.isCod ? "Due on Delivery" : "Total",
+      this.money(pricing.total, currency),
+    ]);
     const trackUrl = order.trackingUrl || order.confirmationUrl || `${emailSiteUrl()}/en/track?order=${encodeURIComponent(order.orderNumber || "")}`;
     const html = this.renderBrandedEmail({ title: "Thanks for your order", category: "Order confirmation",
       preview: `We received your order ${order.orderNumber || ""}.`, bodyHtml:

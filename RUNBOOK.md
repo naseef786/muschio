@@ -20,6 +20,35 @@ pnpm --filter @muschio/api prisma:generate
 ```
 Existing ignored local files may still point to a shared database. **Do not run `prisma:seed`, `prisma:push`, a reset, or a migration against it.** The main seed now refuses any non-local database and requires an explicit destructive-seed flag. Review [environment management](./docs/ENVIRONMENT_MANAGEMENT.md) before testing commerce workflows.
 
+### Homepage CMS winter fixture
+
+The homepage introduction appears even when the CMS has no published sections or collections. The CMS controls which campaigns and collections appear below it. To prepare a local/dev winter merchandising preview, upload four approved images through Admin → Banners, then run the guarded fixture against an explicitly local/dev database:
+
+```powershell
+$env:APP_ENV = "local"
+$env:MUSCHIO_HOMEPAGE_FIXTURE_CONFIRM = "LOCAL_DEV_ONLY"
+$env:MUSCHIO_WINTER_IMAGE_1 = "https://res.cloudinary.com/<cloud>/image/upload/<asset-1>"
+$env:MUSCHIO_WINTER_IMAGE_2 = "https://res.cloudinary.com/<cloud>/image/upload/<asset-2>"
+$env:MUSCHIO_WINTER_IMAGE_3 = "https://res.cloudinary.com/<cloud>/image/upload/<asset-3>"
+$env:MUSCHIO_WINTER_IMAGE_4 = "https://res.cloudinary.com/<cloud>/image/upload/<asset-4>"
+pnpm --filter @muschio/api homepage:seed-winter
+```
+
+The fixture refuses preview/production modes, requires existing Cloudinary HTTPS URLs, selects already-published products, creates the winter collection and assignments, publishes four CMS banners and four sections, and saves the homepage collection configuration. It performs no Cloudinary upload, production write, deployment, or external service mutation.
+
+### Product image migration
+
+The product-image migration is deterministic and idempotent. It matches local archive files to products by normalized brand and product name, reuses existing assets by their generated public IDs, and updates Supabase in verified batches of 25. It never clears unmatched products and never overwrites or deletes Cloudinary assets.
+
+```powershell
+pnpm --filter @muschio/api media:migrate-products --source="D:/Muschio/combined images for muschio"
+pnpm --filter @muschio/api media:migrate-products --source="D:/Muschio/combined images for muschio" --apply
+```
+
+Run the dry run first. The apply command only uploads a missing deterministic asset when `CLOUDINARY_WRITES_ENABLED=true`; otherwise it fails closed. Review the reported unmatched and ambiguous products before any follow-up mapping. After apply, verify the `DATABASE_BATCH_VERIFIED` lines and query Supabase for old-account versus new-account URL counts.
+
+For manual corrections, open **Admin → Products → Edit Product** and update the photo gallery. **Update Product** saves the gallery on its own when the photos are the only edited fields. The first photo is the storefront cover. Reopen the editor to verify the saved order, then use **View Storefront Page** to check the customer view.
+
 ### Supabase connection setup
 
 The API and server-side storefront use Prisma against the same Supabase PostgreSQL database. Configure `DATABASE_URL` with the Supabase transaction pooler (port 6543, `pgbouncer=true`, `sslmode=require`) for runtime traffic. Configure `DIRECT_URL` with the session pooler (port 5432) for Prisma migration tooling; a direct URL also works where IPv6 is available. Copy the exact hosts and usernames from the Supabase project Connect dialog. Keep both values private and set them separately in each deployed service. Replace any stale database URLs in ignored local files before using `pnpm env:prepare`, which preserves existing secret values.
@@ -105,7 +134,7 @@ Shop pagination has crawlable numbered links and its own canonical URLs; filtere
 
 Run `node scripts/audit-seo.mjs https://www.muschio.ae` after rollout to repeat the read-only crawl. Automated tests cover metadata, indexing rules, input validation, URL history, note matching, structured data and sitemap outages. Search Console coverage, search snippets and rankings require a separate check after search engines recrawl the deployment.
 
-The home page keeps one page-level H1 while CMS hero headlines use H2. Discovery sets render the current published offer and sample names in the initial HTML; the client refreshes availability before purchase, and the API validates the set when it is added to the bag. Check both locales for exactly one H1 in the rendered HTML after deployment.
+Each localized homepage has one visible H1 and a page-specific browser title, description, and social preview. CMS campaign headlines use H2 on both mobile and desktop. Check the rendered `/en` and `/ar` pages for one H1, a title that names Muschio once, a canonical URL for the current locale, and reciprocal language links. Discovery sets render the current published offer and sample names in the initial HTML. The client refreshes availability before purchase, and the API validates the set when it is added to the bag.
 
 ### Admin count semantics
 
@@ -124,6 +153,8 @@ Product-image smoke check: product cards and the product-detail image use matchi
 On mobile product details, a vertical drag starting on the main image must scroll the page, while a horizontal swipe can change gallery images when enabled. The thumbnail strip below the image is hidden on mobile and remains available on desktop. The floating rounded action dock is hidden below the desktop breakpoint.
 
 Home offer-card smoke check: discounted products use the shared product-card image controls and pricing layout.
+
+Shopping bag smoke check: on a phone, open the bag from the header or by adding a product. Press Back and confirm the drawer closes, scrolling resumes, and the current page stays in place. Press Forward to reopen the drawer. Check that the close button and backdrop dismiss it in one step, and that Back after following a drawer link returns to the original page with the drawer closed. Repeat in English and Arabic.
 
 ```powershell
 # Run linting across all monorepo workspaces

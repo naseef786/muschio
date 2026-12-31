@@ -1,8 +1,14 @@
 import { prisma } from "@muschio/api";
 import type { Prisma } from "@prisma/client";
 import { cache } from "react";
-import { productToCollectionCard } from "./collections";
+import { productToCollectionCard, productToFilterableItem } from "./collections";
 import { safeImageSource } from "./image-source";
+import {
+  filterAndSortCollectionProducts,
+  type CollectionProductFilters,
+} from "./collection-filters";
+
+const serverCache = typeof cache === "function" ? cache : <T extends (...args: any[]) => any>(fn: T) => fn;
 
 // These collections reflect catalog flags and brand types maintained in Admin.
 const definitions = [
@@ -19,7 +25,7 @@ export function curatedCollection(slug: string) {
   return definitions.find((entry) => entry.slug === slug);
 }
 
-export const getCuratedDirectory = cache(async () => {
+export const getCuratedDirectory = serverCache(async () => {
   const entries = await Promise.all(definitions.map(async (entry) => {
     const where = { ...entry.where, isPublished: true };
     const [count, imageProducts] = await Promise.all([
@@ -59,4 +65,30 @@ export async function getCuratedProducts(slug: string, page: number, pageSize: n
     include: { brand: true, variants: { include: { inventory: true }, orderBy: { price: "asc" } } },
   });
   return { total, products: rows.map(productToCollectionCard) };
+}
+
+export async function getFilteredCuratedProducts(
+  slug: string,
+  filters: CollectionProductFilters,
+  pageSize: number,
+) {
+  const entry = curatedCollection(slug);
+  if (!entry) {
+    return filterAndSortCollectionProducts(
+      [] as ReturnType<typeof productToFilterableItem>[],
+      filters,
+      pageSize,
+    );
+  }
+  const rows = await prisma.product.findMany({
+    where: { ...entry.where, isPublished: true },
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    include: {
+      brand: true,
+      scentFamily: true,
+      variants: { include: { inventory: true }, orderBy: { price: "asc" } },
+    },
+  });
+  const items = rows.map(productToFilterableItem);
+  return filterAndSortCollectionProducts(items, filters, pageSize);
 }

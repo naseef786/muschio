@@ -925,11 +925,57 @@ router.get("/orders/:orderNumber/receipt", async (req, res, next) => {
       SettingsService.getPolicySettings(),
     ]);
     const locale = req.query.locale === "ar" ? "ar" : "en";
-    const html = GuestOrderAccessService.renderReceiptHtml({ order: enriched, policy, locale });
+    const download = req.query.download === "1" || req.query.download === "true";
+    const wantsHtml = req.query.format === "html";
+    const isCheckOnly = req.query.check === "1" || req.query.check === "true";
 
     res.setHeader("Cache-Control", "no-store, private");
+    if (isCheckOnly) {
+      const paymentStatus = String(
+        enriched?.paymentStatus || enriched?.payments?.[0]?.status || "INITIATED",
+      ).toUpperCase();
+      const isPaid =
+        paymentStatus === "CAPTURED" ||
+        paymentStatus === "PARTIALLY_REFUNDED" ||
+        paymentStatus === "REFUNDED" ||
+        ["PAID", "FULFILLING", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "REFUNDED"].includes(
+          String(enriched?.status || "").toUpperCase(),
+        );
+      const cleanNum = String(order.orderNumber || "ORDER").replace(/[^A-Za-z0-9_-]/g, "");
+      res.json({
+        success: true,
+        data: {
+          available: true,
+          isPaid,
+          documentKind: isPaid ? "PAYMENT_RECEIPT" : "ORDER_SUMMARY",
+          filename: isPaid
+            ? `Muschio-Receipt-${cleanNum}.pdf`
+            : `Muschio-Order-Summary-${cleanNum}.pdf`,
+        },
+      });
+      return;
+    }
+
+    if (!wantsHtml) {
+      const pdf = await BillingDocumentService.renderOrderReceiptPdf({
+        order: enriched,
+        policy,
+        locale,
+      });
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader(
+        "Content-Disposition",
+        `${download ? "attachment" : "inline"}; filename="${pdf.filename}"`,
+      );
+      res.setHeader("ETag", `"${pdf.sha256}"`);
+      res.send(pdf.buffer);
+      return;
+    }
+
+    const html = GuestOrderAccessService.renderReceiptHtml({ order: enriched, policy, locale });
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    if (req.query.download === "1" || req.query.download === "true") {
+    if (download) {
       res.setHeader(
         "Content-Disposition",
         `attachment; filename="Muschio-Receipt-${order.orderNumber.replace(/[^A-Za-z0-9_-]/g, "")}.html"`,
@@ -1040,12 +1086,13 @@ router.get("/payments/availability", async (req, res, next) => {
       subtotalAed: Number.isFinite(subtotalNum) ? subtotalNum : undefined,
       deliveryServiceId: typeof req.query.deliveryServiceId === "string" ? req.query.deliveryServiceId : undefined,
     });
+    const { internalReasons: _internalReasons, ...publicAvailability } = availability;
     res.json({
       success: true,
       data: {
-        ...availability,
-        methods: availability.methods,
-        stripeConfigured: availability.stripeOperational,
+        ...publicAvailability,
+        methods: publicAvailability.methods,
+        stripeConfigured: publicAvailability.stripeOperational,
       },
     });
   } catch (err) {

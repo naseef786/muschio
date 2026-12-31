@@ -312,8 +312,15 @@ export class CheckoutService {
       let appliedPromotionsToRecord: any[] = [];
       if (promoEval.totalDiscount > 0) {
         discountAmount = discountAmount.plus(promoEval.totalDiscount);
+      }
+      if (discountAmount.greaterThan(subtotal)) {
+        discountAmount = subtotal;
+      }
+      discountAmount = discountAmount.toDecimalPlaces(2);
+      if (Array.isArray(promoEval.appliedDiscounts) && promoEval.appliedDiscounts.length > 0) {
         appliedPromotionsToRecord = promoEval.appliedDiscounts;
       }
+      const effectiveShippingAmount = promoEval.freeShippingQualified ? 0 : shippingAmount;
 
       // Dynamic GCC Country VAT: 15% for Saudi Arabia (ZATCA), 5% for UAE/BH/OM, 0% for KW/QA
       const destinationCountry = (shippingAddress.country || "AE").toUpperCase();
@@ -354,10 +361,13 @@ export class CheckoutService {
         }
       }
 
-      const totalAmount = subtotal
-        .plus(shippingAmount)
-        .plus(codServiceFee)
-        .minus(discountAmount);
+      const totalAmount = Prisma.Decimal.max(
+        0,
+        subtotal
+          .plus(effectiveShippingAmount)
+          .plus(codServiceFee)
+          .minus(discountAmount),
+      ).toDecimalPlaces(2);
 
       // Generate Short & Pro Luxury Order Reference: MSC-YYYY-XXXXXX (e.g. MSC-2026-849201)
       const year = new Date().getFullYear();
@@ -429,7 +439,7 @@ export class CheckoutService {
           subtotal,
           discountAmount,
           taxAmount,
-          shippingAmount,
+          shippingAmount: effectiveShippingAmount,
           totalAmount,
           shippingAddressId: address.id,
           customerNotes,
@@ -503,6 +513,87 @@ export class CheckoutService {
           appliedPromotionsToRecord,
           tx,
         );
+      }
+
+      // 3c-bis. Immutable Pricing & Discount Snapshot (survives later promo/coupon edits or deletions)
+      const loyaltyDiscountAmount =
+        loyaltyReservationPoints > 0
+          ? Number(
+              new Prisma.Decimal(loyaltyReservationPoints)
+                .dividedBy(Math.max(1, (loyaltyConfig?.pointsRedemptionRate || 10)))
+                .toDecimalPlaces(2),
+            )
+          : 0;
+      const snapshotDiscounts = [
+        ...appliedPromotionsToRecord.map((d: any) => ({
+          code: d.code ? String(d.code).trim().toUpperCase() : null,
+          nameEn: d.nameEn ? String(d.nameEn).trim() : null,
+          nameAr: d.nameAr ? String(d.nameAr).trim() : null,
+          type: d.type ? String(d.type).trim().toUpperCase() : null,
+          discountAmount: Number(d.discountAmount || 0),
+        })),
+        ...(loyaltyDiscountAmount > 0
+          ? [
+              {
+                code: null,
+                nameEn: "Muschio Privilege Rewards",
+                nameAr: "مكافآت مسكيو",
+                type: "LOYALTY",
+                discountAmount: loyaltyDiscountAmount,
+              },
+            ]
+          : []),
+      ];
+      const primarySnapshotDiscount = snapshotDiscounts[0] || null;
+      const itemSnapshots = cart.items.map((item) => {
+        const unitPrice = effectiveVariantPrice(item.variant);
+        const listPrice = item.variant.price;
+        const compareAt = item.variant.compareAtPrice;
+        const originalCandidate =
+          compareAt && compareAt.greaterThan(unitPrice)
+            ? compareAt
+            : listPrice.greaterThan(unitPrice)
+              ? listPrice
+              : null;
+        return {
+          variantId: item.variantId,
+          sku: item.variant.sku,
+          quantity: item.quantity,
+          unitPrice: unitPrice.toFixed(2),
+          totalPrice: unitPrice.times(item.quantity).toFixed(2),
+          originalUnitPrice: originalCandidate ? originalCandidate.toFixed(2) : null,
+          originalTotalPrice: originalCandidate
+            ? originalCandidate.times(item.quantity).toFixed(2)
+            : null,
+        };
+      });
+
+      if ((tx as any).businessEvent?.create) {
+        await tx.businessEvent.create({
+          data: {
+            eventName: "ORDER_PRICING_SNAPSHOT",
+            aggregateType: "ORDER",
+            aggregateId: order.id,
+            payload: {
+              orderNumber: order.orderNumber,
+              currency,
+              subtotal: subtotal.toFixed(2),
+              discountCode: primarySnapshotDiscount?.code || null,
+              discountLabelEn: primarySnapshotDiscount?.nameEn || null,
+              discountLabelAr: primarySnapshotDiscount?.nameAr || null,
+              discountType: primarySnapshotDiscount?.type || null,
+              discountAmount: discountAmount.toFixed(2),
+              appliedDiscounts: snapshotDiscounts,
+              shippingAmount: Number(effectiveShippingAmount).toFixed(2),
+              codFeeAmount: codServiceFee.toFixed(2),
+              taxRatePercent: Number((vatRate * 100).toFixed(2)),
+              taxInclusive: true,
+              taxAmount: taxAmount.toFixed(2),
+              totalAmount: totalAmount.toFixed(2),
+              items: itemSnapshots,
+            } as Prisma.InputJsonValue,
+          },
+        });
       }
 
       // 3d. Dynamic Discovery Set Voucher Creation (configurable via Promotion Engine)
@@ -711,12 +802,44 @@ export class CheckoutService {
       allowGuestCancellationBeforeDispatch: policy?.allowGuestCancellationBeforeDispatch,
     });
 
-    const appliedPromotions = redemptions.map((r) => ({
+    const pricingSnapshotEvent = businessEvents.find(
+      (ev: any) => ev.eventName === "ORDER_PRICING_SNAPSHOT",
+    );
+    const pricingSnapshot =
+      pricingSnapshotEvent?.payload && typeof pricingSnapshotEvent.payload === "object"
+        ? (pricingSnapshotEvent.payload as any)
+        : null;
+
+    const snapshotPromotions = Array.isArray(pricingSnapshot?.appliedDiscounts)
+      ? pricingSnapshot.appliedDiscounts.map((d: any) => ({
+          code: d.code || null,
+          nameEn: d.nameEn || d.labelEn || null,
+          nameAr: d.nameAr || d.labelAr || null,
+          type: d.type || null,
+          discountAmount: Number(d.discountAmount ?? d.amount ?? 0),
+        }))
+      : null;
+
+    const fallbackPromotions = redemptions.map((r: any) => ({
       code: r.coupon?.code || null,
       nameEn: r.promotion?.nameEn || null,
       nameAr: r.promotion?.nameAr || null,
+      type: r.promotion?.type || null,
       discountAmount: Number(r.discountAmount || 0),
     }));
+
+    const appliedPromotions =
+      snapshotPromotions && snapshotPromotions.length > 0
+        ? snapshotPromotions
+        : fallbackPromotions;
+
+    const snapshotItemMap = new Map<string, any>();
+    if (Array.isArray(pricingSnapshot?.items)) {
+      for (const si of pricingSnapshot.items) {
+        if (si?.variantId) snapshotItemMap.set(String(si.variantId), si);
+        if (si?.sku) snapshotItemMap.set(`sku:${si.sku}`, si);
+      }
+    }
 
     const latestOrderEmailJob =
       outboxJobs.find((j) => j.eventType === "PAYMENT_CONFIRMED" || j.eventType === "ORDER_PLACED") ||
@@ -758,6 +881,12 @@ export class CheckoutService {
       ...order,
       returnRequests: returnRequestsWithMeta,
       appliedPromotions,
+      discountCode: pricingSnapshot?.discountCode ?? appliedPromotions[0]?.code ?? null,
+      discountLabelEn: pricingSnapshot?.discountLabelEn ?? appliedPromotions[0]?.nameEn ?? null,
+      discountLabelAr: pricingSnapshot?.discountLabelAr ?? appliedPromotions[0]?.nameAr ?? null,
+      discountType: pricingSnapshot?.discountType ?? appliedPromotions[0]?.type ?? null,
+      taxRatePercent: pricingSnapshot?.taxRatePercent ?? null,
+      taxInclusive: pricingSnapshot?.taxInclusive ?? true,
       notificationStatus,
       accessMode: opts?.accessMode,
     });
@@ -776,18 +905,36 @@ export class CheckoutService {
     return {
       ...base,
       payments: safePayments,
-      items: (order.items || []).map((item: any) => ({
-        id: item.id,
-        productNameEn: item.productNameEn,
-        productNameAr: item.productNameAr,
-        brandName: item.brandName || item.variant?.product?.brand?.name || "Muschio",
-        sizeLabel: item.sizeLabel || "Standard Bottle",
-        quantity: item.quantity,
-        unitPrice: Number(item.unitPrice || (item.totalPrice ? Number(item.totalPrice) / (item.quantity || 1) : 0)),
-        totalPrice: Number(item.totalPrice),
-        image: item.variant?.product?.images?.[0] || "/product-placeholder.svg",
-        slug: item.variant?.product?.slug || null,
-      })),
+      items: (order.items || []).map((item: any) => {
+        const snap =
+          snapshotItemMap.get(String(item.variantId || "")) ||
+          snapshotItemMap.get(`sku:${item.sku || ""}`) ||
+          null;
+        const unitPriceNum = Number(
+          item.unitPrice || (item.totalPrice ? Number(item.totalPrice) / (item.quantity || 1) : 0),
+        );
+        const origUnitRaw = snap?.originalUnitPrice != null ? Number(snap.originalUnitPrice) : null;
+        const origTotalRaw = snap?.originalTotalPrice != null ? Number(snap.originalTotalPrice) : null;
+        const hasItemDiscount = origUnitRaw !== null && Number.isFinite(origUnitRaw) && origUnitRaw > unitPriceNum;
+        return {
+          id: item.id,
+          productNameEn: item.productNameEn,
+          productNameAr: item.productNameAr,
+          brandName: item.brandName || item.variant?.product?.brand?.name || "Muschio",
+          sizeLabel: item.sizeLabel || "Standard Bottle",
+          quantity: item.quantity,
+          unitPrice: unitPriceNum,
+          totalPrice: Number(item.totalPrice),
+          originalUnitPrice: hasItemDiscount ? origUnitRaw : null,
+          originalTotalPrice: hasItemDiscount
+            ? origTotalRaw !== null && Number.isFinite(origTotalRaw)
+              ? origTotalRaw
+              : Number((origUnitRaw! * Number(item.quantity || 1)).toFixed(2))
+            : null,
+          image: item.variant?.product?.images?.[0] || "/product-placeholder.svg",
+          slug: item.variant?.product?.slug || null,
+        };
+      }),
       shippingAddress: order.shippingAddress
         ? {
             ...order.shippingAddress,

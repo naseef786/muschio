@@ -10,6 +10,7 @@ import { buildLocalizedMetadata } from "../../../../lib/page-metadata";
 import { resolveBrandSlug } from "../../../../lib/seo-redirects";
 import { customerCopy } from "../../../../lib/customer-copy";
 import { generateBreadcrumbJsonLd, safeJsonLd } from "../../../../lib/seo";
+import { SITE_URL } from "../../../../lib/site-url";
 import { getBrandStory } from "../../../../lib/brand-stories";
 
 export const dynamic = "force-dynamic";
@@ -103,11 +104,31 @@ export default async function BrandDetailPage(
     { name: brand.name, url: `/${locale}/brands/${brand.slug}` },
   ]);
 
+  const brandItemListJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: isAr ? `${brand.name} للعطور` : `${brand.name} Perfumes`,
+    url: `${SITE_URL}/${locale}/brands/${encodeURIComponent(brand.slug)}`,
+    ...(products.length > 0
+      ? {
+          mainEntity: {
+            "@type": "ItemList",
+            numberOfItems: products.length,
+            itemListElement: products.slice(0, 24).map((p: any, idx: number) => ({
+              "@type": "ListItem",
+              position: idx + 1,
+              url: `${SITE_URL}/${locale}/product/${encodeURIComponent(p.slug)}`,
+            })),
+          },
+        }
+      : {}),
+  };
+
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-6 md:py-10 space-y-8">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd([breadcrumbJsonLd, brandItemListJsonLd]) }}
       />
       {/* 1. Breadcrumbs */}
       <nav aria-label="Breadcrumb" className="text-xs text-luxury-muted">

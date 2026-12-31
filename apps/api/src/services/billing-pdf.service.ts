@@ -2,7 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import ArabicReshaper from "arabic-reshaper";
-import type { BillingDocumentSnapshot } from "@muschio/types";
+import {
+  formatOrderDiscountLabel,
+  formatOrderVatLabel,
+  type BillingDocumentSnapshot,
+} from "@muschio/types";
 
 const ARABIC_CHAR_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
@@ -356,8 +360,31 @@ export async function renderBillingDocumentPdf(
 
   y = Math.max(y, metaY) + 10;
 
-  // Non-tax compliance disclosure banner when TRN is absent on invoice/credit note
-  if (
+  const isCodOrder = String(snapshot.payment.method || "").toUpperCase() === "CASH_ON_DELIVERY";
+  const isUnpaidSummary =
+    snapshot.documentType !== "PAYMENT_RECEIPT" &&
+    snapshot.documentType !== "CREDIT_NOTE" &&
+    String(snapshot.payment.status || "").toUpperCase() !== "CAPTURED";
+
+  // Non-tax / payment-status disclosure banner
+  if (isUnpaidSummary) {
+    doc.rect(marginX, y, contentWidth, 24).fillAndStroke("#fffbeb", "#fcd34d");
+    const notice = isCodOrder
+      ? isAr
+        ? "ملخص / فاتورة طلب (الدفع عند الاستلام) — لم يتم سداد المبلغ بعد. يصدر إيصال الدفع بعد تأكيد التحصيل."
+        : "Order Summary / Unpaid COD Invoice — Amount due on delivery. Paid receipt issued after payment is confirmed."
+      : isAr
+        ? "ملخص / فاتورة طلب (بانتظار الدفع) — يصدر إيصال الدفع بعد تأكيد السداد."
+        : "Order Summary / Payment Pending — Paid receipt will be issued once payment is confirmed.";
+    drawText(notice, marginX + 10, y + 7, {
+      width: contentWidth - 20,
+      size: 7.5,
+      color: "#92400e",
+      align: isAr ? "right" : "left",
+      rtl: isAr,
+    });
+    y += 32;
+  } else if (
     !snapshot.isTaxCompliantInvoice &&
     (snapshot.documentType === "ORDER_INVOICE" || snapshot.documentType === "CREDIT_NOTE")
   ) {
@@ -510,7 +537,26 @@ export async function renderBillingDocumentPdf(
     }
     drawText(item.sku || "—", cx1 + 4, y + 10, { width: cw1 - 6, size: 7.5, color: "#525252" });
     drawText(String(item.quantity), cx2, y + 10, { width: cw2, size: 8.5, color: "#171717", align: "center" });
-    drawText(fmtMoney(item.unitPrice, cur), cx3, y + 10, { width: cw3 - 4, size: 8, color: "#262626", align: "right" });
+    const hasItemDiscount =
+      item.originalUnitPrice != null &&
+      Number(item.originalUnitPrice) > Number(item.unitPrice);
+    if (hasItemDiscount) {
+      const origText = fmtMoney(item.originalUnitPrice!, cur);
+      drawText(origText, cx3, y + 5, { width: cw3 - 4, size: 7, color: "#737373", align: "right" });
+      doc.font("Latin").fontSize(7);
+      const origW = doc.widthOfString(origText);
+      const strikeXEnd = cx3 + cw3 - 4;
+      const strikeXStart = strikeXEnd - origW;
+      doc
+        .moveTo(strikeXStart, y + 8.5)
+        .lineTo(strikeXEnd, y + 8.5)
+        .strokeColor("#737373")
+        .lineWidth(0.5)
+        .stroke();
+      drawText(fmtMoney(item.unitPrice, cur), cx3, y + 15, { width: cw3 - 4, size: 8, bold: true, color: "#171717", align: "right" });
+    } else {
+      drawText(fmtMoney(item.unitPrice, cur), cx3, y + 10, { width: cw3 - 4, size: 8, color: "#262626", align: "right" });
+    }
     drawText(fmtMoney(item.totalPrice, cur), cx4, y + 10, { width: cw4 - 6, size: 8.5, bold: true, color: "#171717", align: "right" });
 
     doc
@@ -527,10 +573,34 @@ export async function renderBillingDocumentPdf(
     [isAr ? "المجموع الفرعي" : "Subtotal", fmtMoney(snapshot.totals.subtotal, cur)],
   ];
   if (Number(snapshot.totals.discount) > 0) {
-    summaryRows.push([
-      isAr ? "الخصم" : "Discount",
-      `-${fmtMoney(snapshot.totals.discount, cur)}`,
-    ]);
+    const appliedList = Array.isArray(snapshot.totals.appliedDiscounts)
+      ? snapshot.totals.appliedDiscounts.filter((d) => Number(d.amount) > 0)
+      : [];
+    if (appliedList.length > 1) {
+      for (const d of appliedList) {
+        const entryLabel = formatOrderDiscountLabel(
+          {
+            discountCode: d.code ?? null,
+            discountLabelEn: d.labelEn ?? null,
+            discountLabelAr: d.labelAr ?? null,
+            discountType: d.type ?? null,
+          },
+          snapshot.locale,
+        );
+        summaryRows.push([entryLabel, `-${fmtMoney(d.amount, cur)}`]);
+      }
+    } else {
+      const discLabel = formatOrderDiscountLabel(
+        {
+          discountCode: snapshot.totals.discountCode ?? null,
+          discountLabelEn: snapshot.totals.discountLabelEn ?? null,
+          discountLabelAr: snapshot.totals.discountLabelAr ?? null,
+          discountType: snapshot.totals.discountType ?? null,
+        },
+        snapshot.locale,
+      );
+      summaryRows.push([discLabel, `-${fmtMoney(snapshot.totals.discount, cur)}`]);
+    }
   }
   summaryRows.push([
     isAr ? "الشحن" : "Shipping",
@@ -547,9 +617,13 @@ export async function renderBillingDocumentPdf(
     ]);
   }
   summaryRows.push([
-    isAr
-      ? `ضريبة القيمة المضافة المشمولة (${snapshot.totals.taxRatePercent}%)`
-      : `VAT Included (${snapshot.totals.taxRatePercent}%)`,
+    formatOrderVatLabel(
+      {
+        taxRatePercent: snapshot.totals.taxRatePercent,
+        taxInclusive: snapshot.totals.taxInclusive !== false,
+      },
+      snapshot.locale,
+    ),
     fmtMoney(snapshot.totals.tax, cur),
   ]);
   const totalLabel =
@@ -561,9 +635,13 @@ export async function renderBillingDocumentPdf(
         ? isAr
           ? "إجمالي المبلغ المدفوع"
           : "Total Paid"
-        : isAr
-          ? "المجموع الكلي"
-          : "Grand Total";
+        : isUnpaidSummary && isCodOrder
+          ? isAr
+            ? "المستحق عند الاستلام"
+            : "Due on Delivery"
+          : isAr
+            ? "المجموع الكلي"
+            : "Grand Total";
   summaryRows.push([totalLabel, fmtMoney(snapshot.totals.total, cur), true]);
 
   const neededHeight = summaryRows.length * 18 + 36;

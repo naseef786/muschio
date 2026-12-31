@@ -13,6 +13,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:push": "prisma db push",
     "prisma:seed": "tsx prisma/seed.ts",
+    "homepage:seed-winter": "tsx prisma/seed-homepage-winter.ts",
+    "media:migrate-products": "tsx scripts/migrate-product-images-to-cloudinary.ts",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "test": "vitest run"

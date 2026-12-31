@@ -1,6 +1,14 @@
 import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import jwt from "jsonwebtoken";
-import { OrderAccessGrantType, StorefrontPolicyConfig } from "@muschio/types";
+import {
+  computeOrderItemPricing,
+  computeOrderPricingSummary,
+  formatOrderDiscountLabel,
+  formatOrderMoney,
+  formatOrderVatLabel,
+  OrderAccessGrantType,
+  StorefrontPolicyConfig,
+} from "@muschio/types";
 import { prisma } from "../prisma";
 import { ApiError } from "../middleware/error-handler";
 import { signingSecret } from "../middleware/storefront-auth";
@@ -874,22 +882,19 @@ export class GuestOrderAccessService {
   }): string {
     const { order, policy } = params;
     const isAr = params.locale === "ar";
+    const loc: "en" | "ar" = isAr ? "ar" : "en";
     const esc = (v: unknown) => EmailService.escapeHtml(v ?? "");
     const dir = isAr ? "rtl" : "ltr";
-    const currency = esc(order.currency || "AED");
-    const subtotal = Number(order.subtotal ?? order.totalAmount ?? 0);
-    const discountAmount = Number(order.discountAmount ?? 0);
-    const shippingAmount = Number(order.shippingAmount ?? 0);
-    const taxAmount = Number(order.taxAmount ?? 0);
-    const totalAmount = Number(order.totalAmount ?? 0);
     const primaryPayment = order.payments?.[0] || order.paymentDetails || null;
     const paymentMethod = String(order.paymentMethod || primaryPayment?.provider || "CASH_ON_DELIVERY");
     const paymentStatus = String(order.paymentStatus || primaryPayment?.status || "INITIATED");
-    const isCod = paymentMethod === "CASH_ON_DELIVERY";
-    const codFeeAmount = isCod
-      ? Math.max(0, Number((totalAmount - (subtotal - discountAmount + shippingAmount)).toFixed(2)))
-      : 0;
-    const isPaid = paymentStatus === "CAPTURED" || ["PAID", "FULFILLING", "SHIPPED", "DELIVERED"].includes(order.status);
+    const pricing = computeOrderPricingSummary({
+      ...order,
+      paymentMethod,
+      paymentStatus,
+    });
+    const isCod = pricing.isCod;
+    const isPaid = pricing.isPaid;
 
     const addr = order.shippingAddress || {};
     const addressLines = [
@@ -902,52 +907,294 @@ export class GuestOrderAccessService {
     ].filter(Boolean);
 
     const itemsRows = (order.items || [])
-      .map(
-        (item: any) => `
-          <tr>
-            <td>${esc(isAr ? item.productNameAr || item.productNameEn : item.productNameEn)}<br><small>${esc(item.brandName || "")} · ${esc(item.sizeLabel || "")}</small></td>
-            <td style="text-align:center">${Number(item.quantity || 1)}</td>
-            <td style="text-align:right">${Number(item.unitPrice ?? Number(item.totalPrice || 0) / Math.max(1, Number(item.quantity || 1))).toFixed(2)} ${currency}</td>
-            <td style="text-align:right">${Number(item.totalPrice || 0).toFixed(2)} ${currency}</td>
-          </tr>`,
-      )
+      .map((item: any) => {
+        const ip = computeOrderItemPricing(item);
+        const itemTitle = esc(isAr ? item.productNameAr || item.productNameEn : item.productNameEn);
+        const itemMeta = [item.brandName, item.sizeLabel].filter(Boolean).map((v) => esc(v)).join(" · ");
+        const unitPriceCell = ip.isDiscounted && ip.originalUnitPrice
+          ? `<span class="price-orig">${esc(formatOrderMoney(ip.originalUnitPrice, pricing.currency))}</span><span class="price-now">${esc(formatOrderMoney(ip.unitPrice, pricing.currency))}</span>`
+          : `<span class="price-now">${esc(formatOrderMoney(ip.unitPrice, pricing.currency))}</span>`;
+        const totalPriceCell = ip.isDiscounted && ip.originalTotalPrice
+          ? `<span class="price-orig">${esc(formatOrderMoney(ip.originalTotalPrice, pricing.currency))}</span><strong class="price-now">${esc(formatOrderMoney(ip.totalPrice, pricing.currency))}</strong>`
+          : `<strong class="price-now">${esc(formatOrderMoney(ip.totalPrice, pricing.currency))}</strong>`;
+        return `
+          <tr class="item-row">
+            <td class="cell-item">
+              <div class="item-title">${itemTitle}</div>
+              ${itemMeta ? `<div class="item-meta">${itemMeta}</div>` : ""}
+            </td>
+            <td class="cell-qty" data-label="${esc(isAr ? "الكمية" : "Qty")}">${ip.quantity}</td>
+            <td class="cell-unit" data-label="${esc(isAr ? "سعر الوحدة" : "Unit Price")}">${unitPriceCell}</td>
+            <td class="cell-total" data-label="${esc(isAr ? "الإجمالي" : "Line Total")}">${totalPriceCell}</td>
+          </tr>`;
+      })
       .join("");
 
     const trnLine = policy.companyTrn
       ? `<div><strong>${isAr ? "الرقم الضريبي:" : "VAT TRN:"}</strong> ${esc(policy.companyTrn)}</div>`
       : "";
+    const docHeading = isPaid
+      ? isAr
+        ? "إيصال دفع رسمي"
+        : "Official Payment Receipt"
+      : isCod
+        ? isAr
+          ? "ملخص / فاتورة طلب — الدفع عند الاستلام"
+          : "Order Summary / Invoice — Due on Delivery"
+        : isAr
+          ? "ملخص الطلب — بانتظار تأكيد الدفع"
+          : "Order Summary — Awaiting Payment";
+    const statusBadgeHtml = isPaid
+      ? `<span class="status-badge status-paid">${isAr ? "مدفوع" : "PAID"}</span>`
+      : isCod
+        ? `<span class="status-badge status-unpaid">${isAr ? "غير مدفوع · عند الاستلام" : "UNPAID / COD"}</span>`
+        : `<span class="status-badge status-unpaid">${isAr ? "بانتظار الدفع" : "UNPAID"}</span>`;
 
     return `<!doctype html>
 <html lang="${isAr ? "ar" : "en"}" dir="${dir}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${esc(isAr ? `إيصال الطلب ${order.orderNumber}` : `Muschio Receipt — ${order.orderNumber}`)}</title>
+  <title>${esc(isAr ? `${docHeading} ${order.orderNumber}` : `Muschio ${docHeading} — ${order.orderNumber}`)}</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #171717; margin: 0; padding: 32px; background: #faf9f6; }
-    .card { max-width: 780px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e0d5; padding: 32px; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid #e5e0d5; padding-bottom: 20px; margin-bottom: 24px; gap: 16px; flex-wrap: wrap; }
-    .brand { font-family: Georgia, serif; font-size: 22px; letter-spacing: 0.14em; text-transform: uppercase; }
-    .meta { font-size: 12px; color: #525252; line-height: 1.7; }
-    table { width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 13px; }
-    th, td { padding: 10px 8px; border-bottom: 1px solid #eee; vertical-align: top; }
-    th { text-align: inherit; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #6b6b6b; border-bottom: 2px solid #d4cfc3; }
-    .summary { max-width: 340px; margin-inline-start: auto; font-size: 13px; }
-    .summary-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #f2efe9; }
-    .summary-total { font-weight: 700; font-size: 16px; border-top: 2px solid #171717; border-bottom: 0; padding-top: 10px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px; margin-top: 24px; padding-top: 20px; border-top: 1px solid #e5e0d5; font-size: 12px; line-height: 1.7; }
-    .actions { text-align: center; margin-top: 24px; }
-    @media print { body { background: #fff; padding: 0; } .card { border: 0; } .actions { display: none; } }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #171717;
+      margin: 0;
+      padding: 28px 16px;
+      background: #faf9f6;
+      -webkit-text-size-adjust: 100%;
+    }
+    .card {
+      max-width: 780px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e5e0d5;
+      padding: 32px;
+      border-radius: 2px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 1px solid #e5e0d5;
+      padding-bottom: 20px;
+      margin-bottom: 24px;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand-logo { height: 34px; width: auto; display: block; margin-bottom: 10px; }
+    .brand {
+      font-family: Georgia, serif;
+      font-size: 13px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      line-height: 1.4;
+    }
+    .doc-heading { font-size: 13px; color: #525252; margin-top: 4px; line-height: 1.5; }
+    .status-badge {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      border-radius: 2px;
+    }
+    .status-paid { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .status-unpaid { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+    .meta {
+      font-size: 13px;
+      color: #525252;
+      line-height: 1.75;
+      overflow-wrap: anywhere;
+    }
+    .items-table { width: 100%; border-collapse: collapse; margin: 20px 0 24px; font-size: 13px; }
+    .items-table th, .items-table td {
+      padding: 12px 10px;
+      border-bottom: 1px solid #eee;
+      vertical-align: top;
+    }
+    .items-table th {
+      text-align: start;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #6b6b6b;
+      border-bottom: 2px solid #d4cfc3;
+      white-space: nowrap;
+    }
+    .items-table th.col-qty, .cell-qty { text-align: center; white-space: nowrap; }
+    .items-table th.col-unit, .cell-unit,
+    .items-table th.col-total, .cell-total { text-align: end; white-space: nowrap; }
+    .item-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #171717;
+      line-height: 1.45;
+      overflow-wrap: break-word;
+    }
+    .item-meta {
+      margin-top: 4px;
+      font-size: 12px;
+      color: #6b6b6b;
+      line-height: 1.45;
+    }
+    .price-orig {
+      display: block;
+      text-decoration: line-through;
+      color: #737373;
+      font-size: 11px;
+      font-weight: 400;
+      white-space: nowrap;
+    }
+    .price-now { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .summary {
+      width: 100%;
+      max-width: 360px;
+      margin-inline-start: auto;
+      font-size: 13px;
+    }
+    .summary-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      padding: 8px 0;
+      border-bottom: 1px solid #f2efe9;
+      line-height: 1.45;
+    }
+    .summary-row > span:first-child { min-width: 0; }
+    .summary-row > span:last-child {
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+      text-align: end;
+    }
+    .summary-discount { color: #047857; font-weight: 500; }
+    .summary-total {
+      font-weight: 700;
+      font-size: 16px;
+      border-top: 2px solid #171717;
+      border-bottom: 0;
+      padding-top: 12px;
+      margin-top: 4px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 20px;
+      margin-top: 24px;
+      padding-top: 20px;
+      border-top: 1px solid #e5e0d5;
+      font-size: 13px;
+      line-height: 1.75;
+      overflow-wrap: anywhere;
+    }
+    .grid-block-title {
+      display: block;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #6b6b6b;
+      margin-bottom: 6px;
+    }
+    .actions { text-align: center; margin-top: 28px; }
+    .print-btn {
+      padding: 12px 24px;
+      min-height: 44px;
+      border: 1px solid #171717;
+      background: #171717;
+      color: #fff;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      border-radius: 2px;
+    }
+
+    @media (max-width: 600px) {
+      body { padding: 12px 10px 28px; }
+      .card { padding: 20px 16px; }
+      .header {
+        flex-direction: column;
+        gap: 14px;
+        padding-bottom: 16px;
+        margin-bottom: 18px;
+      }
+      .items-table { margin: 12px 0 20px; }
+      .items-table thead { display: none; }
+      .items-table,
+      .items-table tbody,
+      .items-table tr,
+      .items-table td { display: block; width: 100%; }
+      .items-table tr.item-row {
+        padding: 14px 0;
+        border-bottom: 1px solid #e5e0d5;
+      }
+      .items-table tr.item-row:last-child { border-bottom: 2px solid #d4cfc3; }
+      .items-table td {
+        border: 0;
+        padding: 0;
+      }
+      .cell-item {
+        padding-bottom: 10px;
+      }
+      .item-title { font-size: 15px; line-height: 1.4; }
+      .item-meta { font-size: 13px; margin-top: 3px; }
+      .cell-qty,
+      .cell-unit,
+      .cell-total {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        padding-top: 6px;
+        font-size: 13px;
+        text-align: end;
+      }
+      .cell-qty::before,
+      .cell-unit::before,
+      .cell-total::before {
+        content: attr(data-label);
+        font-size: 12px;
+        color: #6b6b6b;
+        font-weight: 400;
+        text-align: start;
+      }
+      .cell-total {
+        margin-top: 4px;
+        padding-top: 8px;
+        border-top: 1px dashed #ece7dd;
+        font-size: 14px;
+      }
+      .cell-unit .price-orig,
+      .cell-total .price-orig {
+        display: inline;
+        margin-inline-end: 6px;
+      }
+      .summary { max-width: 100%; font-size: 14px; }
+      .summary-total { font-size: 15px; }
+      .grid { grid-template-columns: 1fr; gap: 16px; }
+      .print-btn { width: 100%; }
+    }
+
+    @media print {
+      body { background: #fff; padding: 0; }
+      .card { border: 0; padding: 0; }
+      .actions { display: none; }
+    }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="header">
       <div>
-        <img src="/brand/muschio-wordmark.png" alt="${esc(isAr ? policy.legalEntityNameAr : policy.legalEntityNameEn)}" style="height:36px;width:auto;display:block;margin-bottom:8px;" />
-        <div class="brand" style="font-size:13px;letter-spacing:0.08em;">${esc(isAr ? policy.legalEntityNameAr : policy.legalEntityNameEn)}</div>
-        <div class="meta">${isAr ? "إيصال طلب رسمي" : "Official Order Receipt"}</div>
-        ${trnLine}
+        <img src="/brand/muschio-wordmark.png" alt="${esc(isAr ? policy.legalEntityNameAr : policy.legalEntityNameEn)}" class="brand-logo" />
+        <div class="brand">${esc(isAr ? policy.legalEntityNameAr : policy.legalEntityNameEn)}</div>
+        <div class="doc-heading">${esc(docHeading)}</div>
+        ${statusBadgeHtml}
+        ${trnLine ? `<div class="meta" style="margin-top:6px;">${trnLine}</div>` : ""}
       </div>
       <div class="meta">
         <div><strong>${isAr ? "رقم الطلب:" : "Order Number:"}</strong> ${esc(order.orderNumber)}</div>
@@ -956,42 +1203,64 @@ export class GuestOrderAccessService {
       </div>
     </div>
 
-    <table>
+    <table class="items-table">
       <thead>
         <tr>
           <th>${isAr ? "المنتج" : "Item"}</th>
-          <th style="text-align:center">${isAr ? "الكمية" : "Qty"}</th>
-          <th style="text-align:right">${isAr ? "سعر الوحدة" : "Unit Price"}</th>
-          <th style="text-align:right">${isAr ? "الإجمالي" : "Line Total"}</th>
+          <th class="col-qty">${isAr ? "الكمية" : "Qty"}</th>
+          <th class="col-unit">${isAr ? "سعر الوحدة" : "Unit Price"}</th>
+          <th class="col-total">${isAr ? "الإجمالي" : "Line Total"}</th>
         </tr>
       </thead>
       <tbody>${itemsRows}</tbody>
     </table>
 
     <div class="summary">
-      <div class="summary-row"><span>${isAr ? "المجموع الفرعي" : "Subtotal"}</span><span>${subtotal.toFixed(2)} ${currency}</span></div>
-      ${discountAmount > 0 ? `<div class="summary-row"><span>${isAr ? "الخصم / القسيمة" : "Discount / Voucher"}</span><span>-${discountAmount.toFixed(2)} ${currency}</span></div>` : ""}
-      <div class="summary-row"><span>${isAr ? "الشحن" : "Shipping"}</span><span>${shippingAmount === 0 ? (isAr ? "مجاني" : "Free") : `${shippingAmount.toFixed(2)} ${currency}`}</span></div>
-      ${codFeeAmount > 0 ? `<div class="summary-row"><span>${isAr ? "رسوم الدفع عند الاستلام" : "COD Service Fee"}</span><span>${codFeeAmount.toFixed(2)} ${currency}</span></div>` : ""}
-      <div class="summary-row"><span>${isAr ? "ضريبة القيمة المضافة المشمولة" : "VAT Included"}</span><span>${taxAmount.toFixed(2)} ${currency}</span></div>
-      <div class="summary-row summary-total"><span>${isPaid ? (isAr ? "المجموع المدفوع" : "Total Paid") : isCod ? (isAr ? "المستحق عند الاستلام" : "Amount Due on Delivery") : (isAr ? "المجموع الكلي" : "Grand Total")}</span><span>${totalAmount.toFixed(2)} ${currency}</span></div>
+      <div class="summary-row"><span>${isAr ? "المجموع الفرعي" : "Subtotal"}</span><span>${esc(formatOrderMoney(pricing.subtotal, pricing.currency))}</span></div>
+      ${
+        pricing.hasDiscount
+          ? pricing.discounts.length > 1
+            ? pricing.discounts
+                .filter((d) => d.amountMinor > 0)
+                .map(
+                  (d) =>
+                    `<div class="summary-row summary-discount"><span>${esc(
+                      formatOrderDiscountLabel(
+                        {
+                          discountCode: d.code,
+                          discountLabelEn: d.labelEn,
+                          discountLabelAr: d.labelAr,
+                          discountType: d.type,
+                        },
+                        loc,
+                      ),
+                    )}</span><span>${esc(formatOrderMoney(d.amount, pricing.currency, { negative: true }))}</span></div>`,
+                )
+                .join("")
+            : `<div class="summary-row summary-discount"><span>${esc(formatOrderDiscountLabel(pricing, loc))}</span><span>${esc(formatOrderMoney(pricing.discount, pricing.currency, { negative: true }))}</span></div>`
+          : ""
+      }
+      <div class="summary-row"><span>${isAr ? "الشحن" : "Shipping"}</span><span>${pricing.isFreeShipping ? (isAr ? "مجاني" : "Free") : esc(formatOrderMoney(pricing.shipping, pricing.currency))}</span></div>
+      ${pricing.hasCodFee ? `<div class="summary-row"><span>${isAr ? "رسوم الدفع عند الاستلام" : "COD Service Fee"}</span><span>${esc(formatOrderMoney(pricing.codFee, pricing.currency))}</span></div>` : ""}
+      <div class="summary-row"><span>${esc(formatOrderVatLabel(pricing, loc))}</span><span>${esc(formatOrderMoney(pricing.tax, pricing.currency))}</span></div>
+      <div class="summary-row summary-total"><span>${isPaid ? (isAr ? "المجموع المدفوع" : "Total Paid") : isCod ? (isAr ? "المستحق عند الاستلام" : "Amount Due on Delivery") : (isAr ? "المجموع الكلي" : "Grand Total")}</span><span>${esc(formatOrderMoney(pricing.total, pricing.currency))}</span></div>
     </div>
 
     <div class="grid">
       <div>
-        <strong>${isAr ? "عنوان التوصيل" : "Shipping Destination"}</strong><br />
+        <strong class="grid-block-title">${isAr ? "عنوان التوصيل" : "Shipping Destination"}</strong>
         ${addressLines.map((line) => esc(line)).join("<br />")}
       </div>
       <div>
-        <strong>${isAr ? "تفاصيل الدفع" : "Payment Details"}</strong><br />
+        <strong class="grid-block-title">${isAr ? "تفاصيل الدفع" : "Payment Details"}</strong>
         ${isAr ? "الوسيلة:" : "Method:"} ${esc(paymentMethod)}<br />
-        ${isAr ? "الحالة:" : "Status:"} ${esc(isPaid ? "CAPTURED / PAID" : isCod ? "DUE ON DELIVERY" : paymentStatus)}<br />
+        ${isAr ? "الحالة:" : "Status:"} ${esc(isPaid ? "CAPTURED / PAID" : isCod ? "UNPAID / DUE ON DELIVERY" : paymentStatus)}<br />
         ${order.customerEmail ? `${isAr ? "البريد:" : "Email:"} ${esc(order.customerEmail)}` : ""}
       </div>
     </div>
 
     <div class="actions">
-      <button onclick="window.print()" style="padding:10px 20px;border:1px solid #171717;background:#171717;color:#fff;cursor:pointer;font-size:12px;">${isAr ? "طباعة / حفظ كـ PDF" : "Print / Save as PDF"}</button>
+      <button type="button" class="print-btn" onclick="window.print()">${isAr ? "طباعة / حفظ كـ PDF" : "Print / Save as PDF"}</button>
     </div>
   </div>
 </body>

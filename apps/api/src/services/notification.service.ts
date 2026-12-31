@@ -1,5 +1,13 @@
 import crypto from "crypto";
 import { Prisma } from "@prisma/client";
+import {
+  computeOrderPricingSummary,
+  formatOrderDiscountLabel,
+  formatOrderMoney,
+  formatOrderVatLabel,
+  type OrderPricingInput,
+  type OrderPricingSummary,
+} from "@muschio/types";
 import { prisma } from "../prisma";
 import { EmailService } from "./email.service";
 import { emailParagraph, emailDetails, emailButton } from "./email-template";
@@ -77,6 +85,7 @@ export interface NotificationTemplateContext {
   deliveryAgentPhone?: string | null;
   deliveryAgentVehicle?: string | null;
   deliveryWindow?: string | null;
+  pricing?: OrderPricingInput | null;
 }
 
 interface EventTemplateDef {
@@ -845,6 +854,7 @@ export class NotificationService {
     otpCode?: string | null;
     documentNumber?: string | null;
     documentDownloadUrl?: string | null;
+    pricingSummary?: OrderPricingSummary | null;
     referenceLabel?: string;
     category?: string;
   }): string {
@@ -857,6 +867,51 @@ export class NotificationService {
       [isAr ? "رمز القسيمة" : "Voucher code", params.voucherCode],
       [isAr ? "مرجع التأكيد" : "Payment reference", params.manualConfirmationReference],
     ];
+    if (params.pricingSummary) {
+      const ps = params.pricingSummary;
+      rows.push([
+        isAr ? "المجموع الفرعي" : "Subtotal",
+        formatOrderMoney(ps.subtotal, ps.currency),
+      ]);
+      if (ps.hasDiscount) {
+        rows.push([
+          formatOrderDiscountLabel(ps, params.locale),
+          formatOrderMoney(ps.discount, ps.currency, { negative: true }),
+        ]);
+      }
+      rows.push([
+        isAr ? "الشحن" : "Shipping",
+        ps.isFreeShipping
+          ? isAr
+            ? "مجاني"
+            : "Free"
+          : formatOrderMoney(ps.shipping, ps.currency),
+      ]);
+      if (ps.hasCodFee) {
+        rows.push([
+          isAr ? "رسوم الدفع عند الاستلام" : "COD Fee",
+          formatOrderMoney(ps.codFee, ps.currency),
+        ]);
+      }
+      rows.push([
+        formatOrderVatLabel(ps, params.locale),
+        formatOrderMoney(ps.tax, ps.currency),
+      ]);
+      rows.push([
+        ps.isPaid
+          ? isAr
+            ? "الإجمالي المدفوع"
+            : "Total Paid"
+          : ps.isCod
+            ? isAr
+              ? "المستحق عند الاستلام"
+              : "Due on Delivery"
+            : isAr
+              ? "الإجمالي"
+              : "Total",
+        formatOrderMoney(ps.total, ps.currency),
+      ]);
+    }
     return EmailService.renderBrandedEmail({
       locale: params.locale, title: params.title, preview: params.body,
       category: params.category || (isAr ? "تحديث الطلب" : "Order update"),
@@ -960,6 +1015,10 @@ export class NotificationService {
     let outboxJob: any = null;
     const cleanEmail = String(ctx.recipientEmail || "").trim().toLowerCase();
     if (def.sendEmail && cleanEmail) {
+      const pricingSummary =
+        ctx.pricing && (params.eventType === "ORDER_PLACED" || params.eventType === "PAYMENT_CONFIRMED")
+          ? computeOrderPricingSummary(ctx.pricing)
+          : null;
       const htmlBody = this.renderTransactionalHtml({
         locale,
         orderNumber: params.eventType === "SUPPORT_HUMAN_REPLY" ? ctx.conversationCode || ctx.orderNumber : ctx.orderNumber,
@@ -978,6 +1037,7 @@ export class NotificationService {
         otpCode: ctx.otpCode,
         documentNumber: ctx.documentNumber,
         documentDownloadUrl: ctx.documentDownloadUrl,
+        pricingSummary,
       });
       const textBody = EmailService.stripHtmlToText(htmlBody);
 
@@ -1336,6 +1396,51 @@ export class NotificationService {
       (ord.customer ? `${ord.customer.firstName || ""} ${ord.customer.lastName || ""}`.trim() : "") ||
       "Client";
 
+    let pricing: OrderPricingInput | null = null;
+    if (params.eventType === "ORDER_PLACED" || params.eventType === "PAYMENT_CONFIRMED") {
+      let snapshotPayload: any = null;
+      if (ord.id && (prisma as any).businessEvent?.findFirst) {
+        const ev = await prisma.businessEvent
+          .findFirst({
+            where: {
+              aggregateType: "ORDER",
+              aggregateId: ord.id,
+              eventName: "ORDER_PRICING_SNAPSHOT",
+            },
+            orderBy: { createdAt: "desc" },
+          })
+          .catch(() => null);
+        if (ev?.payload && typeof ev.payload === "object") {
+          snapshotPayload = ev.payload;
+        }
+      }
+      const primaryPayment =
+        (ord.payments || []).find((p: any) => p.status === "CAPTURED") ||
+        (ord.payments || [])[0] ||
+        null;
+      pricing = {
+        currency: ord.currency || "AED",
+        subtotal: ord.subtotal ?? snapshotPayload?.subtotal ?? ord.totalAmount,
+        discountAmount: ord.discountAmount ?? snapshotPayload?.discountAmount ?? 0,
+        discountCode: snapshotPayload?.discountCode ?? ord.discountCode ?? null,
+        discountLabelEn: snapshotPayload?.discountLabelEn ?? ord.discountLabelEn ?? null,
+        discountLabelAr: snapshotPayload?.discountLabelAr ?? ord.discountLabelAr ?? null,
+        discountType: snapshotPayload?.discountType ?? ord.discountType ?? null,
+        appliedDiscounts: snapshotPayload?.appliedDiscounts ?? ord.appliedPromotions ?? null,
+        shippingAmount: ord.shippingAmount ?? snapshotPayload?.shippingAmount ?? 0,
+        codFeeAmount: snapshotPayload?.codFeeAmount ?? ord.codFeeAmount ?? null,
+        taxAmount: ord.taxAmount ?? snapshotPayload?.taxAmount ?? null,
+        taxRatePercent: snapshotPayload?.taxRatePercent ?? ord.taxRatePercent ?? null,
+        taxInclusive: snapshotPayload?.taxInclusive ?? ord.taxInclusive ?? true,
+        totalAmount: ord.totalAmount,
+        paymentMethod: primaryPayment?.provider ?? ord.paymentMethod ?? null,
+        paymentStatus: primaryPayment?.status ?? ord.paymentStatus ?? null,
+        status: ord.status ?? null,
+        shippingAddress: ord.shippingAddress || null,
+        market: ord.market || null,
+      };
+    }
+
     return this.enqueueAndDispatch({
       eventType: params.eventType,
       eventKey: params.eventKey,
@@ -1349,6 +1454,7 @@ export class NotificationService {
         amount: ord.totalAmount,
         currency: ord.currency || "AED",
         guestAccessEpoch: ord.guestAccessEpoch ?? 1,
+        pricing,
         ...(params.extra || {}),
       },
     });

@@ -54,6 +54,7 @@ import {
   GuestRecoveryVerifySchema,
   StorefrontPolicyConfigSchema,
   MaintenanceModeInputSchema,
+  normalizeProductImageUrls,
 } from "@muschio/types";
 import { EmailService } from "@/lib/email-service";
 import { WhatsAppService } from "@/lib/whatsapp-service";
@@ -871,13 +872,68 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
       ]);
 
       const locale = url.searchParams.get("locale") === "ar" ? "ar" : "en";
+      const download = url.searchParams.get("download") === "1" || url.searchParams.get("download") === "true";
+      const wantsHtml = url.searchParams.get("format") === "html";
+      const isCheckOnly = url.searchParams.get("check") === "1" || url.searchParams.get("check") === "true";
+
+      if (isCheckOnly) {
+        const paymentStatus = String(
+          enriched?.paymentStatus || enriched?.payments?.[0]?.status || "INITIATED",
+        ).toUpperCase();
+        const isPaid =
+          paymentStatus === "CAPTURED" ||
+          paymentStatus === "PARTIALLY_REFUNDED" ||
+          paymentStatus === "REFUNDED" ||
+          ["PAID", "FULFILLING", "PARTIALLY_SHIPPED", "SHIPPED", "DELIVERED", "REFUNDED"].includes(
+            String(enriched?.status || "").toUpperCase(),
+          );
+        const cleanNum = String(order.orderNumber || "ORDER").replace(/[^A-Za-z0-9_-]/g, "");
+        return new NextResponse(
+          JSON.stringify({
+            success: true,
+            data: {
+              available: true,
+              isPaid,
+              documentKind: isPaid ? "PAYMENT_RECEIPT" : "ORDER_SUMMARY",
+              filename: isPaid
+                ? `Muschio-Receipt-${cleanNum}.pdf`
+                : `Muschio-Order-Summary-${cleanNum}.pdf`,
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "no-store, private, max-age=0",
+            },
+          },
+        );
+      }
+
+      if (!wantsHtml) {
+        const pdf = await BillingDocumentService.renderOrderReceiptPdf({
+          order: enriched,
+          policy,
+          locale,
+        });
+        return new NextResponse(new Uint8Array(pdf.buffer), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Cache-Control": "no-store, private, max-age=0",
+            "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${pdf.filename}"`,
+            "X-Content-Type-Options": "nosniff",
+            ETag: `"${pdf.sha256}"`,
+          },
+        });
+      }
+
       const html = GuestOrderAccessService.renderReceiptHtml({
         order: enriched,
         policy,
         locale,
       });
 
-      const download = url.searchParams.get("download") === "1" || url.searchParams.get("download") === "true";
       return new NextResponse(html, {
         status: 200,
         headers: {
@@ -885,7 +941,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
           "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
           ...(download
             ? {
-                "Content-Disposition": `attachment; filename="Muschio-Receipt-${order.orderNumber}.html"`,
+                "Content-Disposition": `attachment; filename="Muschio-Receipt-${order.orderNumber.replace(/[^A-Za-z0-9_-]/g, "")}.html"`,
               }
             : {}),
         },
@@ -1050,69 +1106,26 @@ export async function GET(req: NextRequest, props: { params: Promise<{ route: st
         subtotalAed: Number.isFinite(subtotalNum) ? subtotalNum : undefined,
         deliveryServiceId: url.searchParams.get("deliveryServiceId") || undefined,
       });
+      const { internalReasons: _internalReasons, ...publicAvailability } = availability;
       return success({
-        ...availability,
-        methods: availability.methods,
-        stripeConfigured: availability.stripeOperational,
+        ...publicAvailability,
+        methods: publicAvailability.methods,
+        stripeConfigured: publicAvailability.stripeOperational,
       });
     }
 
-    // 12b. Voucher & Coupon Verification
+    // 12b. Voucher & Coupon Verification (shares PromotionService.verifyCoupon with checkout)
     if (path === "vouchers/verify" || path === "coupons/verify") {
       const code = (req.nextUrl.searchParams.get("code") || "").trim().toUpperCase();
       if (!code) return error("INVALID_INPUT", "Voucher or coupon code required", 400);
-
-      // Check modern Coupon
-      const coupon = await prisma.coupon.findUnique({
-        where: { code },
-        include: { promotion: true },
-      });
-
-      if (coupon) {
-        const now = new Date();
-        if (!coupon.isActive || !coupon.promotion.isActive) {
-          return error("INACTIVE", "Coupon is inactive", 400);
-        }
-        if (coupon.expiresAt && coupon.expiresAt < now) {
-          return error("EXPIRED", "Coupon has expired", 400);
-        }
-        if (coupon.maxUses && coupon.usedCount >= coupon.maxUses) {
-          return error("DEPLETED", "Coupon usage limit reached", 400);
-        }
-        return success({
-          valid: true,
-          code: coupon.code,
-          discountAmount: coupon.promotion.type === "FIXED_AMOUNT" ? Number(coupon.promotion.value) : null,
-          discountPercent: coupon.promotion.type === "PERCENTAGE" ? Number(coupon.promotion.value) : null,
-          minOrderAmount: coupon.promotion.minOrderAmount ? Number(coupon.promotion.minOrderAmount) : null,
-          maxDiscountAmount: coupon.promotion.maxDiscountAmount ? Number(coupon.promotion.maxDiscountAmount) : null,
-          nameEn: coupon.promotion.nameEn,
-          nameAr: coupon.promotion.nameAr,
-          isDiscoveryVoucher: false,
-        });
+      const subtotalRaw = req.nextUrl.searchParams.get("subtotal") || req.nextUrl.searchParams.get("cartTotal");
+      const subtotalParam = subtotalRaw !== null && Number.isFinite(Number(subtotalRaw)) ? Number(subtotalRaw) : undefined;
+      const { customerId } = getAuth(req);
+      const result = await PromotionService.verifyCoupon(code, subtotalParam, customerId || undefined);
+      if (!result.valid) {
+        return error("INVALID_CODE", result.reason || "Invalid coupon or voucher code", 400);
       }
-
-      // Check legacy Voucher
-      const voucher = await prisma.voucher.findUnique({
-        where: { code },
-        include: { redemptions: true },
-      });
-
-      if (!voucher) return error("NOT_FOUND", "Voucher code not found", 404);
-      if (voucher.expiresAt && voucher.expiresAt < new Date()) {
-        return error("EXPIRED", "Voucher code has expired", 400);
-      }
-      if (voucher.redemptions && voucher.redemptions.length > 0) {
-        return error("ALREADY_USED", "Voucher code has already been redeemed", 400);
-      }
-
-      return success({
-        valid: true,
-        code: voucher.code,
-        discountAmount: voucher.discountAmount ? Number(voucher.discountAmount) : 0,
-        discountPercent: voucher.discountPercent ? Number(voucher.discountPercent) : null,
-        isDiscoveryVoucher: voucher.isDiscoveryVoucher,
-      });
+      return success(result);
     }
 
     // 12c. Gift Card Verification
@@ -2154,8 +2167,15 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
         });
         return success(session, 200, undefined, [grant.cookieHeader]);
       } catch (err: any) {
-        console.error("Stripe initiation error:", err?.message || err);
-        return error("PAYMENT_SESSION_FAILED", err?.message || "Failed to initiate payment session", err?.statusCode || 500);
+        const { toCustomerPaymentError } = await import("@muschio/types");
+        const errCode = typeof err?.code === "string" ? err.code : "PAYMENT_SESSION_FAILED";
+        console.error(`[PaymentSession] initiation failed (${errCode}):`, err?.message || err);
+        const safeMessage = toCustomerPaymentError({
+          code: errCode,
+          message: err?.message,
+          locale: body?.locale === "ar" ? "ar" : "en",
+        });
+        return error(errCode, safeMessage, err?.statusCode || 500);
       }
     }
 
@@ -2675,15 +2695,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
       }
 
       // 2.8 Resolve multiple images
-      let productImages: string[] = [];
-      if (Array.isArray(imagesList) && imagesList.length > 0) {
-        productImages = imagesList.map((img: any) => String(img).trim()).filter(Boolean);
-      } else if (imageUrl) {
-        productImages = [String(imageUrl).trim()];
-      }
-      if (productImages.length === 0) {
-        productImages = ["/product-placeholder.svg"];
-      }
+      const productImages = normalizeProductImageUrls(
+        Array.isArray(imagesList) && imagesList.length > 0 ? imagesList : imageUrl,
+      );
 
       // 3. Generate product slug
       const baseSlug = String(body.slug || resolvedName)
@@ -3524,8 +3538,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ route: s
             nameAr: p.product.nameAr,
             brand: p.product.brand?.name || "",
             price: p.product.variants[0]?.price || 0,
-            image: p.product.images?.[0] || "/product-placeholder.svg",
-            images: p.product.images || [],
+            image: normalizeProductImageUrls(p.product.images)[0],
+            images: normalizeProductImageUrls(p.product.images),
             isFeatured: p.product.isFeatured,
             isPublished: p.product.isPublished,
           })),

@@ -51,14 +51,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     });
 
     for (const p of products) {
+      const encodedSlug = encodeURIComponent(p.slug);
       for (const locale of locales) {
         routes.push({
-          url: `${SITE_URL}/${locale}/product/${p.slug}`,
+          url: `${SITE_URL}/${locale}/product/${encodedSlug}`,
           lastModified: p.updatedAt || new Date(),
           changeFrequency: "weekly",
           priority: 0.9,
           alternates: {
-            languages: languageAlternates(`/product/${p.slug}`),
+            languages: languageAlternates(`/product/${encodedSlug}`),
           },
         });
       }
@@ -97,21 +98,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   }
 
-  // Dynamic Brand Pages from Database
+  // Dynamic Brand Pages from Database (only brands with published products)
   try {
     const brands = await prisma.brand.findMany({
+      where: { products: { some: { isPublished: true } } },
       select: { slug: true, updatedAt: true },
     });
 
     for (const b of brands) {
+      const encodedSlug = encodeURIComponent(b.slug);
       for (const locale of locales) {
         routes.push({
-          url: `${SITE_URL}/${locale}/brands/${b.slug}`,
+          url: `${SITE_URL}/${locale}/brands/${encodedSlug}`,
           lastModified: b.updatedAt || new Date(),
           changeFrequency: "weekly",
           priority: 0.8,
           alternates: {
-            languages: languageAlternates(`/brands/${b.slug}`),
+            languages: languageAlternates(`/brands/${encodedSlug}`),
           },
         });
       }
@@ -129,14 +132,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     for (const n of notes) {
       if (!n.slugEn) continue;
+      const encodedSlug = encodeURIComponent(n.slugEn);
       for (const locale of locales) {
         routes.push({
-          url: `${SITE_URL}/${locale}/notes/${n.slugEn}`,
+          url: `${SITE_URL}/${locale}/notes/${encodedSlug}`,
           lastModified: n.updatedAt || new Date(),
           changeFrequency: "weekly",
           priority: 0.7,
           alternates: {
-            languages: languageAlternates(`/notes/${n.slugEn}`),
+            languages: languageAlternates(`/notes/${encodedSlug}`),
           },
         });
       }

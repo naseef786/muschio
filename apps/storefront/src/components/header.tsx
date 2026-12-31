@@ -107,7 +107,6 @@ export function Header({
     "Curated Haute Maisons": "Featured Brands",
     "Olfactory Tiers": "Fragrance Types",
     "Haute Niche Extraits": "Niche Fragrances",
-    "Designer Privé": "Designer Fragrances",
     "Bespoke Discovery": "Find Your Scent",
     "AI Scent Sommelier": "Scent Finder",
     "Discovery Sets": "Sample Sets",
@@ -122,6 +121,18 @@ export function Header({
     "WhatsApp VIP Concierge": "WhatsApp Help",
   }[en] || en);
   const c = (en: string, arabic: string) => (ar ? repairMojibake(arabic) : readableEn(en));
+  const brandTypeLinks = useMemo(() => {
+    const availableTypes = new Set(
+      initialBrands
+        .filter((brand: any) => (brand?._count?.products ?? brand?.productCount ?? 0) > 0)
+        .map((brand: any) => brand?.type)
+        .filter((type: any): type is "NICHE" | "DESIGNER" => type === "NICHE" || type === "DESIGNER"),
+    );
+    return ([
+      { type: "NICHE" as const, labelEn: "Niche Fragrances", labelAr: "عطور النيش" },
+      { type: "DESIGNER" as const, labelEn: "Designer Fragrances", labelAr: "عطور المصممين" },
+    ]).filter((link) => availableTypes.has(link.type));
+  }, [initialBrands]);
   const pathname = usePathname();
   const isSearchPage = /^\/(?:en\/|ar\/)?search\/?$/.test(pathname);
   const router = useRouter();
@@ -201,6 +212,11 @@ export function Header({
   const wishlist = useWishlist();
   const compare = useCompare();
   const { user, isLoggedIn, openAuthModal } = useAuth();
+
+  const navigateFromCart = (href: string) => (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    cart.closeCartDrawer(() => router.push(href));
+  };
 
   // Scroll lock when side drawer is open (lock both html and body to prevent scroll chaining on mobile & desktop)
   useEffect(() => {
@@ -439,8 +455,7 @@ export function Header({
             <button
               onClick={() => {
                 setMenu(false);
-                cart.setCartDrawerOpen(false);
-                router.push("/search");
+                cart.closeCartDrawer(() => router.push("/search"));
               }}
               aria-label={c("Search fragrances", "البحث في العطور")}
               className="desktop-search-trigger text-luxury-text hover:text-accent transition-colors"
@@ -601,12 +616,11 @@ export function Header({
                   <p className="text-sm font-medium text-luxury-text">{c("Fragrance Collections", "مجموعات العطور")}</p>
                   <p className="text-xs text-luxury-muted mt-1">{c("Explore curated groups of perfumes.", "استكشف مجموعات العطور المختارة.")}</p>
                 </Link>
-                <Link href="/shop?brandType=NICHE" className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors">
-                  <p className="text-sm font-medium text-luxury-text">{c("Niche Perfumes", "عطور النيش")}</p>
-                </Link>
-                <Link href="/shop?brandType=DESIGNER" className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors">
-                  <p className="text-sm font-medium text-luxury-text">{c("Designer Perfumes", "عطور المصممين")}</p>
-                </Link>
+                {brandTypeLinks.map((link) => (
+                  <Link key={link.type} href={`/shop?brandType=${link.type}`} className="block p-2 rounded-sm hover:bg-luxury-surface2 transition-colors">
+                    <p className="text-sm font-medium text-luxury-text">{c(link.labelEn, link.labelAr)}</p>
+                  </Link>
+                ))}
                 <Link
                   href="/shop"
                   className="block p-2 text-xs font-medium text-accent hover:underline uppercase tracking-wider"
@@ -954,22 +968,17 @@ export function Header({
                     <span>{c("Fragrance Collections", "مجموعات العطور")}</span>
                     <ArrowRight size={14} className="opacity-50 rtl:rotate-180" />
                   </Link>
-                  <Link
-                    href="/shop?brandType=NICHE"
-                    onClick={() => setMenu(false)}
-                    className="flex items-center justify-between p-2.5 rounded-sm text-luxury-text hover:bg-luxury-surface transition-colors uppercase text-xs tracking-wider"
-                  >
-                    <span>{c("Niche Perfumes", "عطور النيش")}</span>
-                    <ArrowRight size={14} className="opacity-50 rtl:rotate-180" />
-                  </Link>
-                  <Link
-                    href="/shop?brandType=DESIGNER"
-                    onClick={() => setMenu(false)}
-                    className="flex items-center justify-between p-2.5 rounded-sm text-luxury-text hover:bg-luxury-surface transition-colors uppercase text-xs tracking-wider"
-                  >
-                    <span>{c("Designer Perfumes", "عطور المصممين")}</span>
-                    <ArrowRight size={14} className="opacity-50 rtl:rotate-180" />
-                  </Link>
+                  {brandTypeLinks.map((link) => (
+                    <Link
+                      key={link.type}
+                      href={`/shop?brandType=${link.type}`}
+                      onClick={() => setMenu(false)}
+                      className="flex items-center justify-between p-2.5 rounded-sm text-luxury-text hover:bg-luxury-surface transition-colors uppercase text-xs tracking-wider"
+                    >
+                      <span>{c(link.labelEn, link.labelAr)}</span>
+                      <ArrowRight size={14} className="opacity-50 rtl:rotate-180" />
+                    </Link>
+                  ))}
                   <Link
                     href="/discover/sets"
                     onClick={() => setMenu(false)}
@@ -1500,7 +1509,7 @@ export function Header({
                   <Link
                     href="/shop"
                     className="editorial-button text-xs mt-4 inline-flex"
-                    onClick={() => cart.setCartDrawerOpen(false)}
+                    onNavigate={navigateFromCart("/shop")}
                   >
                     {c("Explore Fragrances", "استكشف العطور")}
                   </Link>
@@ -1528,7 +1537,7 @@ export function Header({
                         </p>
                         <Link
                           href={`/product/${item.slug}`}
-                          onClick={() => cart.setCartDrawerOpen(false)}
+                          onNavigate={navigateFromCart(`/product/${item.slug}`)}
                           className="font-serif text-base text-luxury-text hover:underline block my-0.5 truncate"
                         >
                           {ar ? item.titleAr : item.title}
@@ -1592,14 +1601,14 @@ export function Header({
                   <Link
                     href="/checkout"
                     className="editorial-button w-full text-center block"
-                    onClick={() => cart.setCartDrawerOpen(false)}
+                    onNavigate={navigateFromCart("/checkout")}
                   >
                     {c("Proceed to Checkout", "متابعة لإتمام الطلب")}
                   </Link>
                   <Link
                     href="/cart"
                     className="editorial-button-secondary w-full text-center block text-xs"
-                    onClick={() => cart.setCartDrawerOpen(false)}
+                    onNavigate={navigateFromCart("/cart")}
                   >
                     {c("View Full Shopping Bag", "عرض حقيبة التسوق بالتفصيل")}
                   </Link>

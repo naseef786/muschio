@@ -1,8 +1,10 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
+import { usePathname } from "next/navigation";
 import { z } from "zod/v3";
 import { muschioApi } from "../lib/api";
+import { createCartDrawerHistory } from "../lib/cart-drawer-history";
 const SavedItemSchema = z.object({
   id: z.string().min(1).max(100),
   variantId: z.string().min(1).max(100),
@@ -49,6 +51,7 @@ interface CartContextType {
   itemCount: number;
   cartDrawerOpen: boolean;
   setCartDrawerOpen: (open: boolean) => void;
+  closeCartDrawer: (onClosed?: () => void) => void;
   freeShippingThreshold: number;
 }
 
@@ -62,9 +65,22 @@ export function CartProvider({
   freeShippingThreshold?: number;
 }) {
   const [items, setItems] = useState<CartItemModel[]>([]);
-  const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
+  const [cartDrawerOpen, setCartDrawerOpenState] = useState(false);
+  const [drawerHistory] = useState(() =>
+    createCartDrawerHistory(() => window.history, setCartDrawerOpenState),
+  );
+  const pathname = usePathname();
   const [isLoaded, setIsLoaded] = useState(false);
   const skipNextSyncRef = useRef(false);
+
+  useEffect(() => {
+    drawerHistory.sync();
+  }, [drawerHistory, pathname]);
+
+  useEffect(() => {
+    window.addEventListener("popstate", drawerHistory.handlePopState);
+    return () => window.removeEventListener("popstate", drawerHistory.handlePopState);
+  }, [drawerHistory]);
 
   // Load from localStorage on client mount
   useEffect(() => {
@@ -173,7 +189,7 @@ export function CartProvider({
       }
     });
 
-    setCartDrawerOpen(true);
+    drawerHistory.setOpen(true);
   };
 
   const removeItem = (id: string) => {
@@ -220,7 +236,8 @@ export function CartProvider({
         total,
         itemCount,
         cartDrawerOpen,
-        setCartDrawerOpen,
+        setCartDrawerOpen: drawerHistory.setOpen,
+        closeCartDrawer: drawerHistory.close,
         freeShippingThreshold,
       }}
     >

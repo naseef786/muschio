@@ -169,6 +169,7 @@ export default function CheckoutPage(
   const [promotionQuote, setPromotionQuote] = useState<{
     key: string;
     totalDiscount: number;
+    freeShippingQualified?: boolean;
   } | null>(null);
 
   const handleExpressCheckout = (method: "APPLE_PAY" | "GOOGLE_PAY") => {
@@ -380,11 +381,16 @@ export default function CheckoutPage(
         return;
       }
       setError(
-        err?.message ||
-          c(
-            "Unable to resume your payment session. You can cancel the pending order below and try again.",
-            "تعذر استئناف جلسة الدفع. يمكنك إلغاء الطلب المعلق أدناه والمحاولة مرة أخرى.",
-          ),
+        err?.code || err?.message
+          ? (await import("@muschio/types")).toCustomerPaymentError({
+              code: err?.code,
+              message: err?.message,
+              locale,
+            })
+          : c(
+              "Unable to resume your payment session. You can cancel the pending order below and try again.",
+              "تعذر استئناف جلسة الدفع. يمكنك إلغاء الطلب المعلق أدناه والمحاولة مرة أخرى.",
+            ),
       );
     } finally {
       setResumingPending(false);
@@ -455,9 +461,9 @@ export default function CheckoutPage(
     }
   }, [selectedAddressId, isEnteringNewAddress, savedAddresses, user]);
 
-  // Shipping calculation
+  // Shipping calculation (server-authoritative: free shipping comes only from delivery rules or active FREE_SHIPPING promotions)
   const isGoldSillage = user?.tier === "GOLD_SILLAGE" || user?.tier === "ROYAL_AMBASSADOR";
-  const shipping = isGoldSillage ? 0 : (delivery.fee ?? baseShipping);
+  const shipping = delivery.fee ?? baseShipping;
 
   // Loyalty & Promotion calculations
   const maxAvailableCredits = user?.loyaltyCreditsAed || 0;
@@ -469,16 +475,20 @@ export default function CheckoutPage(
     couponCode: appliedPromo?.code || null,
   });
   const currentPromotionQuote = promotionQuote?.key === promotionQuoteKey ? promotionQuote : null;
+  const effectiveShipping = currentPromotionQuote?.freeShippingQualified ? 0 : shipping;
   const promoDiscount = currentPromotionQuote?.totalDiscount ?? appliedPromo?.discount ?? 0;
-  const totalDiscount = Math.min(subtotal, activeLoyaltyDiscount + promoDiscount);
-  const netSubtotal = Math.max(0, subtotal - totalDiscount);
+  const totalDiscount = Math.min(subtotal, Math.round((activeLoyaltyDiscount + promoDiscount) * 100) / 100);
+  const netSubtotal = Math.max(0, Math.round((subtotal - totalDiscount) * 100) / 100);
   const codServiceCharge =
     paymentMethod === "CASH_ON_DELIVERY" &&
     codAvailable &&
     (paymentAvailability.codRules?.serviceChargeAed || 0) > 0
       ? Number(paymentAvailability.codRules.serviceChargeAed)
       : 0;
-  const estimatedTotal = Math.max(0, subtotal + shipping + codServiceCharge - totalDiscount);
+  const estimatedTotal = Math.max(
+    0,
+    Math.round((subtotal + effectiveShipping + codServiceCharge - totalDiscount) * 100) / 100,
+  );
 
   useEffect(() => {
     if (!items.length) return;
@@ -494,7 +504,11 @@ export default function CheckoutPage(
       couponCode: appliedPromo?.code,
     }).then((quote) => {
       if (active && quote) {
-        setPromotionQuote({ key: promotionQuoteKey, totalDiscount: quote.totalDiscount });
+        setPromotionQuote({
+          key: promotionQuoteKey,
+          totalDiscount: quote.totalDiscount,
+          freeShippingQualified: Boolean(quote.freeShippingQualified),
+        });
       }
     }).catch(() => {
       if (active) setPromotionQuote(null);
@@ -1154,7 +1168,7 @@ export default function CheckoutPage(
               <div className="flex justify-between">
                 <span>{c("White-Glove UAE Courier", "الشحن السريع المبرد")}</span>
                 <span className="font-mono text-emerald-600 dark:text-emerald-400 font-medium">
-                  {shipping === 0 ? c("Complimentary", "مجاني") : `AED ${shipping}`}
+                  {effectiveShipping === 0 ? c("Free", "مجاني") : `AED ${effectiveShipping}`}
                 </span>
               </div>
               {codServiceCharge > 0 && (
@@ -1837,12 +1851,12 @@ export default function CheckoutPage(
             </div>
             <div className="flex justify-between items-center">
               <span>{c("White-Glove UAE Courier", "الشحن السريع المبرد")}</span>
-              {shipping === 0 ? (
+              {effectiveShipping === 0 ? (
                 <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                   {c("Complimentary", "مجاني")}
                 </span>
               ) : (
-                <PriceDisplay price={shipping} locale={locale} size="sm" />
+                <PriceDisplay price={effectiveShipping} locale={locale} size="sm" />
               )}
             </div>
 
@@ -1910,19 +1924,24 @@ export default function CheckoutPage(
                     setPromoError("");
                     try {
                       const codeClean = promoCode.trim().toUpperCase();
-                      const verifyRes = await muschioApi.verifyVoucher(codeClean, subtotal, user?.id);
+                      const netBeforePromo = Math.max(0, subtotal - activeLoyaltyDiscount);
+                      const verifyRes = await muschioApi.verifyVoucher(codeClean, netBeforePromo, user?.id);
                       const isPromoValid = Boolean(
                         verifyRes?.valid ||
-                        (verifyRes?.code && (Boolean(verifyRes?.discountAmount) || Boolean(verifyRes?.discountPercent)))
+                        (verifyRes?.code && (Boolean(verifyRes?.discountAmount) || Boolean(verifyRes?.discountPercent) || Boolean(verifyRes?.freeShipping)))
                       );
                       if (verifyRes && isPromoValid) {
                         let discount = 0;
-                        if (verifyRes.discountAmount) {
+                        if (verifyRes.discountAmount !== null && verifyRes.discountAmount !== undefined) {
                           discount = Number(verifyRes.discountAmount);
                         } else if (verifyRes.discountPercent) {
-                          discount = Math.round((subtotal * Number(verifyRes.discountPercent)) / 100);
+                          discount = Math.round(((netBeforePromo * Number(verifyRes.discountPercent)) / 100) * 100) / 100;
                         }
-                        if (discount <= 0) {
+                        if (verifyRes.maxDiscountAmount && discount > 0) {
+                          discount = Math.min(discount, Number(verifyRes.maxDiscountAmount));
+                        }
+                        discount = Math.min(netBeforePromo, Math.round(discount * 100) / 100);
+                        if (discount <= 0 && !verifyRes.freeShipping) {
                           setPromoError(c("Code applied but yielded 0 AED discount", "تم التحقق من الرمز ولكن لم ينتج عنه خصم"));
                           return;
                         }

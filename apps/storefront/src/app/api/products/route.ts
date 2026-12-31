@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateCatalogSlug, recordCatalogSlugChange, parseSeoMetadataInput, prisma, syncProductVariants, ApiError, AdminService } from "@muschio/api";
+import { isProductImageUrl, normalizeProductImageUrls } from "@muschio/types";
+import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +35,48 @@ async function authorizeProductWrite(req: NextRequest) {
   }
 
   return null;
+}
+
+const productGalleryUpdateSchema = z.object({
+  id: z.string().trim().min(1),
+  images: z.array(z.string().refine(isProductImageUrl)),
+  previousImages: z.array(z.string().refine(isProductImageUrl)),
+});
+
+export async function PATCH(req: NextRequest) {
+  const authError = await authorizeProductWrite(req);
+  if (authError) return authError;
+
+  const input = productGalleryUpdateSchema.safeParse(await req.json().catch(() => null));
+  if (!input.success) {
+    return NextResponse.json({ success: false, error: "Invalid product gallery." }, { status: 400 });
+  }
+
+  try {
+    const { id, images, previousImages } = input.data;
+    const product = await prisma.product.findUnique({ where: { id }, select: { images: true } });
+    if (!product) {
+      return NextResponse.json({ success: false, error: "Product not found." }, { status: 404 });
+    }
+
+    const conflict = () => NextResponse.json({
+      success: false, error: "The product gallery changed. Reopen the product and try again.",
+    }, { status: 409 });
+    if (JSON.stringify(normalizeProductImageUrls(product.images)) !== JSON.stringify(normalizeProductImageUrls(previousImages))) {
+      return conflict();
+    }
+
+    const nextImages = normalizeProductImageUrls(images);
+    const updated = await prisma.product.updateMany({
+      where: { id, images: { equals: product.images } },
+      data: { images: nextImages },
+    });
+    if (updated.count !== 1) return conflict();
+
+    return NextResponse.json({ success: true, images: nextImages });
+  } catch {
+    return NextResponse.json({ success: false, error: "Unable to save the product gallery." }, { status: 500 });
+  }
 }
 
 function serializeVariant(v: any) {
@@ -75,7 +119,7 @@ function serializeVariant(v: any) {
 function serializeProduct(p: any) {
   const variants = Array.isArray(p.variants) ? p.variants.map(serializeVariant) : [];
   const primaryVariant = variants.find((v: any) => !v.isSampleVial && v.isDefault) || variants.find((v: any) => !v.isSampleVial) || variants[0];
-  const images = Array.isArray(p.images) && p.images.length > 0 ? p.images : ["/product-placeholder.svg"];
+  const images = normalizeProductImageUrls(p.images);
 
   return {
     id: String(p.id),
@@ -474,15 +518,9 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Resolve images
-    let productImages: string[] = [];
-    if (Array.isArray(body.images) && body.images.length > 0) {
-      productImages = body.images.map((img: any) => String(img).trim()).filter(Boolean);
-    } else if (body.imageUrl) {
-      productImages = [String(body.imageUrl).trim()];
-    }
-    if (productImages.length === 0) {
-      productImages = ["/product-placeholder.svg"];
-    }
+    const productImages = normalizeProductImageUrls(
+      Array.isArray(body.images) && body.images.length > 0 ? body.images : body.imageUrl,
+    );
 
     // 4. Resolve slug and target product for CREATE or UPDATE
     const baseSlug = String(body.slug || resolvedName)

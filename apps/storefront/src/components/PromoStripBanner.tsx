@@ -80,7 +80,7 @@ export function PromoStripBanner({
   const isDark = surfaceTone === "DARK";
 
   const eyebrow = showEyebrow
-    ? c(banner.eyebrowEn || "OFFER", banner.eyebrowAr || "عرض")
+    ? c(banner.eyebrowEn || "", banner.eyebrowAr || "")
     : "";
   const title = showHeadline
     ? c(banner.titleEn || "", banner.titleAr || "").replaceAll("|", " ").trim()
@@ -93,13 +93,13 @@ export function PromoStripBanner({
   const showActionPill =
     placement !== "HIDDEN" &&
     Boolean((isAr ? banner.ctaTextAr : banner.ctaTextEn)?.trim());
-  const ctaLabel = c(banner.ctaTextEn || "Shop", banner.ctaTextAr || "تسوق");
+  const ctaLabel = c(banner.ctaTextEn || "", banner.ctaTextAr || "");
   const primaryButtonStyle = banner.primaryButtonStyle ?? "OUTLINE";
 
-  const hrefRaw = (banner.bannerLinkUrl || banner.ctaUrl || "/shop").trim();
+  const hrefRaw = (banner.bannerLinkUrl || banner.ctaUrl || "").trim();
   const href = hrefRaw.startsWith("/") || hrefRaw.startsWith("https://") || hrefRaw.startsWith("http://")
     ? hrefRaw
-    : "/shop";
+    : "";
 
   const isFullWidth = bannerWidth === "FULL_WIDTH";
   const borderClass = showBorder
@@ -132,6 +132,64 @@ export function PromoStripBanner({
           ? "border border-white/35 text-white"
           : "border border-luxury-borderBold text-luxury-text";
 
+  const stripContent = (
+    <div
+      className={`mx-auto flex max-w-[1380px] flex-wrap items-center gap-x-2.5 gap-y-1.5 group ${alignWrap}`}
+    >
+      <div
+        className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 ${
+          contentAlignment === "CENTER" ? "justify-center" : ""
+        }`}
+      >
+        {eyebrow && (
+          <span
+            className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] ${badgeClass}`}
+          >
+            {eyebrow}
+          </span>
+        )}
+
+        {title && (
+          <span
+            className={`${TEXT_SIZE_CLASSES[headlineSize]} ${
+              isDark ? "text-white" : "text-luxury-text group-hover:text-accent"
+            } transition-colors`}
+          >
+            {title}
+            {!showActionPill && (
+              <ArrowUpRight
+                size={13}
+                aria-hidden="true"
+                className={`ms-1 inline-block align-[-2px] shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 rtl:-scale-x-100 ${
+                  isDark ? "text-white/75" : "text-luxury-muted group-hover:text-accent"
+                }`}
+              />
+            )}
+          </span>
+        )}
+
+        {subtitle && (
+          <span
+            className={`text-xs ${
+              isDark ? "text-white/75" : "text-luxury-muted"
+            }`}
+          >
+            {subtitle}
+          </span>
+        )}
+      </div>
+
+      {showActionPill && (
+        <span
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition-opacity group-hover:opacity-90 ${pillClass}`}
+        >
+          <span>{ctaLabel}</span>
+          <ArrowUpRight size={12} aria-hidden="true" className="rtl:-scale-x-100" />
+        </span>
+      )}
+    </div>
+  );
+
   return (
     <div className={`${WIDTH_CLASSES[bannerWidth]} ${responsiveClass}`}>
       <div
@@ -139,62 +197,7 @@ export function PromoStripBanner({
           isFullWidth ? "rounded-none" : RADIUS_CLASSES[borderRadius]
         } ${PADDING_CLASSES[bannerPadding]} ${borderClass} transition-colors`}
       >
-        <Link
-          href={href}
-          className={`mx-auto flex max-w-[1380px] flex-wrap items-center gap-x-2.5 gap-y-1.5 group ${alignWrap}`}
-        >
-          <div
-            className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 ${
-              contentAlignment === "CENTER" ? "justify-center" : ""
-            }`}
-          >
-            {eyebrow && (
-              <span
-                className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] ${badgeClass}`}
-              >
-                {eyebrow}
-              </span>
-            )}
-
-            {title && (
-              <span
-                className={`${TEXT_SIZE_CLASSES[headlineSize]} ${
-                  isDark ? "text-white" : "text-luxury-text group-hover:text-accent"
-                } transition-colors`}
-              >
-                {title}
-                {!showActionPill && (
-                  <ArrowUpRight
-                    size={13}
-                    aria-hidden="true"
-                    className={`ms-1 inline-block align-[-2px] shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 rtl:-scale-x-100 ${
-                      isDark ? "text-white/75" : "text-luxury-muted group-hover:text-accent"
-                    }`}
-                  />
-                )}
-              </span>
-            )}
-
-            {subtitle && (
-              <span
-                className={`text-xs ${
-                  isDark ? "text-white/75" : "text-luxury-muted"
-                }`}
-              >
-                {subtitle}
-              </span>
-            )}
-          </div>
-
-          {showActionPill && (
-            <span
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition-opacity group-hover:opacity-90 ${pillClass}`}
-            >
-              <span>{ctaLabel}</span>
-              <ArrowUpRight size={12} aria-hidden="true" className="rtl:-scale-x-100" />
-            </span>
-          )}
-        </Link>
+        {href ? <Link href={href}>{stripContent}</Link> : stripContent}
       </div>
     </div>
   );

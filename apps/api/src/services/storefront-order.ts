@@ -91,7 +91,15 @@ export function storefrontOrder(order: any) {
     currency: order.currency || "AED",
     subtotal: subtotalNum,
     discountAmount: discountNum,
+    ...(order.discountCode !== undefined ? { discountCode: order.discountCode } : {}),
+    ...(order.discountLabelEn !== undefined ? { discountLabelEn: order.discountLabelEn } : {}),
+    ...(order.discountLabelAr !== undefined ? { discountLabelAr: order.discountLabelAr } : {}),
+    ...(order.discountType !== undefined ? { discountType: order.discountType } : {}),
     taxAmount: toFiniteNumber(order.taxAmount),
+    ...(order.taxRatePercent !== undefined && order.taxRatePercent !== null
+      ? { taxRatePercent: toFiniteNumber(order.taxRatePercent) }
+      : {}),
+    ...(order.taxInclusive !== undefined ? { taxInclusive: Boolean(order.taxInclusive) } : {}),
     shippingAmount: shippingNum,
     codFeeAmount,
     totalAmount: totalNum,
@@ -176,6 +184,8 @@ export function storefrontOrder(order: any) {
       slug: item.slug || item.product?.slug || null,
       brandName: item.brandName || item.product?.brand?.nameEn || null,
       unitPrice: item.unitPrice == null ? null : toFiniteNumber(item.unitPrice),
+      ...(item.originalUnitPrice !== undefined ? { originalUnitPrice: item.originalUnitPrice == null ? null : toFiniteNumber(item.originalUnitPrice) } : {}),
+      ...(item.originalTotalPrice !== undefined ? { originalTotalPrice: item.originalTotalPrice == null ? null : toFiniteNumber(item.originalTotalPrice) } : {}),
     })),
   };
 }

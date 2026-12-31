@@ -27,4 +27,10 @@ describe("shop catalog filters", () => {
     expect(readShopFilters({ page: "0" }).page).toBe(0);
     expect(readShopFilters({}).page).toBe(1);
   });
+
+  it("accepts only supported brand classifications", () => {
+    expect(readShopFilters({ brandType: "DESIGNER" }).brandType).toBe("DESIGNER");
+    expect(readShopFilters({ brandType: "NICHE" }).brandType).toBe("NICHE");
+    expect(readShopFilters({ brandType: "PRIVATE_COLLECTION" }).brandType).toBe("");
+  });
 });

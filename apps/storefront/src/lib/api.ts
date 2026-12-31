@@ -765,11 +765,20 @@ export const muschioApi = {
   },
   getOrderReceiptUrl(
     orderNumber: string,
-    options?: { locale?: "en" | "ar"; download?: boolean },
+    options?: {
+      locale?: "en" | "ar";
+      download?: boolean;
+      format?: "pdf" | "html";
+      token?: string | null;
+      check?: boolean;
+    },
   ): string {
     const params = new URLSearchParams();
     if (options?.locale) params.set("locale", options.locale);
     if (options?.download) params.set("download", "1");
+    if (options?.format) params.set("format", options.format);
+    if (options?.token) params.set("token", options.token);
+    if (options?.check) params.set("check", "1");
     const qs = params.toString();
     return `${resolveApiBase()}/orders/${encodeURIComponent(orderNumber)}/receipt${qs ? `?${qs}` : ""}`;
   },
@@ -1194,16 +1203,28 @@ export const muschioApi = {
     valid: boolean;
     code: string;
     type?: string;
-    discountAmount?: number;
-    discountPercent?: number;
+    discountAmount?: number | null;
+    discountPercent?: number | null;
+    maxDiscountAmount?: number | null;
+    minOrderAmount?: number | null;
     minSpend?: number;
+    freeShipping?: boolean;
+    nameEn?: string | null;
+    nameAr?: string | null;
+    isDiscoveryVoucher?: boolean;
     message?: string;
     reason?: string;
   } | null> {
     const params = new URLSearchParams({ code });
     if (cartTotal !== undefined) params.append("cartTotal", String(cartTotal));
     if (customerId) params.append("customerId", customerId);
-    return apiRequest(`/coupons/verify?${params.toString()}`);
+    const sessionToken =
+      typeof window !== "undefined" ? localStorage.getItem("muschio_session_token") : null;
+    return apiRequest(`/coupons/verify?${params.toString()}`, {
+      headers: sessionToken
+        ? { "x-storefront-session": sessionToken, Authorization: `Bearer ${sessionToken}` }
+        : undefined,
+    });
   },
 
   async verifyGiftCard(code: string): Promise<{
