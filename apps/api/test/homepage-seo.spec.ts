@@ -1,25 +1,18 @@
 import { createRequire } from "node:module";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage, { generateMetadata } from "../../storefront/src/app/[locale]/page";
 import { SITE_URL } from "../../storefront/src/lib/site-url";
+import { BannerService, CatalogService, DiscoverySetService, SettingsService, prisma } from "../dist/index";
 
 const requireFromStorefront = createRequire(new URL("../../storefront/package.json", import.meta.url));
 const { renderToStaticMarkup } = requireFromStorefront("react-dom/server") as {
   renderToStaticMarkup: (page: unknown) => string;
 };
 
-const cms = vi.hoisted(() => ({ banners: vi.fn(), sections: vi.fn() }));
-
-vi.mock("@muschio/api", () => ({
-  BannerService: { getActiveBanners: cms.banners, getVisibleSections: cms.sections },
-  CatalogService: { getBrands: async () => [], getScentProfiles: async () => [] },
-  DiscoverySetService: { getDiscoverySetOffer: async () => null },
-  SettingsService: { getPublishedDesignConfig: async () => null },
-  prisma: { blogPost: { findFirst: async () => null } },
-}));
-
 vi.mock("../../storefront/src/lib/collections", () => ({ getCollectionDirectory: async () => [] }));
 vi.mock("../../storefront/src/navigation", () => ({ Link: "a" }));
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("homepage search metadata and headings", () => {
   it.each([
@@ -36,15 +29,20 @@ describe("homepage search metadata and headings", () => {
     expect(metadata.openGraph).toMatchObject({ title, description: metadata.description });
     expect(metadata.twitter).toMatchObject({ title, description: metadata.description });
 
-    cms.sections.mockResolvedValue([]);
-    cms.banners.mockResolvedValue([]);
+    const sections = vi.spyOn(BannerService, "getVisibleSections").mockResolvedValue([]);
+    const banners = vi.spyOn(BannerService, "getActiveBanners").mockResolvedValue([]);
+    vi.spyOn(CatalogService, "getBrands").mockResolvedValue([]);
+    vi.spyOn(CatalogService, "getScentProfiles").mockResolvedValue([]);
+    vi.spyOn(DiscoverySetService, "getDiscoverySetOffer").mockRejectedValue(new Error("No test offer"));
+    vi.spyOn(SettingsService, "getPublishedDesignConfig").mockRejectedValue(new Error("No test design"));
+    vi.spyOn(prisma.blogPost, "findFirst").mockResolvedValue(null);
     const introOnly = renderToStaticMarkup(await HomePage(props));
 
-    cms.sections.mockResolvedValue([{ id: "hero", isVisible: true, sectionType: "HERO_BANNER" }]);
-    cms.banners.mockImplementation(async (slot) => slot === "HERO_SLIDER" ? [
+    sections.mockResolvedValue([{ id: "hero", isVisible: true, sectionType: "HERO_BANNER" }] as never);
+    banners.mockImplementation(async (slot) => slot === "HERO_SLIDER" ? [
       { id: "desktop", titleEn: "Winter Campaign", titleAr: "حملة الشتاء", eyebrowEn: "MUSCHIO UAE", eyebrowAr: "موسكيو الإمارات", showOnMobile: false },
       { id: "mobile", titleEn: "Winter Samples", titleAr: "عيّنات الشتاء", eyebrowEn: "Seasonal Edit", eyebrowAr: "مختارات الموسم", showOnDesktop: false },
-    ] : []);
+    ] as never : []);
     const withCampaigns = renderToStaticMarkup(await HomePage(props));
 
     for (const html of [introOnly, withCampaigns]) {

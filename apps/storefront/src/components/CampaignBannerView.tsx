@@ -165,7 +165,7 @@ export function CampaignBannerView({
   const titleEm = titleParts[1] || "";
 
   const showEyebrow = banner.showEyebrow !== false;
-  const showHeadline = banner.showHeadline !== false;
+  const hasHeadline = banner.showHeadline !== false && Boolean(titleMain || titleEm);
   const showSubtitle = banner.showSubtitle !== false;
   const showOverlayBadge = banner.showOverlayBadge !== false;
 
@@ -221,7 +221,7 @@ export function CampaignBannerView({
 
   const hasCopy = Boolean(
     eyebrow ||
-    (showHeadline && Boolean(titleMain || titleEm)) ||
+    hasHeadline ||
     subtitle ||
     (stacked && overlayLabel) ||
     (primaryPlacement === "COPY" && hasVisiblePrimary) ||
@@ -416,7 +416,7 @@ export function CampaignBannerView({
                 {eyebrow}
               </span>
             )}
-            {showHeadline && (
+            {hasHeadline && (
               <h2
                 className={`font-serif font-normal leading-[1.06] ${HEADLINE_CLASSES[headlineSize]} ${
                   stacked || surfaceTone === "DARK" ? "text-inherit" : "text-luxury-text"

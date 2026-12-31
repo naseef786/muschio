@@ -5,7 +5,7 @@ import Image from "next/image";
 import { StorefrontOrder, StorefrontOrderSchema } from "@muschio/types";
 import { PriceDisplay, Button } from "@muschio/ui";
 import { Link } from "../../../navigation";
-import { muschioApi } from "../../../lib/api";
+import { getStoredOrderAccessToken, muschioApi } from "../../../lib/api";
 import { customerCopy } from "../../../lib/customer-copy";
 import { useAuth } from "../../../context/auth-context";
 import { useSupportChat } from "../../../context/support-context";
@@ -608,7 +608,7 @@ export default function MyOrdersPage(
                               className="object-contain p-1"
                             />
                           ) : (
-                            <span className="text-[9px] uppercase tracking-widest text-luxury-muted font-serif">
+                            <span className="text-[10px] uppercase tracking-widest text-luxury-muted font-serif">
                               Bottle
                             </span>
                           )}
@@ -647,7 +647,7 @@ export default function MyOrdersPage(
                 {/* Order Card Footer: Financials & CTAs */}
                 <div className="bg-luxury-surface p-4 sm:p-5 border-t border-luxury-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   {/* Left: Financial Summary & Payment */}
-                  <div className="flex items-center gap-6">
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
                     <div>
                       <span className="text-[10px] uppercase font-sans text-luxury-muted block">
                         {c("Order Total (Incl. 5% VAT)", "المجموع الكلي (شامل الضريبة)")}
@@ -683,7 +683,12 @@ export default function MyOrdersPage(
                     </Button>
 
                     <a
-                      href={muschioApi.getOrderReceiptUrl(order.orderNumber, { locale, download: true, format: "pdf" })}
+                      href={muschioApi.getOrderReceiptUrl(order.orderNumber, {
+                        locale,
+                        download: true,
+                        format: "pdf",
+                        token: getStoredOrderAccessToken(order.orderNumber) || order.orderAccessToken,
+                      })}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-luxury-border hover:border-luxury-text text-xs font-sans text-luxury-text rounded-sm transition-colors"
                     >
                       <Download size={13} />

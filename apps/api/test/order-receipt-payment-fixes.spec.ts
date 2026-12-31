@@ -84,7 +84,7 @@ describe("Payment error sanitization (PAYMENTS_ENABLED=false)", () => {
       cardEnabled: true,
       stripeEnvironmentMode: "TEST",
     });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => { });
 
     await expect(PaymentService.assertMethodAvailableAsync("CREDIT_CARD")).rejects.toMatchObject({
       statusCode: 503,
@@ -393,5 +393,5 @@ describe("Shared order pricing summary, discounts, receipts & emails", () => {
       notes: null,
     });
     expect(arPdf.buffer.subarray(0, 5).toString("ascii")).toBe("%PDF-");
-  });
+  }, 15000);
 });

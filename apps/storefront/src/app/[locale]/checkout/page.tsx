@@ -11,7 +11,11 @@ import { prepareCheckoutCart } from "../../../lib/checkout-cart";
 import { customerCopy } from "../../../lib/customer-copy";
 import { DeliveryPanel } from "../../../components/delivery-panel";
 import { PriceDisplay } from "@muschio/ui";
-import { StorefrontOrderSchema } from "@muschio/types";
+import {
+  StorefrontOrderSchema,
+  isInternalPaymentErrorText,
+  toCustomerPaymentError,
+} from "@muschio/types";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   Sparkles,
@@ -382,7 +386,7 @@ export default function CheckoutPage(
       }
       setError(
         err?.code || err?.message
-          ? (await import("@muschio/types")).toCustomerPaymentError({
+          ? toCustomerPaymentError({
               code: err?.code,
               message: err?.message,
               locale,
@@ -928,19 +932,31 @@ export default function CheckoutPage(
         }
         console.warn("Stripe Checkout initiation error:", payErr);
         setError(
-          c(
-            "Secure card checkout could not be initiated. Your bag is saved. Please select Cash on Delivery or contact VIP concierge.",
-            "تعذر الاتصال ببوابة الدفع بالبطاقة. حقيبتك محفوظة بالكامل. يرجى اختيار الدفع عند الاستلام أو التواصل مع خدمة العملاء.",
-          ),
+          payErr?.code || payErr?.message
+            ? toCustomerPaymentError({
+                code: payErr?.code,
+                message: payErr?.message,
+                locale,
+              })
+            : c(
+                "Secure card checkout could not be initiated. Your bag is saved. Please select Cash on Delivery or contact VIP concierge.",
+                "تعذر الاتصال ببوابة الدفع بالبطاقة. حقيبتك محفوظة بالكامل. يرجى اختيار الدفع عند الاستلام أو التواصل مع خدمة العملاء.",
+              ),
         );
         setLoading(false);
         return;
       }
     } catch (err: any) {
       console.warn("Checkout submission failed:", err);
-      const detail = typeof err?.message === "string" && err.message.trim() ? err.message.trim() : "";
+      const rawDetail = typeof err?.message === "string" && err.message.trim() ? err.message.trim() : "";
+      const safeDetail =
+        rawDetail && !isInternalPaymentErrorText(rawDetail)
+          ? rawDetail
+          : rawDetail
+            ? toCustomerPaymentError({ code: err?.code, message: rawDetail, locale })
+            : "";
       setError(
-        detail ||
+        safeDetail ||
           c(
             "Checkout could not be completed. Your bag is saved. Please verify your details or select Cash on Delivery.",
             "تعذر إتمام الطلب. حقيبتك محفوظة. يرجى التحقق من بياناتك أو اختيار الدفع عند الاستلام.",

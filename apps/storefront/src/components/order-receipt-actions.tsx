@@ -107,10 +107,10 @@ export function OrderReceiptActions({
           "We couldn't prepare your document right now. Please refresh or verify your order access.",
           "تعذر تجهيز المستند حالياً. يرجى تحديث الصفحة أو التحقق من الوصول إلى طلبك.",
         );
-        if (res.status === 401) {
+        if (res.status === 401 || res.status === 403) {
           message = c(
-            "Your access session expired. Please verify your email in Track Order to download this PDF.",
-            "انتهت صلاحية الجلسة. يرجى التحقق من بريدك في صفحة تتبع الطلب لتنزيل ملف PDF.",
+            "Your access session expired or doesn't match this order. Please verify your email in Track Order to download this PDF.",
+            "انتهت صلاحية الجلسة أو لا تملك صلاحية الوصول لهذا الطلب. يرجى التحقق من بريدك في صفحة تتبع الطلب لتنزيل ملف PDF.",
           );
         }
         setActionError(message);
